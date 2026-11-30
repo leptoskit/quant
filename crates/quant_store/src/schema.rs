@@ -288,6 +288,43 @@ const MIGRATIONS: &[&str] = &[
 		PRIMARY KEY (message, record)
 	) STRICT, WITHOUT ROWID;
 	",
+	// 10: performance indexes for FK cascades, span overlaps, covering
+	// overview scans, audit-by-question lookups, claims/questions filters, and
+	// companion mailbox sweeps/rate-limits. Drop the narrower legacy
+	// `(stream, start_us)` indexes subsumed by the covering versions so writes
+	// do not encrypt duplicate B-tree pages.
+	"
+	CREATE INDEX IF NOT EXISTS claim_evidence_by_record ON claim_evidence (record);
+	CREATE INDEX IF NOT EXISTS question_citations_by_record ON question_citations (record);
+	CREATE INDEX IF NOT EXISTS companion_citations_by_record ON companion_citations (record);
+	CREATE INDEX IF NOT EXISTS records_spans_by_end
+		ON records (stream, end_us, start_us) WHERE end_us IS NOT NULL;
+	CREATE INDEX IF NOT EXISTS records_by_stream_cov
+		ON records (stream, start_us, end_us);
+	DROP INDEX IF EXISTS records_by_stream;
+	CREATE INDEX IF NOT EXISTS series_by_stream_cov
+		ON series (stream, start_us, end_us, rows);
+	DROP INDEX IF EXISTS series_by_stream;
+	CREATE INDEX IF NOT EXISTS series_by_stream_end
+		ON series (stream, end_us, start_us);
+	CREATE INDEX IF NOT EXISTS records_by_media_start
+		ON records (media_hash, start_us) WHERE media_hash IS NOT NULL;
+	CREATE INDEX IF NOT EXISTS audit_by_question
+		ON audit (json_extract(entry, '$.question'), seq)
+		WHERE json_extract(entry, '$.question') IS NOT NULL;
+	CREATE INDEX IF NOT EXISTS questions_open_by_time
+		ON questions (asked_us) WHERE status = 'open';
+	CREATE INDEX IF NOT EXISTS questions_by_grant
+		ON questions (grant, asked_us);
+	CREATE INDEX IF NOT EXISTS companion_messages_open
+		ON companion_messages (submitted_us) WHERE status = 'open';
+	CREATE INDEX IF NOT EXISTS companion_messages_by_grant
+		ON companion_messages (grant, submitted_us);
+	CREATE INDEX IF NOT EXISTS claims_by_proposer
+		ON claims (proposed_by, created_at_us) WHERE proposed_by IS NOT NULL;
+	CREATE INDEX IF NOT EXISTS claims_by_status_updated
+		ON claims (status, updated_at_us DESC);
+	",
 ];
 
 pub(crate) fn migrate(conn: &Connection) -> Result<()> {
@@ -301,6 +338,17 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
 		tx.execute_batch(&format!("PRAGMA user_version = {}", index + 1))?;
 		tx.commit()?;
 	}
+	Ok(())
+}
+
+/// Remove FTS5 maintenance triggers on transient phone/device spool stores
+/// that never run full-text queries.
+pub(crate) fn drop_spool_fts_triggers(conn: &Connection) -> Result<()> {
+	conn.execute_batch(
+		"DROP TRIGGER IF EXISTS records_fts_insert;
+		 DROP TRIGGER IF EXISTS records_fts_delete;
+		 DROP TRIGGER IF EXISTS records_fts_update;",
+	)?;
 	Ok(())
 }
 

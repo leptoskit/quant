@@ -1,8 +1,11 @@
 //! Ed25519 request signing: each client signs every request with its own
 //! key, and the vault refuses stale, altered, or replayed requests.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use std::collections::HashSet;
 use std::fmt;
+use std::fmt::Write as _;
 use std::str::FromStr;
 
 use base64::Engine;
@@ -156,9 +159,20 @@ impl fmt::Debug for ClientKey {
 }
 
 /// A client's public key, shown as unpadded URL-safe base64.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(try_from = "String")]
 pub struct PublicKey(VerifyingKey);
+
+impl Serialize for PublicKey {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		let mut buf = [0u8; 43];
+		let len = URL_SAFE_NO_PAD
+			.encode_slice(self.0.as_bytes(), &mut buf)
+			.expect("32 bytes base64url encodes into 43 bytes");
+		let s = std::str::from_utf8(&buf[..len]).expect("base64 is ASCII");
+		serializer.serialize_str(s)
+	}
+}
 
 impl PublicKey {
 	/// Wrap raw key bytes.
@@ -172,11 +186,14 @@ impl PublicKey {
 	pub fn pairing_code(&self) -> String {
 		const ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTVWXYZ23456789";
 		let hash = blake3::hash(self.0.as_bytes());
-		let code: String = hash.as_bytes()[..8]
-			.iter()
-			.map(|b| ALPHABET[usize::from(*b) % ALPHABET.len()] as char)
-			.collect();
-		format!("{}-{}", &code[..4], &code[4..])
+		let mut out = String::with_capacity(9);
+		for (i, b) in hash.as_bytes()[..8].iter().enumerate() {
+			if i == 4 {
+				out.push('-');
+			}
+			out.push(ALPHABET[usize::from(*b) % ALPHABET.len()] as char);
+		}
+		out
 	}
 
 	/// Raw key bytes.
@@ -187,7 +204,12 @@ impl PublicKey {
 
 impl fmt::Display for PublicKey {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.write_str(&URL_SAFE_NO_PAD.encode(self.0.as_bytes()))
+		let mut buf = [0u8; 43];
+		let len = URL_SAFE_NO_PAD
+			.encode_slice(self.0.as_bytes(), &mut buf)
+			.expect("32 bytes base64url encodes into 43 bytes");
+		let s = std::str::from_utf8(&buf[..len]).expect("base64 is ASCII");
+		f.write_str(s)
 	}
 }
 
@@ -201,10 +223,20 @@ impl FromStr for PublicKey {
 	type Err = AccessError;
 
 	fn from_str(s: &str) -> Result<Self, Self::Err> {
-		let bytes = URL_SAFE_NO_PAD
-			.decode(s)
-			.map_err(|_| AccessError::InvalidKey)?;
-		let bytes: [u8; 32] = bytes.try_into().map_err(|_| AccessError::InvalidKey)?;
+		let mut bytes = [0u8; 32];
+		if s.len() == 43 {
+			let len = URL_SAFE_NO_PAD
+				.decode_slice(s.as_bytes(), &mut bytes)
+				.map_err(|_| AccessError::InvalidKey)?;
+			if len != 32 {
+				return Err(AccessError::InvalidKey);
+			}
+		} else {
+			let decoded = URL_SAFE_NO_PAD
+				.decode(s)
+				.map_err(|_| AccessError::InvalidKey)?;
+			bytes = decoded.try_into().map_err(|_| AccessError::InvalidKey)?;
+		}
 		VerifyingKey::from_bytes(&bytes)
 			.map(Self)
 			.map_err(|_| AccessError::InvalidKey)
@@ -293,6 +325,40 @@ impl SignedHeaders {
 	}
 }
 
+fn canonical_with_hash(
+	method: &str,
+	path: &str,
+	timestamp: i64,
+	nonce: &str,
+	body_hash: &str,
+	meta: &RequestMeta,
+) -> Vec<u8> {
+	let [purpose, question, model] = meta.values();
+	let cap = 16
+		+ method.len()
+		+ path.len()
+		+ 24
+		+ nonce.len()
+		+ body_hash.len()
+		+ purpose.len()
+		+ question.len()
+		+ model.len();
+	let mut out = String::with_capacity(cap);
+	out.push_str("QUANT-SIG-V2\n");
+	out.push_str(method);
+	out.push('\n');
+	out.push_str(path);
+	out.push('\n');
+	let _ = write!(out, "{timestamp}\n{nonce}\n{body_hash}");
+	out.push('\n');
+	out.push_str(purpose);
+	out.push('\n');
+	out.push_str(question);
+	out.push('\n');
+	out.push_str(model);
+	out.into_bytes()
+}
+
 /// The bytes a request signature covers, folded into scheme V2: the
 /// purpose, question, and model headers are signed with the rest, so
 /// nothing in flight can strip the reason for a read. The body is folded
@@ -306,17 +372,31 @@ pub fn canonical(
 	meta: &RequestMeta,
 ) -> Vec<u8> {
 	let body_hash = blake3::hash(body).to_hex();
-	let head = format!("QUANT-SIG-V2\n{method}\n{path}\n{timestamp}\n{nonce}\n{body_hash}");
-	let [purpose, question, model] = meta.values();
-	format!("{head}\n{purpose}\n{question}\n{model}").into_bytes()
+	canonical_with_hash(method, path, timestamp, nonce, body_hash.as_str(), meta)
 }
 
 /// The bytes a scheme V1 signature covered: no purpose headers. Kept only
 /// so clients that predate purposes — the CLI, devices, the app — keep
 /// working; an agent must sign V2.
+fn canonical_v1_with_hash(
+	method: &str,
+	path: &str,
+	timestamp: i64,
+	nonce: &str,
+	body_hash: &str,
+) -> Vec<u8> {
+	let mut out = String::with_capacity(16 + method.len() + path.len() + 24 + nonce.len() + 64);
+	let _ = write!(
+		out,
+		"QUANT-SIG-V1\n{method}\n{path}\n{timestamp}\n{nonce}\n{body_hash}"
+	);
+	out.into_bytes()
+}
+
+#[cfg(test)]
 fn canonical_v1(method: &str, path: &str, timestamp: i64, nonce: &str, body: &[u8]) -> Vec<u8> {
 	let body_hash = blake3::hash(body).to_hex();
-	format!("QUANT-SIG-V1\n{method}\n{path}\n{timestamp}\n{nonce}\n{body_hash}").into_bytes()
+	canonical_v1_with_hash(method, path, timestamp, nonce, body_hash.as_str())
 }
 
 /// What is being verified: the request's method, path, and body, and
@@ -334,16 +414,133 @@ pub struct Verify<'a> {
 	pub allow_legacy: bool,
 }
 
-/// Checks request signatures and refuses replays.
+/// Stateless cryptographic verification of `headers` against `key` and
+/// `request` without touching the replay table. Callers on hot concurrent paths
+/// can run this outside any lock, then call [`RequestVerifier::record_nonce`].
+pub fn verify_signature(
+	key: &PublicKey,
+	headers: &SignedHeaders,
+	request: Verify<'_>,
+	now: Timestamp,
+) -> Result<(), AccessError> {
+	let unauthenticated = |why: &str| AccessError::Unauthenticated(why.to_owned());
+	let now = now.as_second();
+	if (now - headers.timestamp).abs() > MAX_SKEW.as_secs() {
+		return Err(unauthenticated("timestamp outside the allowed window"));
+	}
+	if headers.nonce.len() < 16 || headers.nonce.len() > 64 {
+		return Err(unauthenticated("bad nonce"));
+	}
+	let mut sig_bytes = [0u8; 64];
+	if headers.signature.len() == 86 {
+		let len = URL_SAFE_NO_PAD
+			.decode_slice(headers.signature.as_bytes(), &mut sig_bytes)
+			.map_err(|_| unauthenticated("bad signature encoding"))?;
+		if len != 64 {
+			return Err(unauthenticated("bad signature encoding"));
+		}
+	} else {
+		let decoded = URL_SAFE_NO_PAD
+			.decode(&headers.signature)
+			.map_err(|_| unauthenticated("bad signature encoding"))?;
+		sig_bytes = decoded
+			.try_into()
+			.map_err(|_| unauthenticated("bad signature encoding"))?;
+	}
+	let signature = Signature::from_bytes(&sig_bytes);
+	let Verify {
+		method,
+		path,
+		body,
+		allow_legacy,
+	} = request;
+	let body_hash = blake3::hash(body).to_hex();
+	let message = canonical_with_hash(
+		method,
+		path,
+		headers.timestamp,
+		&headers.nonce,
+		body_hash.as_str(),
+		&headers.meta,
+	);
+	let verified = key.0.verify(&message, &signature).is_ok()
+		|| allow_legacy
+			&& key
+				.0
+				.verify(
+					&canonical_v1_with_hash(
+						method,
+						path,
+						headers.timestamp,
+						&headers.nonce,
+						body_hash.as_str(),
+					),
+					&signature,
+				)
+				.is_ok();
+	if !verified {
+		return Err(unauthenticated("signature does not match"));
+	}
+	Ok(())
+}
+
+/// Checks request signatures and refuses replays in O(1) amortized time.
 #[derive(Debug, Default)]
 pub struct RequestVerifier {
-	seen: HashMap<String, i64>,
+	seen: HashSet<(ClientId, String)>,
+	expiry: BinaryHeap<Reverse<(i64, ClientId, String)>>,
+	last_now: i64,
 }
 
 impl RequestVerifier {
 	/// A verifier with no remembered nonces.
 	pub fn new() -> Self {
 		Self::default()
+	}
+
+	/// Record `(client, nonce)` at `timestamp`, evicting expired nonces in
+	/// amortized O(1) time and refusing any duplicate.
+	pub fn record_nonce(
+		&mut self,
+		client: ClientId,
+		nonce: &str,
+		timestamp: i64,
+		now: Timestamp,
+	) -> Result<(), AccessError> {
+		let now_sec = now.as_second();
+		let skew = MAX_SKEW.as_secs();
+		if now_sec < self.last_now {
+			// Clock stepped backward (e.g. unit test); filter all out-of-window
+			// entries.
+			let mut next_seen = HashSet::with_capacity(self.seen.len());
+			let mut next_heap = BinaryHeap::with_capacity(self.expiry.len());
+			for Reverse((at, c, n)) in self.expiry.drain() {
+				if (now_sec - at).abs() <= skew {
+					next_seen.insert((c, n.clone()));
+					next_heap.push(Reverse((at, c, n)));
+				}
+			}
+			self.seen = next_seen;
+			self.expiry = next_heap;
+		} else {
+			let cutoff = now_sec - skew;
+			while let Some(Reverse((at, ..))) = self.expiry.peek() {
+				if *at < cutoff {
+					if let Some(Reverse((_, c, n))) = self.expiry.pop() {
+						self.seen.remove(&(c, n));
+					}
+				} else {
+					break;
+				}
+			}
+		}
+		self.last_now = now_sec;
+		let key = (client, nonce.to_owned());
+		if !self.seen.insert(key.clone()) {
+			return Err(AccessError::Unauthenticated("replayed request".into()));
+		}
+		self.expiry.push(Reverse((timestamp, key.0, key.1)));
+		Ok(())
 	}
 
 	/// Verify `headers` were made by `key` for this exact request, recently,
@@ -357,57 +554,8 @@ impl RequestVerifier {
 		request: Verify<'_>,
 		now: Timestamp,
 	) -> Result<(), AccessError> {
-		let unauthenticated = |why: &str| AccessError::Unauthenticated(why.to_owned());
-		let now = now.as_second();
-		if (now - headers.timestamp).abs() > MAX_SKEW.as_secs() {
-			return Err(unauthenticated("timestamp outside the allowed window"));
-		}
-		if headers.nonce.len() < 16 || headers.nonce.len() > 64 {
-			return Err(unauthenticated("bad nonce"));
-		}
-		let signature = URL_SAFE_NO_PAD
-			.decode(&headers.signature)
-			.ok()
-			.and_then(|bytes| <[u8; 64]>::try_from(bytes).ok())
-			.map(|bytes| Signature::from_bytes(&bytes))
-			.ok_or_else(|| unauthenticated("bad signature encoding"))?;
-		let Verify {
-			method,
-			path,
-			body,
-			allow_legacy,
-		} = request;
-		let message = canonical(
-			method,
-			path,
-			headers.timestamp,
-			&headers.nonce,
-			body,
-			&headers.meta,
-		);
-		let verified = key.0.verify(&message, &signature).is_ok()
-			|| allow_legacy
-				&& key
-					.0
-					.verify(
-						&canonical_v1(method, path, headers.timestamp, &headers.nonce, body),
-						&signature,
-					)
-					.is_ok();
-		if !verified {
-			return Err(unauthenticated("signature does not match"));
-		}
-
-		// Only remember nonces of requests that verified, so junk cannot
-		// fill the table, and forget them once their timestamp could no
-		// longer pass.
-		self.seen
-			.retain(|_, at| (now - *at).abs() <= MAX_SKEW.as_secs());
-		let replay_key = format!("{}:{}", headers.client, headers.nonce);
-		if self.seen.insert(replay_key, headers.timestamp).is_some() {
-			return Err(unauthenticated("replayed request"));
-		}
-		Ok(())
+		verify_signature(key, headers, request, now)?;
+		self.record_nonce(headers.client, &headers.nonce, headers.timestamp, now)
 	}
 }
 

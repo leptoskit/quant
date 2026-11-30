@@ -17,15 +17,12 @@ impl Store {
 	/// The next eligible phone audio segment, including late offline imports.
 	/// Failures wait with backoff rather than blocking newer segments.
 	pub fn pending_ambient_audio(&self, now: Timestamp) -> Result<Option<Record>> {
-		let conn = self.conn();
-		conn.query_row(
-			&format!(
-				"SELECT {COLUMNS} FROM transcriptions t JOIN records r ON r.rowid = t.record
+		let conn = self.read_conn();
+		conn.prepare_cached(&format!(
+			"SELECT {COLUMNS} FROM transcriptions t JOIN records r ON r.rowid = t.record
 			 WHERE t.next_us <= ?1 ORDER BY t.next_us, t.record LIMIT 1"
-			),
-			[micros(now)],
-			record_from_row,
-		)
+		))?
+		.query_row([micros(now)], record_from_row)
 		.optional()?
 		.transpose()
 	}
@@ -39,36 +36,36 @@ impl Store {
 		let text = text.trim();
 		let new_id = RecordId::new();
 		if !text.is_empty() {
-			tx.execute(
+			tx.prepare_cached(
 				"INSERT INTO records
 				 (id, stream, family, device, start_us, end_us, observed_us, text, data)
 				 SELECT ?1, 'audio.transcript', 'audio', r.device, r.start_us, r.end_us, ?2, ?3,
 				 json_object('chunk_id', ?4, 'source_stream', 'audio.ambient', 'source',
 				 coalesce(json_extract(r.data, '$.source'), 'phone'))
 				 FROM records r JOIN transcriptions t ON t.record = r.rowid WHERE r.id = ?5",
-				params![
-					new_id.0.as_bytes().as_slice(),
-					micros(now),
-					text,
-					id.to_string(),
-					id.0.as_bytes().as_slice()
-				],
-			)?;
+			)?
+			.execute(params![
+				new_id.0.as_bytes().as_slice(),
+				micros(now),
+				text,
+				id.to_string(),
+				id.0.as_bytes().as_slice()
+			])?;
 		}
 		let status = if text.is_empty() {
 			"no speech found"
 		} else {
 			"done"
 		};
-		tx.execute(
+		tx.prepare_cached(
 			"UPDATE records SET data = json_set(coalesce(data, '{}'), '$.transcript_status', ?1)
 			 WHERE id = ?2 AND rowid IN (SELECT record FROM transcriptions)",
-			params![status, id.0.as_bytes().as_slice()],
-		)?;
-		tx.execute(
+		)?
+		.execute(params![status, id.0.as_bytes().as_slice()])?;
+		tx.prepare_cached(
 			"DELETE FROM transcriptions WHERE record = (SELECT rowid FROM records WHERE id = ?1)",
-			[id.0.as_bytes().as_slice()],
-		)?;
+		)?
+		.execute([id.0.as_bytes().as_slice()])?;
 		tx.commit()?;
 		Ok(())
 	}
@@ -85,42 +82,41 @@ impl Store {
 		let mut conn = self.conn();
 		let tx = conn.transaction()?;
 		let attempts: Option<u32> = tx
-			.query_row(
+			.prepare_cached(
 				"SELECT attempts FROM transcriptions t JOIN records r ON r.rowid = t.record WHERE \
 				 r.id = ?1",
-				[id.0.as_bytes().as_slice()],
-				|row| row.get(0),
-			)
+			)?
+			.query_row([id.0.as_bytes().as_slice()], |row| row.get(0))
 			.optional()?;
 		let Some(attempts) = attempts else {
 			return Ok(());
 		};
 		let seconds = (60_i64 * 2_i64.pow(attempts.min(6))).min(3600);
 		let reason: String = reason.chars().take(500).collect();
-		tx.execute(
+		tx.prepare_cached(
 			"UPDATE records SET data = json_set(coalesce(data, '{}'), '$.transcript_status', ?1)
 			 WHERE id = ?2",
-			params![
-				if expired { "media expired" } else { "retry" },
-				id.0.as_bytes().as_slice()
-			],
-		)?;
+		)?
+		.execute(params![
+			if expired { "media expired" } else { "retry" },
+			id.0.as_bytes().as_slice()
+		])?;
 		if expired {
-			tx.execute(
+			tx.prepare_cached(
 				"DELETE FROM transcriptions WHERE record = (SELECT rowid FROM records WHERE id = \
 				 ?1)",
-				[id.0.as_bytes().as_slice()],
-			)?;
+			)?
+			.execute([id.0.as_bytes().as_slice()])?;
 		} else {
-			tx.execute(
+			tx.prepare_cached(
 				"UPDATE transcriptions SET attempts = attempts + 1, next_us = ?1, last_error = ?2
 				 WHERE record = (SELECT rowid FROM records WHERE id = ?3)",
-				params![
-					micros(now + SignedDuration::from_secs(seconds)),
-					reason,
-					id.0.as_bytes().as_slice()
-				],
-			)?;
+			)?
+			.execute(params![
+				micros(now + SignedDuration::from_secs(seconds)),
+				reason,
+				id.0.as_bytes().as_slice()
+			])?;
 		}
 		tx.commit()?;
 		Ok(())

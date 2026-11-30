@@ -44,21 +44,26 @@ fn policy_from_text(text: &str) -> Result<OwnerDevicePolicy> {
 }
 
 fn device_from_row(row: &Row<'_>) -> rusqlite::Result<Result<OwnerDevice>> {
-	let id: Vec<u8> = row.get(0)?;
+	let id = row.get_ref(0)?.as_blob()?;
+	let id = match Uuid::from_slice(id) {
+		Ok(uuid) => OwnerDeviceId(uuid),
+		Err(_) => return Ok(Err(StoreError::Corrupt("owner device id"))),
+	};
 	let label: String = row.get(1)?;
 	let public_key: Vec<u8> = row.get(2)?;
-	let policy: String = row.get(3)?;
+	let policy = match policy_from_text(row.get_ref(3)?.as_str()?) {
+		Ok(policy) => policy,
+		Err(err) => return Ok(Err(err)),
+	};
 	let created: i64 = row.get(4)?;
 	let last_used: Option<i64> = row.get(5)?;
 	let revoked: Option<i64> = row.get(6)?;
 	Ok((|| {
 		Ok(OwnerDevice {
-			id: OwnerDeviceId(
-				Uuid::from_slice(&id).map_err(|_| StoreError::Corrupt("owner device id"))?,
-			),
+			id,
 			label,
 			public_key,
-			policy: policy_from_text(&policy)?,
+			policy,
 			created_at: from_micros(created)?,
 			last_used: last_used.map(from_micros).transpose()?,
 			revoked_at: revoked.map(from_micros).transpose()?,
@@ -71,7 +76,7 @@ const DEVICE_COLUMNS: &str = "id, label, public_key, policy, created_us, last_us
 impl Store {
 	/// Every owner device, newest first.
 	pub fn owner_devices(&self) -> Result<Vec<OwnerDevice>> {
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement = conn.prepare_cached(&format!(
 			"SELECT {DEVICE_COLUMNS} FROM owner_devices ORDER BY created_us DESC"
 		))?;
@@ -81,12 +86,11 @@ impl Store {
 
 	/// An owner device by id.
 	pub fn owner_device(&self, id: OwnerDeviceId) -> Result<Option<OwnerDevice>> {
-		self.conn()
-			.query_row(
-				&format!("SELECT {DEVICE_COLUMNS} FROM owner_devices WHERE id = ?1"),
-				[id.0.as_bytes().as_slice()],
-				device_from_row,
-			)
+		self.read_conn()
+			.prepare_cached(&format!(
+				"SELECT {DEVICE_COLUMNS} FROM owner_devices WHERE id = ?1"
+			))?
+			.query_row([id.0.as_bytes().as_slice()], device_from_row)
 			.optional()?
 			.transpose()
 	}
@@ -99,11 +103,10 @@ impl Store {
 		public_key: &[u8],
 		policy: OwnerDevicePolicy,
 	) -> Result<OwnerDevice> {
-		let active: i64 = self.conn().query_row(
-			"SELECT count(*) FROM owner_devices WHERE revoked_us IS NULL",
-			[],
-			|r| r.get(0),
-		)?;
+		let active: i64 = self
+			.read_conn()
+			.prepare_cached("SELECT count(*) FROM owner_devices WHERE revoked_us IS NULL")?
+			.query_row([], |r| r.get(0))?;
 		if usize::try_from(active).unwrap_or(usize::MAX) >= MAX_OWNER_DEVICES {
 			return Err(StoreError::Invalid(format!(
 				"at most {MAX_OWNER_DEVICES} owner devices may be active; revoke one first"
@@ -118,19 +121,18 @@ impl Store {
 			last_used: None,
 			revoked_at: None,
 		};
-		self.conn().execute(
-			&format!(
+		self.conn()
+			.prepare_cached(&format!(
 				"INSERT INTO owner_devices ({DEVICE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, NULL, \
 				 NULL)"
-			),
-			params![
+			))?
+			.execute(params![
 				device.id.0.as_bytes().as_slice(),
 				device.label,
 				device.public_key,
 				device.policy.as_str(),
 				micros(device.created_at),
-			],
-		)?;
+			])?;
 		Ok(device)
 	}
 
@@ -141,10 +143,13 @@ impl Store {
 		// again.
 		let changed = {
 			let conn = self.conn();
-			conn.execute(
+			conn.prepare_cached(
 				"UPDATE owner_devices SET revoked_us = ?2 WHERE id = ?1 AND revoked_us IS NULL",
-				params![id.0.as_bytes().as_slice(), micros(Timestamp::now())],
 			)?
+			.execute(params![
+				id.0.as_bytes().as_slice(),
+				micros(Timestamp::now())
+			])?
 		};
 		if changed == 0 && self.owner_device(id)?.is_none() {
 			return Err(StoreError::NotFound);
@@ -154,10 +159,12 @@ impl Store {
 
 	/// Note that a device just opened a session.
 	pub fn touch_owner_device(&self, id: OwnerDeviceId) -> Result<()> {
-		self.conn().execute(
-			"UPDATE owner_devices SET last_used_us = ?2 WHERE id = ?1",
-			params![id.0.as_bytes().as_slice(), micros(Timestamp::now())],
-		)?;
+		self.conn()
+			.prepare_cached("UPDATE owner_devices SET last_used_us = ?2 WHERE id = ?1")?
+			.execute(params![
+				id.0.as_bytes().as_slice(),
+				micros(Timestamp::now())
+			])?;
 		Ok(())
 	}
 }

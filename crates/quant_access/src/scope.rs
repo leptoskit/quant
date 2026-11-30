@@ -111,8 +111,8 @@ impl FromStr for Target {
 /// | `memory:write`        | Writing notes into memory (for agents)                 |
 /// | `companion:write`     | Asking one approved agent; reading its reply           |
 /// | `audit:read`          | Reading the audit log                                  |
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(try_from = "String")]
 pub enum Scope {
 	/// See data at a level.
 	Read {
@@ -133,6 +133,16 @@ pub enum Scope {
 	CompanionWrite,
 	/// Read the audit log.
 	AuditRead,
+}
+
+impl Serialize for Scope {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		match self {
+			Scope::CompanionWrite => serializer.serialize_str("companion:write"),
+			Scope::AuditRead => serializer.serialize_str("audit:read"),
+			other => serializer.collect_str(other),
+		}
+	}
 }
 
 impl Scope {

@@ -145,20 +145,26 @@ pub async fn open(
 	Ok(Json(quant_api::QuestionOpened { id: question.id }))
 }
 
-/// Whether the grant could read the record `id` at read level: the record
-/// exists, its stream is in scope at read level or above, and its classes
-/// are not denied. Unreadable ids make the whole answer fail as not found,
-/// never saying which.
-pub(crate) fn citation_readable(
+/// Whether every cited record exists, is in scope at read level or above, and
+/// carries no denied class. Unreadable ids make the whole answer fail as not
+/// found, never saying which.
+pub(crate) fn citations_readable(
 	state: &State,
 	caller: &crate::authn::Caller,
-	id: quant_core::RecordId,
+	ids: &[quant_core::RecordId],
 ) -> bool {
-	let Ok(Some(record)) = state.vault.store.record(id) else {
+	if ids.is_empty() {
+		return true;
+	}
+	let Ok(streams) = state.vault.store.record_streams(ids) else {
 		return false;
 	};
-	caller.grant.scopes.read_level(&record.stream) >= Some(quant_access::Level::Read)
-		&& !state.class_denied(&record.stream, &caller.grant.deny_classes)
+	ids.iter().all(|id| {
+		streams.get(id).is_some_and(|stream| {
+			caller.grant.scopes.read_level(stream) >= Some(quant_access::Level::Read)
+				&& !state.class_denied(stream, &caller.grant.deny_classes)
+		})
+	})
 }
 
 /// `POST /v1/questions/{id}/answer`: record the answer and its citations.
@@ -207,11 +213,7 @@ pub async fn answer(
 	}
 	// Every citation must name a record this grant could read, or the
 	// whole request fails as not found.
-	if !body
-		.citations
-		.iter()
-		.all(|record| citation_readable(&state, caller, *record))
-	{
+	if !citations_readable(&state, caller, &body.citations) {
 		let _ = state.vault.store.audit(
 			AuditEvent::new(
 				caller.actor(),

@@ -67,13 +67,32 @@ fn profile_stream() -> StreamId {
 		.expect("the built-in profile stream id is valid")
 }
 
+/// Batch-check which record ids in `ids` this grant could read at read level.
+/// Unreadable ids are omitted, never named.
+fn readable_evidence_set(state: &State, caller: &Caller, ids: &[RecordId]) -> HashSet<RecordId> {
+	if ids.is_empty() {
+		return HashSet::new();
+	}
+	let Ok(streams) = state.vault.store.record_streams(ids) else {
+		return HashSet::new();
+	};
+	streams
+		.into_iter()
+		.filter(|(_, stream)| {
+			caller.grant.scopes.read_level(stream) >= Some(Level::Read)
+				&& !state.class_denied(stream, &caller.grant.deny_classes)
+		})
+		.map(|(id, _)| id)
+		.collect()
+}
+
 /// Serve the active claims `grant` may see at its `memory.profile` level.
 /// Text is sanitised and redacted like every other served text; claims
 /// carrying a denied class are never included.
 fn shape_claims(state: &State, caller: &Caller, level: Level, claims: &[Claim]) -> Vec<ClaimView> {
 	let grant = &caller.grant;
 	let redact = !grant.unredacted;
-	claims
+	let visible: Vec<&Claim> = claims
 		.iter()
 		.filter(|claim| claim.status == ClaimStatus::Active)
 		.filter(|claim| !grant.denies(&claim.classes))
@@ -85,6 +104,19 @@ fn shape_claims(state: &State, caller: &Caller, level: Level, claims: &[Claim]) 
 				Level::Read | Level::Raw => true,
 			}
 		})
+		.collect();
+	let readable_ids = match level {
+		Level::Summary => HashSet::new(),
+		Level::Read | Level::Raw => {
+			let all_ids: Vec<RecordId> = visible
+				.iter()
+				.flat_map(|claim| claim.evidence.iter().copied())
+				.collect();
+			readable_evidence_set(state, caller, &all_ids)
+		}
+	};
+	visible
+		.into_iter()
 		.map(|claim| {
 			ClaimView {
 				id: claim.id,
@@ -107,7 +139,7 @@ fn shape_claims(state: &State, caller: &Caller, level: Level, claims: &[Claim]) 
 						claim
 							.evidence
 							.iter()
-							.filter(|id| evidence_readable(state, caller, **id))
+							.filter(|id| readable_ids.contains(id))
 							.copied()
 							.collect()
 					}
@@ -119,27 +151,23 @@ fn shape_claims(state: &State, caller: &Caller, level: Level, claims: &[Claim]) 
 		.collect()
 }
 
-/// Whether the grant could read the record `id` at read level: the record
-/// exists, its stream is in scope at read level or above, and its classes
-/// are not denied. Unreadable ids are dropped, never named.
-fn evidence_readable(state: &State, caller: &Caller, id: RecordId) -> bool {
-	let Ok(Some(record)) = state.vault.store.record(id) else {
-		return false;
-	};
-	caller.grant.scopes.read_level(&record.stream) >= Some(Level::Read)
-		&& !state.class_denied(&record.stream, &caller.grant.deny_classes)
+/// The level at which `caller` may read `memory.profile`, if at all.
+fn profile_read_level(state: &State, caller: &Caller) -> ApiResult<Level> {
+	let stream = profile_stream();
+	let level = caller
+		.grant
+		.scopes
+		.read_level(&stream)
+		.ok_or(Error::Forbidden(Denied::OutOfScope))?;
+	if state.class_denied(&stream, &caller.grant.deny_classes) {
+		return Err(Error::Forbidden(Denied::OutOfScope));
+	}
+	Ok(level)
 }
 
 /// The claims a grant may see, at the level `memory.profile` allows.
 pub(crate) fn profile_for(state: &State, caller: &Caller) -> ApiResult<(Level, Vec<ClaimView>)> {
-	let level = caller
-		.grant
-		.scopes
-		.read_level(&profile_stream())
-		.ok_or(Error::Forbidden(Denied::OutOfScope))?;
-	if state.class_denied(&profile_stream(), &caller.grant.deny_classes) {
-		return Err(Error::Forbidden(Denied::OutOfScope));
-	}
+	let level = profile_read_level(state, caller)?;
 	let claims = state
 		.vault
 		.store
@@ -218,6 +246,12 @@ pub async fn propose(
 				quant_access::audit::Outcome::Failed,
 			))
 	};
+	let all_evidence: Vec<RecordId> = body
+		.claims
+		.iter()
+		.flat_map(|proposal| proposal.evidence.iter().copied())
+		.collect();
+	let readable_ids = readable_evidence_set(&state, caller, &all_evidence);
 	let mut claims = Vec::with_capacity(body.claims.len());
 	for proposal in &body.claims {
 		// Every evidence id must exist and be readable by this grant at
@@ -227,7 +261,7 @@ pub async fn propose(
 			|| !proposal
 				.evidence
 				.iter()
-				.all(|evidence| evidence_readable(&state, caller, *evidence))
+				.all(|evidence| readable_ids.contains(evidence))
 		{
 			failed()?;
 			return Err(Error::NotFound);
@@ -358,36 +392,32 @@ pub async fn context(
 	// vectors. One call serves both the claims and the records sections;
 	// without it each falls back to keyword search.
 	let space = crate::learning::space(&state)?;
-	let task_vec = match &space {
-		Some(space)
-			if state.vault.store.has_embeddings(space)?
-				|| state.vault.store.has_claim_embeddings(space)? =>
-		{
-			crate::learning::embed_query(&state, task).await.ok()
+	let (has_rec_emb, has_claim_emb) = match &space {
+		Some(space) => {
+			(
+				state.vault.store.has_embeddings(space)?,
+				state.vault.store.has_claim_embeddings(space)?,
+			)
 		}
-		_ => None,
+		None => (false, false),
+	};
+	let task_vec = if has_rec_emb || has_claim_emb {
+		crate::learning::embed_query(&state, task).await.ok()
+	} else {
+		None
 	};
 
 	// (a) Profile claims: those matching the task's terms first, then the
 	// rest by authority and confidence. With embeddings, the keyword and
 	// vector rankings are fused.
-	let profile_section = match profile_for(&state, caller) {
-		Ok((level, _)) => {
+	let profile_section = match profile_read_level(&state, caller) {
+		Ok(level) => {
 			let filter = ClaimFilter::new()
 				.status(ClaimStatus::Active)
 				.exclude_classes(&caller.grant.deny_classes);
 			let all = state.vault.store.claims(&filter)?;
-			let ordered: Vec<Claim> = match &task_vec {
-				Some(vector)
-					if space.as_deref().is_some_and(|space| {
-						state
-							.vault
-							.store
-							.has_claim_embeddings(space)
-							.unwrap_or(false)
-					}) =>
-				{
-					let space = space.clone().expect("the space was just checked");
+			let ordered: Vec<Claim> = match (&task_vec, &space) {
+				(Some(vector), Some(space)) if has_claim_emb => {
 					let keyword = match quant_store::fts_any(task) {
 						Some(query) => state.vault.store.claims_matching(&filter, &query)?,
 						None => Vec::new(),
@@ -395,7 +425,7 @@ pub async fn context(
 					let similar = state
 						.vault
 						.store
-						.similar_claims(&space, &filter, vector, 200)?;
+						.similar_claims(space, &filter, vector, 200)?;
 					let keyword_ids: Vec<ClaimId> = keyword.iter().map(|claim| claim.id).collect();
 					let similar_ids: Vec<ClaimId> = similar.iter().map(|claim| claim.id).collect();
 					let mut by_id: HashMap<ClaimId, Claim> = keyword
@@ -426,7 +456,7 @@ pub async fn context(
 						Some(query) => state.vault.store.claims_matching(&filter, &query)?,
 						None => Vec::new(),
 					};
-					let matched: Vec<ClaimId> = matching.iter().map(|claim| claim.id).collect();
+					let matched: HashSet<ClaimId> = matching.iter().map(|claim| claim.id).collect();
 					let mut rest: Vec<Claim> = all
 						.into_iter()
 						.filter(|claim| !matched.contains(&claim.id))
@@ -491,9 +521,16 @@ pub async fn context(
 	let records_section = match searchable(&state, caller) {
 		Ok(selector) if !selector.is_empty() => {
 			let range = window(&caller.grant, None, None)?;
-			let query = RecordQuery::new(selector, range).search(task).limit(500);
+			// Fetch at most one extra row past the remaining allowance so `cut`
+			// still accurately reports truncation when the budget runs out.
+			let fetch_limit = item_allowance.saturating_add(1).min(500);
+			let query = RecordQuery::new(selector, range)
+				.search(task)
+				.limit(fetch_limit);
 			let hits: Vec<SearchHit> = match (&space, &task_vec) {
-				(Some(space), Some(vector)) => state.vault.store.hybrid(&query, space, vector)?,
+				(Some(space), Some(vector)) if has_rec_emb => {
+					state.vault.store.hybrid(&query, space, vector)?
+				}
 				_ => state.vault.store.search(&query)?,
 			};
 			let cost = |hit: &SearchHit| {

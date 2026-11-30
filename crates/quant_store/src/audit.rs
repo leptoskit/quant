@@ -1,9 +1,10 @@
 use jiff::Timestamp;
+use quant_access::audit::Actor;
 use quant_access::audit::AuditEntry;
 use quant_access::audit::AuditEvent;
 use quant_access::audit::ChainBreak;
+use quant_access::audit::ChainVerifier;
 use quant_access::audit::GENESIS;
-use quant_access::audit::verify_chain;
 use rusqlite::OptionalExtension;
 use rusqlite::params;
 
@@ -15,74 +16,126 @@ use crate::micros;
 impl Store {
 	/// Append an event to the audit chain.
 	pub fn audit(&self, event: AuditEvent) -> Result<AuditEntry> {
-		let mut conn = self.conn();
-		let tx = conn.transaction()?;
-		let last: Option<(i64, String)> = tx
-			.query_row(
-				"SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT 1",
-				[],
-				|r| Ok((r.get(0)?, r.get(1)?)),
-			)
-			.optional()?;
-		let (seq, prev) = last.map_or((1, GENESIS.to_owned()), |(seq, hash)| (seq + 1, hash));
-		let entry = event.seal(u64::try_from(seq).unwrap_or(1), Timestamp::now(), &prev);
-		tx.execute(
+		let conn = self.conn();
+		let mut tip = self
+			.audit_tip
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		let (seq, prev) = if let Some((last_seq, ref last_hash)) = *tip {
+			(last_seq + 1, last_hash.as_str())
+		} else {
+			let last: Option<(i64, String)> = conn
+				.prepare_cached("SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT 1")?
+				.query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
+				.optional()?;
+			match last {
+				Some((last_seq, last_hash)) => {
+					*tip = Some((last_seq, last_hash));
+					let (s, ref h) = *tip.as_ref().expect("just set");
+					(s + 1, h.as_str())
+				}
+				None => (1, GENESIS),
+			}
+		};
+		let entry = event.seal(u64::try_from(seq).unwrap_or(1), Timestamp::now(), prev);
+		let actor_json = serde_json::to_string(&entry.actor)?;
+		let entry_json = serde_json::to_string(&entry)?;
+		let mut insert = conn.prepare_cached(
 			"INSERT INTO audit (seq, at_us, actor, action, entry, hash) VALUES (?1, ?2, ?3, ?4, \
 			 ?5, ?6)",
-			params![
-				seq,
-				micros(entry.at),
-				serde_json::to_string(&entry.actor)?,
-				entry.action,
-				serde_json::to_string(&entry)?,
-				entry.hash,
-			],
 		)?;
-		tx.commit()?;
+		insert.execute(params![
+			seq,
+			micros(entry.at),
+			actor_json,
+			entry.action,
+			entry_json,
+			entry.hash,
+		])?;
+		*tip = Some((seq, entry.hash.clone()));
 		Ok(entry)
 	}
 
 	/// Audit entries at or after `since`, oldest first, at most `limit`.
 	pub fn audit_log(&self, since: Timestamp, limit: usize) -> Result<Vec<AuditEntry>> {
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement =
 			conn.prepare_cached("SELECT entry FROM audit WHERE at_us >= ?1 ORDER BY seq LIMIT ?2")?;
-		let rows = statement.query_map(
-			params![micros(since), i64::try_from(limit).unwrap_or(i64::MAX)],
-			|r| r.get::<_, String>(0),
+		let mut rows = statement.query(params![
+			micros(since),
+			i64::try_from(limit).unwrap_or(i64::MAX)
+		])?;
+		let mut out = Vec::new();
+		while let Some(row) = rows.next()? {
+			let json = row.get_ref(0)?.as_str()?;
+			out.push(serde_json::from_str(json)?);
+		}
+		Ok(out)
+	}
+
+	/// Audit entries for `actor` at or after `since`, oldest first, at most
+	/// `limit`, filtered in SQL.
+	pub fn audit_log_for_actor(
+		&self,
+		actor: &Actor,
+		since: Timestamp,
+		limit: usize,
+	) -> Result<Vec<AuditEntry>> {
+		let actor_json = serde_json::to_string(actor)?;
+		let conn = self.read_conn();
+		let mut statement = conn.prepare_cached(
+			"SELECT entry FROM audit WHERE actor = ?1 AND at_us >= ?2 ORDER BY seq LIMIT ?3",
 		)?;
-		rows.map(|entry| Ok(serde_json::from_str(&entry?)?))
-			.collect()
+		let mut rows = statement.query(params![
+			actor_json,
+			micros(since),
+			i64::try_from(limit).unwrap_or(i64::MAX)
+		])?;
+		let mut out = Vec::new();
+		while let Some(row) = rows.next()? {
+			let json = row.get_ref(0)?.as_str()?;
+			out.push(serde_json::from_str(json)?);
+		}
+		Ok(out)
 	}
 
 	/// The most recent `limit` audit entries, newest first.
 	pub fn audit_tail(&self, limit: usize) -> Result<Vec<AuditEntry>> {
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement =
 			conn.prepare_cached("SELECT entry FROM audit ORDER BY seq DESC LIMIT ?1")?;
-		let rows = statement.query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |r| {
-			r.get::<_, String>(0)
-		})?;
-		rows.map(|entry| Ok(serde_json::from_str(&entry?)?))
-			.collect()
+		let mut rows = statement.query([i64::try_from(limit).unwrap_or(i64::MAX)])?;
+		let mut out = Vec::new();
+		while let Some(row) = rows.next()? {
+			let json = row.get_ref(0)?.as_str()?;
+			out.push(serde_json::from_str(json)?);
+		}
+		Ok(out)
 	}
 
-	/// Verify the whole audit chain. Returns how many entries it holds.
+	/// Verify the whole audit chain streaming row-by-row with O(1) memory.
+	/// Returns how many entries it holds.
 	pub fn verify_audit(&self) -> Result<Result<u64, ChainBreak>> {
-		let conn = self.conn();
-		let mut statement = conn.prepare("SELECT entry FROM audit ORDER BY seq")?;
-		let entries: Vec<AuditEntry> = statement
-			.query_map([], |r| r.get::<_, String>(0))?
-			.map(|entry| Ok(serde_json::from_str(&entry?)?))
-			.collect::<Result<_>>()?;
-		Ok(verify_chain(GENESIS, &entries).map(|()| entries.len() as u64))
+		let conn = self.read_conn();
+		let mut statement = conn.prepare_cached("SELECT entry FROM audit ORDER BY seq")?;
+		let mut rows = statement.query([])?;
+		let mut verifier = ChainVerifier::new(GENESIS);
+		while let Some(row) = rows.next()? {
+			let json = row.get_ref(0)?.as_str()?;
+			let entry: AuditEntry = serde_json::from_str(json)?;
+			if let Err(broken) = verifier.push(&entry) {
+				return Ok(Err(broken));
+			}
+		}
+		Ok(Ok(verifier.count()))
 	}
 
 	/// When the first audit entry was written, if any.
 	pub fn audit_started(&self) -> Result<Option<Timestamp>> {
-		let first: Option<i64> =
-			self.conn()
-				.query_row("SELECT min(at_us) FROM audit", [], |r| r.get(0))?;
+		let first: Option<i64> = self
+			.read_conn()
+			.prepare_cached("SELECT min(at_us) FROM audit")?
+			.query_row([], |r| r.get(0))?;
 		first.map(from_micros).transpose()
 	}
 }

@@ -117,10 +117,18 @@ pub(crate) fn resolve(
 		}
 		saw
 	};
+	let stream_covers = |prefix: &StreamId, candidate: &StreamId| {
+		let p = prefix.as_str();
+		let c = candidate.as_str();
+		c == p || c.strip_prefix(p).is_some_and(|rest| rest.starts_with('.'))
+	};
 	let stream_denied = |stream: &StreamId| {
+		if denied_classes.is_empty() {
+			return false;
+		}
 		let mut name = stream.as_str();
 		loop {
-			if let Some(spec) = StreamId::new(name).ok().and_then(|id| specs.get(&id)) {
+			if let Some(spec) = specs.get(name) {
 				return intersects(&spec.classes);
 			}
 			let Some((parent, _)) = name.rsplit_once('.') else {
@@ -151,10 +159,7 @@ pub(crate) fn resolve(
 					}
 					let family = spec.id.family();
 					if selector.families.contains(&family)
-						|| selector
-							.streams
-							.iter()
-							.any(|s| Target::Stream(s.clone()).covers(&spec.id))
+						|| selector.streams.iter().any(|s| stream_covers(s, &spec.id))
 					{
 						continue;
 					}
@@ -175,10 +180,7 @@ pub(crate) fn resolve(
 						continue;
 					}
 					if selector.families.contains(family)
-						|| selector
-							.streams
-							.iter()
-							.any(|s| Target::Stream(s.clone()).covers(&spec.id))
+						|| selector.streams.iter().any(|s| stream_covers(s, &spec.id))
 					{
 						continue;
 					}
@@ -260,30 +262,38 @@ pub(crate) fn resolve(
 
 fn clean_value(value: &mut serde_json::Value, redact: bool) {
 	match value {
-		serde_json::Value::String(text) => *text = redact::prepare(text, redact),
+		serde_json::Value::String(text) => redact::prepare_in_place(text, redact),
 		serde_json::Value::Array(items) => items.iter_mut().for_each(|v| clean_value(v, redact)),
 		serde_json::Value::Object(map) => map.values_mut().for_each(|v| clean_value(v, redact)),
 		_ => {}
 	}
 }
 
-pub(crate) fn serve(record: Record, snippet: Option<String>, grant: &Grant) -> ServedRecord {
+pub(crate) fn serve(
+	mut record: Record,
+	mut snippet: Option<String>,
+	grant: &Grant,
+) -> ServedRecord {
 	let redact = !grant.unredacted;
 	let raw = grant.scopes.read_level(&record.stream) == Some(Level::Raw);
-	let mut data = serde_json::Value::Object(record.data);
-	clean_value(&mut data, redact);
+	for value in record.data.values_mut() {
+		clean_value(value, redact);
+	}
+	if let Some(text) = &mut record.text {
+		redact::prepare_in_place(text, redact);
+	}
+	if let Some(snip) = &mut snippet {
+		redact::prepare_in_place(snip, redact);
+	}
 	ServedRecord {
 		id: record.id,
 		stream: record.stream,
 		device: record.device,
 		start: record.start,
 		end: record.end,
-		text: record.text.map(|t| redact::prepare(&t, redact)),
-		snippet: snippet.map(|s| redact::prepare(&s, redact)),
-		data: match data {
-			serde_json::Value::Object(map) => map,
-			_ => serde_json::Map::new(),
-		},
+		text: record.text,
+		snippet,
+		data: record.data,
 		media: if raw { record.media } else { None },
 	}
 }
@@ -403,14 +413,13 @@ fn status(status: quant_store::ClientStatus) -> quant_api::ClientStatus {
 }
 
 /// `GET /v1/me`
-pub async fn me(AxumState(state): Shared, request: SignedAny) -> ApiResult<Json<Me>> {
+pub async fn me(AxumState(_state): Shared, request: SignedAny) -> ApiResult<Json<Me>> {
 	let client = request.client;
-	let grant = state.vault.store.active_grant(client.id)?;
 	Ok(Json(Me {
 		client: client.id,
 		name: client.name,
 		status: status(client.status),
-		grant,
+		grant: request.grant,
 	}))
 }
 

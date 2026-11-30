@@ -240,9 +240,8 @@ pub async fn lock(AxumState(state): Shared, owner: Owner) -> ApiResult<Json<()>>
 	Ok(Json(()))
 }
 
-fn view(state: &State, client: Client) -> ApiResult<ClientView> {
-	let grant = state.vault.store.active_grant(client.id)?;
-	Ok(ClientView {
+fn view_with_grant(client: Client, grant: Option<Grant>) -> ClientView {
+	ClientView {
 		pairing_code: client.pairing_code(),
 		id: client.id,
 		name: client.name,
@@ -253,17 +252,26 @@ fn view(state: &State, client: Client) -> ApiResult<ClientView> {
 		created_at: client.created_at,
 		last_seen: client.last_seen,
 		grant,
-	})
+	}
+}
+
+fn view(state: &State, client: Client) -> ApiResult<ClientView> {
+	let grant = state.vault.store.active_grant(client.id)?;
+	Ok(view_with_grant(client, grant))
 }
 
 /// `GET /v1/owner/clients`
 pub async fn clients(AxumState(state): Shared, _owner: Owner) -> ApiResult<Json<Vec<ClientView>>> {
 	let clients = state.vault.store.clients()?;
+	let mut grants = state.vault.store.active_grants_map()?;
 	Ok(Json(
 		clients
 			.into_iter()
-			.map(|c| view(&state, c))
-			.collect::<ApiResult<_>>()?,
+			.map(|c| {
+				let grant = grants.remove(&c.id);
+				view_with_grant(c, grant)
+			})
+			.collect(),
 	))
 }
 
@@ -516,21 +524,15 @@ pub async fn set_derive_config(
 
 /// `GET /v1/owner/status`
 pub async fn status(AxumState(state): Shared, owner: Owner) -> ApiResult<Json<Status>> {
-	let clients = state.vault.store.clients()?;
+	let (pending_clients, active_grants) = state.vault.store.client_status_counts()?;
 	Ok(Json(Status {
 		version: env!("CARGO_PKG_VERSION").into(),
 		vault_id: state.vault.manifest.vault_id.clone(),
 		session: owner.via,
 		started_at: state.started_at,
 		capture: state.capture_status(),
-		pending_clients: clients
-			.iter()
-			.filter(|c| c.status == ClientStatus::Pending)
-			.count(),
-		active_grants: clients
-			.iter()
-			.filter(|c| c.status == ClientStatus::Active)
-			.count(),
+		pending_clients,
+		active_grants,
 		paused: state.capture_control.paused(),
 	}))
 }
@@ -619,14 +621,8 @@ pub async fn client_audit(
 		.since
 		.unwrap_or_else(|| Timestamp::now() - SignedDuration::from_hours(24));
 	let mine = caller.actor();
-	let entries = state
-		.vault
-		.store
-		.audit_log(since, 20_000)?
-		.into_iter()
-		.filter(|e| e.actor == mine)
-		.take(body.limit.unwrap_or(200).clamp(1, 2000))
-		.collect();
+	let limit = body.limit.unwrap_or(200).clamp(1, 2000);
+	let entries = state.vault.store.audit_log_for_actor(&mine, since, limit)?;
 	Ok(Json(Audit {
 		entries,
 		chain_ok: None,

@@ -246,8 +246,8 @@ impl Vault {
 		let expired = self.store.expired_media(now)?;
 		for hash in &expired {
 			self.media.remove(hash)?;
-			self.store.forget_media(hash)?;
 		}
+		self.store.forget_media_batch(&expired)?;
 		Ok(expired.len())
 	}
 }

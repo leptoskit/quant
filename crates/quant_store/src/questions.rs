@@ -93,32 +93,32 @@ const COLUMNS: &str = "q.id, q.client, q.grant, q.asked_us, q.question, q.purpos
                        q.status, q.answer, q.answered_us, q.records, q.bytes";
 
 fn question_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Question>> {
-	let id: Vec<u8> = row.get(0)?;
-	let client: Vec<u8> = row.get(1)?;
-	let grant: Vec<u8> = row.get(2)?;
+	let id = row.get_ref(0)?.as_blob()?;
+	let client = row.get_ref(1)?.as_blob()?;
+	let grant = row.get_ref(2)?.as_blob()?;
 	let asked: i64 = row.get(3)?;
 	let question: String = row.get(4)?;
 	let purpose: String = row.get(5)?;
 	let model: Option<String> = row.get(6)?;
-	let status: String = row.get(7)?;
+	let status = row.get_ref(7)?.as_str()?;
 	let answer: Option<String> = row.get(8)?;
 	let answered: Option<i64> = row.get(9)?;
 	let records: i64 = row.get(10)?;
 	let bytes: i64 = row.get(11)?;
 	Ok((|| {
 		Ok(Question {
-			id: QuestionId(Uuid::from_slice(&id).map_err(|_| StoreError::Corrupt("question id"))?),
+			id: QuestionId(Uuid::from_slice(id).map_err(|_| StoreError::Corrupt("question id"))?),
 			client: ClientId(
-				Uuid::from_slice(&client).map_err(|_| StoreError::Corrupt("question client"))?,
+				Uuid::from_slice(client).map_err(|_| StoreError::Corrupt("question client"))?,
 			),
 			grant: GrantId(
-				Uuid::from_slice(&grant).map_err(|_| StoreError::Corrupt("question grant"))?,
+				Uuid::from_slice(grant).map_err(|_| StoreError::Corrupt("question grant"))?,
 			),
 			asked_at: from_micros(asked)?,
 			question,
 			purpose,
 			model,
-			status: QuestionStatus::parse(&status)?,
+			status: QuestionStatus::parse(status)?,
 			answer,
 			answered_at: answered.map(from_micros).transpose()?,
 			records: u64::try_from(records).unwrap_or(0),
@@ -129,19 +129,57 @@ fn question_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Question>> {
 }
 
 fn attach_citations(conn: &rusqlite::Connection, questions: &mut [Question]) -> Result<()> {
-	let mut statement = conn.prepare_cached(
-		"SELECT r.id FROM question_citations qc JOIN records r ON r.rowid = qc.record
-		 WHERE qc.question IN (SELECT rowid FROM questions WHERE id = ?1)",
-	)?;
-	for question in questions {
-		let rows = statement.query_map([question.id.0.as_bytes().as_slice()], |row| {
-			row.get::<_, Vec<u8>>(0)
-		})?;
-		for record in rows {
-			let record = record?;
-			question.citations.push(RecordId(
-				Uuid::from_slice(&record).map_err(|_| StoreError::Corrupt("cited record"))?,
+	if questions.is_empty() {
+		return Ok(());
+	}
+	if questions.len() == 1 {
+		let mut statement = conn.prepare_cached(
+			"SELECT r.id FROM question_citations qc JOIN records r ON r.rowid = qc.record
+			 WHERE qc.question = (SELECT rowid FROM questions WHERE id = ?1)",
+		)?;
+		let mut rows = statement.query([questions[0].id.0.as_bytes().as_slice()])?;
+		while let Some(row) = rows.next()? {
+			let record = row.get_ref(0)?.as_blob()?;
+			questions[0].citations.push(RecordId(
+				Uuid::from_slice(record).map_err(|_| StoreError::Corrupt("cited record"))?,
 			));
+		}
+		return Ok(());
+	}
+	let mut index_by_id: std::collections::HashMap<QuestionId, usize> =
+		std::collections::HashMap::with_capacity(questions.len());
+	for (i, q) in questions.iter().enumerate() {
+		index_by_id.insert(q.id, i);
+	}
+	for start in (0..questions.len()).step_by(500) {
+		let end = (start + 500).min(questions.len());
+		let id_bytes: Vec<[u8; 16]> = questions[start..end]
+			.iter()
+			.map(|q| *q.id.0.as_bytes())
+			.collect();
+		let placeholders = vec!["?"; id_bytes.len()].join(", ");
+		let sql = format!(
+			"SELECT q.id, r.id FROM question_citations qc
+			 JOIN questions q ON q.rowid = qc.question
+			 JOIN records r ON r.rowid = qc.record
+			 WHERE q.id IN ({placeholders})"
+		);
+		let mut stmt = conn.prepare(&sql)?;
+		let mut rows = stmt.query(rusqlite::params_from_iter(
+			id_bytes.iter().map(<[u8; 16]>::as_slice),
+		))?;
+		while let Some(row) = rows.next()? {
+			let q_id = QuestionId(
+				Uuid::from_slice(row.get_ref(0)?.as_blob()?)
+					.map_err(|_| StoreError::Corrupt("question id"))?,
+			);
+			let rec_id = RecordId(
+				Uuid::from_slice(row.get_ref(1)?.as_blob()?)
+					.map_err(|_| StoreError::Corrupt("cited record"))?,
+			);
+			if let Some(&idx) = index_by_id.get(&q_id) {
+				questions[idx].citations.push(rec_id);
+			}
 		}
 	}
 	Ok(())
@@ -153,21 +191,25 @@ impl Store {
 	/// honest gap, and an abandoned question stops accepting reads.
 	pub fn abandon_stale_questions(&self, now: Timestamp) -> Result<u64> {
 		let cutoff = micros(now - ANSWER_WINDOW);
-		let changed = self.conn().execute(
-			"UPDATE questions SET status = 'abandoned' WHERE status = 'open' AND asked_us < ?1",
-			[cutoff],
-		)?;
+		let changed = self
+			.conn()
+			.prepare_cached(
+				"UPDATE questions SET status = 'abandoned' WHERE status = 'open' AND asked_us < ?1",
+			)?
+			.execute([cutoff])?;
 		Ok(u64::try_from(changed).unwrap_or(0))
 	}
 
 	/// Open a question. The stored text is the caller's own words; the
 	/// daemon sanitises and length-checks before it gets here.
 	pub fn insert_question(&self, question: &Question) -> Result<()> {
-		self.conn().execute(
-			"INSERT INTO questions (id, client, grant, asked_us, question, purpose, model, \
-			 status, answer, answered_us, records, bytes)
-			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, NULL, 0, 0)",
-			params![
+		self.conn()
+			.prepare_cached(
+				"INSERT INTO questions (id, client, grant, asked_us, question, purpose, model, \
+				 status, answer, answered_us, records, bytes)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, NULL, 0, 0)",
+			)?
+			.execute(params![
 				question.id.0.as_bytes().as_slice(),
 				question.client.0.as_bytes().as_slice(),
 				question.grant.0.as_bytes().as_slice(),
@@ -176,20 +218,36 @@ impl Store {
 				question.purpose,
 				question.model,
 				question.status.as_str(),
-			],
-		)?;
+			])?;
 		Ok(())
+	}
+
+	/// Lightweight hot-path check for `authn::check_purpose`: whether `id`
+	/// belongs to `client` and is still accepting reads (`open` or `answered`),
+	/// without loading text or citations.
+	pub fn question_accepts_reads(&self, id: QuestionId, client: ClientId) -> Result<bool> {
+		Ok(self
+			.read_conn()
+			.prepare_cached(
+				"SELECT 1 FROM questions
+				 WHERE id = ?1 AND client = ?2 AND status IN ('open', 'answered')",
+			)?
+			.query_row(
+				params![id.0.as_bytes().as_slice(), client.0.as_bytes().as_slice()],
+				|_| Ok(()),
+			)
+			.optional()?
+			.is_some())
 	}
 
 	/// One question by id, with its citations.
 	pub fn question(&self, id: QuestionId) -> Result<Option<Question>> {
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let found = conn
-			.query_row(
-				&format!("SELECT {COLUMNS} FROM questions q WHERE q.id = ?1"),
-				[id.0.as_bytes().as_slice()],
-				question_from_row,
-			)
+			.prepare_cached(&format!(
+				"SELECT {COLUMNS} FROM questions q WHERE q.id = ?1"
+			))?
+			.query_row([id.0.as_bytes().as_slice()], question_from_row)
 			.optional()?
 			.transpose()?;
 		if let Some(mut question) = found {
@@ -211,7 +269,7 @@ impl Store {
 		}
 		sql.push_str(" ORDER BY q.asked_us DESC LIMIT ?");
 		bound.push(i64::try_from(limit).unwrap_or(i64::MAX).into());
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement = conn.prepare_cached(&sql)?;
 		let rows = statement.query_map(rusqlite::params_from_iter(bound), question_from_row)?;
 		let mut questions = Vec::new();
@@ -238,8 +296,8 @@ impl Store {
 		let mut conn = self.conn();
 		let tx = conn.transaction()?;
 		let question: Option<i64> = tx
+			.prepare_cached("SELECT rowid FROM questions WHERE id = ?1 AND client = ?2")?
 			.query_row(
-				"SELECT rowid FROM questions WHERE id = ?1 AND client = ?2",
 				params![id.0.as_bytes().as_slice(), client.0.as_bytes().as_slice()],
 				|r| r.get(0),
 			)
@@ -247,11 +305,12 @@ impl Store {
 		let Some(rowid) = question else {
 			return Err(StoreError::NotFound);
 		};
-		let changed = tx.execute(
-			"UPDATE questions SET answer = ?3, answered_us = ?4, status = 'answered'
-			 WHERE rowid = ?1 AND status = 'open'",
-			params![rowid, client.0.as_bytes().as_slice(), answer, micros(now)],
-		)?;
+		let changed = tx
+			.prepare_cached(
+				"UPDATE questions SET answer = ?2, answered_us = ?3, status = 'answered'
+				 WHERE rowid = ?1 AND status = 'open'",
+			)?
+			.execute(params![rowid, answer, micros(now)])?;
 		if changed == 0 {
 			return Err(StoreError::NotFound);
 		}
@@ -274,44 +333,48 @@ impl Store {
 
 	/// Add to a question's totals of what was served under it.
 	pub fn charge_question(&self, id: QuestionId, records: u64, bytes: u64) -> Result<()> {
-		self.conn().execute(
-			"UPDATE questions SET records = records + ?2, bytes = bytes + ?3 WHERE id = ?1",
-			params![
+		self.conn()
+			.prepare_cached(
+				"UPDATE questions SET records = records + ?2, bytes = bytes + ?3 WHERE id = ?1",
+			)?
+			.execute(params![
 				id.0.as_bytes().as_slice(),
 				i64::try_from(records).unwrap_or(i64::MAX),
 				i64::try_from(bytes).unwrap_or(i64::MAX)
-			],
-		)?;
+			])?;
 		Ok(())
 	}
 
 	/// How many questions `grant` opened at or after `since`.
 	pub fn question_count(&self, grant: GrantId, since: Timestamp) -> Result<u64> {
-		let count: i64 = self.conn().query_row(
-			"SELECT count(*) FROM questions WHERE grant = ?1 AND asked_us >= ?2",
-			params![grant.0.as_bytes().as_slice(), micros(since)],
-			|r| r.get(0),
-		)?;
+		let count: i64 = self
+			.read_conn()
+			.prepare_cached("SELECT count(*) FROM questions WHERE grant = ?1 AND asked_us >= ?2")?
+			.query_row(params![grant.0.as_bytes().as_slice(), micros(since)], |r| {
+				r.get(0)
+			})?;
 		Ok(u64::try_from(count).unwrap_or(0))
 	}
 
-	/// Every audit entry carrying `id` as its question, oldest first. The
-	/// question field lives inside the hashed entry JSON, so the trail is
-	/// exactly the entries the chain covers. Ids compare in their raw
-	/// serde form — a bare UUID — matching how entries serialise.
+	/// Every audit entry carrying `id` as its question, oldest first. Uses the
+	/// expression index `audit_by_question` so lookups stay O(log N).
 	pub fn audit_for_question(&self, id: QuestionId, limit: usize) -> Result<Vec<AuditEntry>> {
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement = conn.prepare_cached(
 			"SELECT entry FROM audit
 			 WHERE json_extract(entry, '$.question') = ?1
 			 ORDER BY seq LIMIT ?2",
 		)?;
-		let rows = statement.query_map(
-			params![id.0.to_string(), i64::try_from(limit).unwrap_or(i64::MAX)],
-			|r| r.get::<_, String>(0),
-		)?;
-		rows.map(|entry| Ok(serde_json::from_str(&entry?)?))
-			.collect()
+		let mut rows = statement.query(params![
+			id.0.to_string(),
+			i64::try_from(limit).unwrap_or(i64::MAX)
+		])?;
+		let mut out = Vec::new();
+		while let Some(row) = rows.next()? {
+			let json = row.get_ref(0)?.as_str()?;
+			out.push(serde_json::from_str(json)?);
+		}
+		Ok(out)
 	}
 }
 
