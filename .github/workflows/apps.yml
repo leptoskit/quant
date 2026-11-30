@@ -131,6 +131,9 @@ jobs:
         run: rustup target add aarch64-apple-ios
       - name: Build
         run: leptoskit --app-target ${{ matrix.target }} ${{ matrix.build }}
+      - name: Build the owner browser guest
+        if: matrix.target == 'landing'
+        run: leptoskit --app-target web build --release
       - name: Build the quant CLI and daemon
         if: matrix.target == 'desktop'
         # The macOS app ships this binary, and the release runbook requires it.
@@ -195,7 +198,7 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium --only-shell
-      - name: Hydrated browser regression checks
+      - name: Landing and owner browser regression checks
         if: matrix.target == 'landing'
         env:
           LEPTOS_ENV: PROD
@@ -217,6 +220,7 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:4202/readyz > /dev/null
           npm run test:browser
+          QUANT_LANDING_URL=http://127.0.0.1:4202 cargo test --locked -p quant_web_server --test browser -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         if: always() && matrix.target == 'landing'
         with:
