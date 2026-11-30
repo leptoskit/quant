@@ -16,7 +16,7 @@ resources and release artifacts remain destinations of this one application.
 | `relay` | Relay server image; `deploy/relay/` | Staging, then an invite-gated pilot on one persistent instance. |
 | `desktop` | Signed macOS app plus the `quant` CLI/daemon | Local install, owner pilot, then signed public distribution after packaging gates pass. |
 | `desktop-preview` | Local UI with explicitly labelled, synthetic sample data | Design review and screenshots only; never distribute as the product. |
-| `web` | Product browser frontend | Blocked by `targets.web.unavailable`; authenticated transport is unfinished. |
+| `web` | Product browser frontend | Blocked by `targets.web.unavailable` until the guest uses the local owner gateway and passes the web gate in section 10. |
 | `android` | Debug APK of the phone app (collector incl. Health Connect, BLE, watch sync; optional Vault/Ask companion) | Development builds on the owner's own phone only ([guide](phone.md)). No release until the Android gates in section 10 pass. |
 | `ios` | Unsigned device build of the phone app (collector incl. HealthKit, BLE, WatchConnectivity; optional Vault/Ask companion) | Development builds in the simulator or on the owner's own iPhone only ([guide](phone.md)). No release until the iOS gates in section 10 pass. |
 | `wearos` | Debug Wear OS 3+ watch APK (`platforms/wearos`, incl. Pixel Watch & Samsung Galaxy Watch; built in CI) | Development builds only ([wearables guide](wearables.md)). No release until watch hardware, battery, thermal, and store gates in section 10 pass. |
@@ -502,6 +502,42 @@ and an internal-testing distribution first. Record supported OS versions and
 device classes, migration behavior and a recovery strategy; mobile storefronts
 may require a replacement release rather than an immediate downgrade. Verify
 current platform/store requirements when that release is implemented.
+
+### Local product web gateway
+
+Run `quant daemon` on the owner's machine, then run the gateway from a second
+terminal under the same account.
+
+```sh
+cargo run --locked -p quant_web_server
+```
+
+Use the same `--vault` argument on both commands for a custom vault. The
+gateway connects over the vault's private Unix socket and listens at
+`http://127.0.0.1:7718` by default. `--port` changes both the port and the
+accepted origin. Keep this HTTP listener on the trusted owner's machine,
+without reverse proxies or port forwarding.
+
+Serve the future guest and its assets on this listener. Use relative URLs
+with `credentials: "same-origin"` and `X-Quant-Web: 1` on every API request.
+The browser supplies the exact `Origin` on both POST requests. Keep the
+passphrase in the login form and request body, then clear it after submission.
+
+| Route | Request and response |
+| --- | --- |
+| `POST /api/owner/login` | Send `{"passphrase":"…"}` in the request body with `Content-Type: application/json`. Success returns `204` and sets a session cookie. `401` means the passphrase was refused and `429` means the daemon is throttling unlock attempts. |
+| `GET /api/owner/status` | Returns JSON with `expires_at` and the daemon's `status` object. Prompt for a new login on `401`. |
+| `POST /api/owner/logout` | Returns `204`, clears the cookie, and revokes access at the gateway. The gateway also closes the daemon session when the daemon responds. |
+
+The gateway holds a single owner session in memory. A fresh login replaces
+it, and either process restarting invalidates browser access. The cookie
+is host-only, scoped to `/api/owner`, `HttpOnly`, `SameSite=Strict`, and carries
+an opaque handle. The daemon's 15-minute expiry applies even if the browser
+restores a session cookie. Responses use `Cache-Control: no-store`.
+
+Run `cargo test --locked -p quant_web_server` to exercise the listener with a
+synthetic vault. Guest integration and browser verification are still release
+gates. Any future network listener needs HTTPS and a `Secure` cookie.
 
 ### Phone, Vault, and Ask pilot verification and recovery
 
