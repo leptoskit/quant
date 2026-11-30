@@ -81,7 +81,13 @@ const plugins = imports.map(([, , source]) => {
 });
 assert.deepEqual(plugins, [
   ...(watch ? ["wearable"] : []), "health", "pedometer", "watch-sync", "ble", "battery", "thermal",
+  "secure-store",
 ]);
+const secureStore = imports.at(-1)[2];
+assert.equal(
+  read(join(generated, `${secureStore}.ts`)),
+  read(join(root, "crates/quant_harmonyos_secure_store/harmonyos/SecureStorePlugin.ts")),
+);
 
 console.log(`${target}: ${manifest.deviceTypes.join(", ")} | ${entry.name} → ${page}`);
 console.log(`  Permissions: ${permissions.map(([name, fields]) => `${name}${fields.usedScene ? " (inuse)" : ""}`).join(", ")}`);
