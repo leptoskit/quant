@@ -1,0 +1,8 @@
+#include? "../../.leptoskit/watchos/WatchHost.xcconfig"
+PRODUCT_BUNDLE_IDENTIFIER = $(QUANT_WATCH_BUNDLE_ID)
+INFOPLIST_FILE = $(QUANT_WATCH_GENERATED)/Quant-Info.plist
+CODE_SIGN_ENTITLEMENTS = $(QUANT_WATCH_GENERATED)/Quant.entitlements
+ENABLE_USER_SCRIPT_SANDBOXING = NO
+SWIFT_INCLUDE_PATHS = $(inherited) "$(QUANT_WATCH_GENERATED)/sdk-crates/leptoskit_bridge_ffi/include"
+LIBRARY_SEARCH_PATHS = $(inherited) "$(DERIVED_FILE_DIR)"
+OTHER_LDFLAGS = $(inherited) "@$(DERIVED_FILE_DIR)/RustLinkFlags"

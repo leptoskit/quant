@@ -20,7 +20,7 @@ resources and release artifacts remain destinations of this one application.
 | `android` | Debug APK of the phone app (collector incl. Health Connect, BLE, watch sync; optional Vault/Ask companion) | Development builds on the owner's own phone only ([guide](phone.md)). No release until the Android gates in section 10 pass. |
 | `ios` | Unsigned device build of the phone app (collector incl. HealthKit, BLE, WatchConnectivity; optional Vault/Ask companion) | Development builds in the simulator or on the owner's own iPhone only ([guide](phone.md)). No release until the iOS gates in section 10 pass. |
 | `wearos` | Debug Wear OS 3+ watch APK (`platforms/wearos`, incl. Pixel Watch & Samsung Galaxy Watch; built in CI) | Development builds only ([wearables guide](wearables.md)). No release until watch hardware, battery, thermal, and store gates in section 10 pass. |
-| `watchos` | Apple Watch app (`platforms/watchos`) | Development builds only ([wearables guide](wearables.md)). No release until watchOS hardware, HealthKit workout, battery, thermal, and store gates in section 10 pass. |
+| `watchos` | Apple Watch app ([Xcode host](../platforms/watchos/README.md)) | Packaging work only. The app build still requires SDK watchOS support and a watch-compatible encrypted spool. |
 | `harmonyos` / `harmonyos-watch` | Experimental HarmonyOS phone/tablet and Huawei Watch HAP (`platforms/harmonyos`) | Experimental development builds only ([wearables guide](wearables.md)). No release until HarmonyOS SDK/device gates in section 10 pass. |
 
 Deploy the landing site independently when ready. Prove the relay with a
@@ -50,7 +50,7 @@ claims are already present. Each affects only the destinations listed.
 | Desktop | Produce a distribution signature. The SDK build currently applies an ad-hoc signature; `--release` alone is insufficient. | Developer ID signature, required entitlements, notarization and Gatekeeper checks. |
 | Desktop | Verify capture consent for the executable that actually requests access. | Required purpose strings, permission denial/revocation tests, and approved capture from an installed build. The menu-bar host's current plist alone does not prove this. |
 | Desktop | Synchronize package/app versions and architecture support. | Workspace/config version, plist version/build number, CLI version and native architecture recorded together. |
-| Web/mobile | Complete the product web target (the only target marked `unavailable` in `leptoskit.toml`) and measure the mobile and watch development builds. `android`, `ios`, `wearos`, `watchos`, `harmonyos` and `harmonyos-watch` are selectable so that development builds can be made; none of them is released. | A working target plus the acceptance evidence in section 10; removing `unavailable` alone does not qualify, and a selectable target building does not either. |
+| Web/mobile | Complete the product web target (the only target marked `unavailable` in `leptoskit.toml`), clear the [watchOS build blockers](../platforms/watchos/README.md), and measure mobile and watch development builds. | A working target plus the acceptance evidence in section 10. |
 | Android and Wear OS | Confirm the SDK pin includes the foreground-service fix in https://github.com/leptoskit/leptoskit/pull/1027, which the pinned SDK already has. Before that fix, the Android app crashed about a second after launch on Android 14 and later because the SDK's background plugin restarted its foreground service without a service type (`InvalidForegroundServiceTypeException`), reproduced on Android 14 and Android 16 phones. | Before any Android or Wear OS build is handed to anyone, the app is seen to stay running on an Android 14 or later device with its collecting notification showing. |
 
 Do not label a target production-ready while its prerequisites remain open.
@@ -471,8 +471,9 @@ reconnect, or sustained resource growth beyond the measured release budget.
 
 Do not deploy unreleased web or mobile targets. Only `web` is marked
 `unavailable` in `leptoskit.toml`; `android`, `ios`, `wearos`, `watchos`,
-`harmonyos` and `harmonyos-watch` are selectable so that development builds can
-be made, which is not a release, and none of them has the device evidence below.
+`harmonyos` and `harmonyos-watch` remain selectable for development.
+See the [watchOS host notes](../platforms/watchos/README.md) for the current
+build blockers.
 A first release of each platform requires:
 
 | Platform | Required implementation and acceptance |
@@ -481,7 +482,7 @@ A first release of each platform requires:
 | Android | Native host, collector and encrypted bounded spool; permission/foreground lifecycle; continuous-audio chunking with silent chunks suppressed; location, motion, steps, thermal/usage integrations as actually supported; app-usage access through the platform's explicit settings flow. Administrative privileges must never stand in for specific consent or unsupported capture capabilities. |
 | iOS | Native host and permitted background collection, explicit consent and visible capture state, encrypted bounded spool, interruption/restart handling, and evidence of what continues when backgrounded/locked. Document unsupported data sources instead of promising Android-equivalent capture. |
 | Wear OS (`wearos`) | Wear OS 3+ device verification (Pixel Watch and Samsung Galaxy Watch), Health Services / optional Samsung Health Sensor SDK permission flows, Tile/Complication updates, companion sync fallback, and real-device battery/thermal measurements. |
-| watchOS (`watchos`) | Apple Watch hardware verification, `HealthKit` workout/passive delivery, `WatchConnectivity` companion sync, `WidgetKit` complication timelines, and real-device battery/thermal measurements. |
+| watchOS (`watchos`) | A signed watchOS 10 app containing the guest resources and WidgetKit extension, an SDK watch renderer, an encrypted spool, Apple Watch hardware verification, `HealthKit` workout/passive delivery, `WatchConnectivity` companion sync, complication timelines, and real-device battery/thermal measurements. |
 | HarmonyOS (`harmonyos`, `harmonyos-watch`) | Qualified SDK/host/toolchain, Huawei Watch Sensor/Health/WearEngine hardware verification, signing and device tests. Keep its experimental status explicit until those pass. |
 
 For Android and iOS, require emulator/simulator regression tests and real-device

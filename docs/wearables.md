@@ -79,10 +79,6 @@ phone cards onto a circular face, Quant declares its watch app in
 scripts/wearos-device.sh doctor
 scripts/wearos-device.sh
 
-# Apple Watch (macOS + Xcode + watchOS SDK)
-scripts/watchos-device.sh doctor
-scripts/watchos-device.sh
-
 # Huawei Watch (HarmonyOS SDK + DevEco + hdc)
 scripts/harmonyos-device.sh doctor
 scripts/harmonyos-device.sh
@@ -95,3 +91,7 @@ Apple Silicon watchOS Simulator, install `aarch64-apple-watchos-sim` with
 
 The watchOS vault uses bundled SQLCipher with Apple's CommonCrypto provider.
 Other builds of the vault use vendored OpenSSL.
+
+See the
+[watchOS host notes](../platforms/watchos/README.md) for the Xcode commands
+and verification steps.

@@ -9,16 +9,16 @@ struct QuantComplicationEntry: TimelineEntry {
 }
 
 struct QuantComplicationProvider: TimelineProvider {
-    func placeholder(in context: Context) -> QuantComplicationEntry {
+    func placeholder(in _: Context) -> QuantComplicationEntry {
         QuantComplicationEntry(date: .now, badge: "72", headline: "Recording")
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (QuantComplicationEntry) -> Void) {
+    func getSnapshot(in _: Context, completion: @escaping (QuantComplicationEntry) -> Void) {
         completion(loadEntry())
     }
 
     func getTimeline(
-        in context: Context,
+        in _: Context,
         completion: @escaping (Timeline<QuantComplicationEntry>) -> Void
     ) {
         let entry = loadEntry()
@@ -29,9 +29,9 @@ struct QuantComplicationProvider: TimelineProvider {
     private static let appGroupSuite = "group.dev.leptoskit.quant"
 
     private func loadEntry() -> QuantComplicationEntry {
-        let defaults = UserDefaults(suiteName: Self.appGroupSuite) ?? UserDefaults.standard
-        let badge = defaults.string(forKey: "quant.watch.badge") ?? "REC"
-        let headline = defaults.string(forKey: "quant.watch.headline") ?? "Quant"
+        let defaults = UserDefaults(suiteName: Self.appGroupSuite)
+        let badge = defaults?.string(forKey: "quant.watch.badge") ?? "–"
+        let headline = defaults?.string(forKey: "quant.watch.headline") ?? "No recent reading"
         return QuantComplicationEntry(date: .now, badge: badge, headline: headline)
     }
 }
@@ -47,6 +47,8 @@ struct QuantComplicationView: View {
                 Text("Q").font(.caption2.bold())
                 Text(entry.badge).font(.caption.monospacedDigit())
             }
+        case .accessoryInline:
+            Text(entry.headline)
         default:
             VStack(alignment: .leading, spacing: 2) {
                 Text("Quant").font(.caption2.bold())
@@ -56,12 +58,14 @@ struct QuantComplicationView: View {
     }
 }
 
+@main
 struct QuantWatchComplication: Widget {
     let kind: String = "dev.leptoskit.quant.complication"
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: QuantComplicationProvider()) { entry in
             QuantComplicationView(entry: entry)
+                .containerBackground(for: .widget) { Color.clear }
         }
         .configurationDisplayName("Quant")
         .description("Shows Quant watch recording status and latest heart rate.")
