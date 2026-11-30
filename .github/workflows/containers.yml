@@ -82,23 +82,48 @@ jobs:
           set -euo pipefail
 
           image="quant-${IMAGE_NAME}:ci"
-          container="quant-${IMAGE_NAME}-smoke"
-          volume=""
+          run_id="${GITHUB_RUN_ID:-local}-$$"
+          container="quant-${IMAGE_NAME}-smoke-${run_id}"
+          restored_container="quant-${IMAGE_NAME}-restored-${run_id}"
+          source_volume=""
+          restored_volume=""
+          work_dir="$(mktemp -d)"
+          # Synthetic and non-secret: it exists only on this run's throwaway
+          # volume and is never a usable invite for a deployed relay.
+          invite="quant-ci-synthetic-${run_id}"
+
+          dump_logs() {
+            local name="$1"
+            if docker container inspect "$name" > /dev/null 2>&1; then
+              echo "=== container logs (${name}) ==="
+              docker logs "$name" 2>&1 || true
+            fi
+          }
 
           cleanup() {
-            echo "=== container logs (${container}) ==="
-            docker logs "$container" 2>&1 || true
-            docker rm -f "$container" > /dev/null 2>&1 || true
-            if [ -n "$volume" ]; then
-              docker volume rm -f "$volume" > /dev/null 2>&1 || true
-            fi
+            local status=$?
+            trap - EXIT
+            dump_logs "$restored_container"
+            dump_logs "$container"
+            for name in "$restored_container" "$container"; do
+              docker rm --force "$name" > /dev/null 2>&1 || true
+            done
+            for volume in "${restored_volume:-}" "${source_volume:-}"; do
+              if [ -n "$volume" ]; then
+                docker volume rm --force "$volume" > /dev/null 2>&1 || true
+              fi
+            done
+            rm -rf "$work_dir"
+            exit "$status"
           }
           trap cleanup EXIT
 
           start_container() {
+            local name="$1"
+            local volume="$2"
             local args=(
               --detach
-              --name "$container"
+              --name "$name"
               --read-only
               --tmpfs /tmp
               --publish 127.0.0.1:3000:3000
@@ -110,12 +135,13 @@ jobs:
           }
 
           wait_ready() {
+            local name="$1"
             for _attempt in $(seq 1 60); do
-              if curl --fail --silent http://127.0.0.1:3000/readyz > /dev/null; then
+              if curl --fail --silent --max-time 2 http://127.0.0.1:3000/readyz > /dev/null; then
                 return 0
               fi
-              if [ "$(docker inspect --format '{{.State.Running}}' "$container" 2> /dev/null || echo false)" != "true" ]; then
-                echo "Container ${container} stopped before becoming ready" >&2
+              if [ "$(docker inspect --format '{{.State.Running}}' "$name" 2> /dev/null || echo false)" != "true" ]; then
+                echo "Container ${name} stopped before becoming ready" >&2
                 return 1
               fi
               sleep 1
@@ -124,35 +150,193 @@ jobs:
             return 1
           }
 
-          verify_container() {
-            wait_ready
-            curl --fail --silent --show-error http://127.0.0.1:3000/healthz
+          verify_runtime() {
+            local name="$1"
+            wait_ready "$name"
+            curl --fail --silent --show-error --max-time 10 http://127.0.0.1:3000/healthz
             printf '\n'
-            curl --fail --silent --show-error http://127.0.0.1:3000/readyz
+            curl --fail --silent --show-error --max-time 10 http://127.0.0.1:3000/readyz
             printf '\n'
-            local uid gid
-            uid="$(docker exec "$container" id -u)"
-            gid="$(docker exec "$container" id -g)"
-            echo "container uid=${uid} gid=${gid}"
+            local uid gid readonly_root user
+            uid="$(docker exec "$name" id -u)"
+            gid="$(docker exec "$name" id -g)"
+            readonly_root="$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$name")"
+            user="$(docker inspect --format '{{.Config.User}}' "$name")"
+            echo "container ${name} uid=${uid} gid=${gid} readonly_rootfs=${readonly_root} image_user=${user}"
             test "$uid" = "10001"
             test "$gid" = "10001"
+            test "$readonly_root" = "true"
+            test "$user" = "10001:10001"
+          }
+
+          verify_landing() {
+            verify_runtime "$container"
+
+            local home_file="${work_dir}/home.html"
+            local privacy_file="${work_dir}/privacy.html"
+            local bundle_file="${work_dir}/bundles.txt"
+            local not_found_file="${work_dir}/not-found.html"
+            local status content_type path
+
+            curl --fail --silent --show-error --max-time 10 \
+              --output "$home_file" http://127.0.0.1:3000/
+            grep -Fq 'id="hero-title"' "$home_file"
+            echo "GET / returned the landing page"
+
+            curl --fail --silent --show-error --max-time 10 \
+              --output "$privacy_file" http://127.0.0.1:3000/privacy
+            grep -Fq 'What Quant records' "$privacy_file"
+            grep -Fq 'Where it lives' "$privacy_file"
+            if grep -Fq 'id="hero-title"' "$privacy_file"; then
+              echo "GET /privacy returned the landing page instead of the privacy page" >&2
+              return 1
+            fi
+            echo "GET /privacy returned the privacy page"
+
+            status="$(curl --silent --show-error --max-time 10 \
+              --output "$not_found_file" --write-out '%{http_code}' \
+              http://127.0.0.1:3000/quant-ci-not-a-page)"
+            if [ "$status" != "404" ]; then
+              echo "GET /quant-ci-not-a-page returned ${status}, want 404" >&2
+              return 1
+            fi
+            grep -Fq 'Nothing written here.' "$not_found_file"
+            echo "GET /quant-ci-not-a-page returned 404 with the not-found page"
+
+            # Bundle names may be hashed. Follow the references the rendered
+            # document actually points at rather than guessing file names.
+            grep -oE '/pkg/[A-Za-z0-9._/-]+\.(js|wasm)' "$home_file" | sort -u > "$bundle_file" || true
+            if [ ! -s "$bundle_file" ]; then
+              echo "GET / referenced no /pkg bundle files" >&2
+              return 1
+            fi
+            grep -q '\.js$' "$bundle_file"
+            grep -q '\.wasm$' "$bundle_file"
+            while IFS= read -r path; do
+              content_type="$(curl --fail --silent --show-error --max-time 10 \
+                --output /dev/null --write-out '%{content_type}' \
+                "http://127.0.0.1:3000${path}")"
+              echo "GET ${path} ${content_type}"
+              case "$path" in
+                *.wasm)
+                  test "${content_type%%;*}" = "application/wasm"
+                  ;;
+                *.js)
+                  case "$content_type" in
+                    *javascript*) ;;
+                    *)
+                      echo "GET ${path} returned ${content_type}" >&2
+                      return 1
+                      ;;
+                  esac
+                  ;;
+              esac
+            done < "$bundle_file"
+          }
+
+          invite_listing() {
+            docker exec --user 10001:10001 "$1" /app/server invite list
+          }
+
+          assert_invite_absent() {
+            local listing
+            listing="$(invite_listing "$1")" || return 1
+            printf '%s\n' "$listing" > "${work_dir}/invites-before-seed.txt"
+            if grep -Fq -- "$invite" "${work_dir}/invites-before-seed.txt"; then
+              echo "A fresh volume already contains the synthetic invite" >&2
+              return 1
+            fi
+            echo "Fresh relay volume holds no synthetic invite (negative control)"
+          }
+
+          assert_invite_listed() {
+            local listing
+            listing="$(invite_listing "$1")" || return 1
+            printf '%s\n' "$listing"
+            if ! grep -Fxq -- "${invite}  unused" <<< "$listing"; then
+              echo "Seeded invite is missing from $1; the volume did not keep its row" >&2
+              return 1
+            fi
+            echo "Found the seeded invite through /app/server invite list on $1"
+          }
+
+          seed_invite() {
+            local code
+            code="$(docker exec --user 10001:10001 "$1" /app/server invite add "$invite")"
+            if [ "$code" != "$invite" ]; then
+              echo "Seeding the invite printed '${code}', want '${invite}'" >&2
+              return 1
+            fi
+            echo "Seeded the synthetic invite through /app/server invite add"
+          }
+
+          stop_cleanly() {
+            local name="$1"
+            local code
+            # The server fails /readyz, waits 5s, then drains for 20s.
+            docker stop --time 30 "$name" > /dev/null
+            code="$(docker inspect --format '{{.State.ExitCode}}' "$name")"
+            echo "container ${name} exited with code ${code}"
+            test "$code" = "0"
+          }
+
+          backup_volume() {
+            local volume="$1"
+            local destination="$2"
+            mkdir -p "$destination"
+            chmod 0777 "$destination"
+            docker run --rm --read-only --tmpfs /tmp --user 10001:10001 \
+              --mount "type=volume,src=${volume},dst=/from,ro" \
+              --mount "type=bind,src=${destination},dst=/to" \
+              --entrypoint sh "$image" -c 'find /from -mindepth 1 -maxdepth 1 -exec cp -a {} /to/ \;'
+          }
+
+          restore_volume() {
+            local volume="$1"
+            local source="$2"
+            docker run --rm --read-only --tmpfs /tmp --user 10001:10001 \
+              --mount "type=volume,src=${volume},dst=/data" \
+              --mount "type=bind,src=${source},dst=/backup,ro" \
+              --entrypoint sh "$image" -c 'find /backup -mindepth 1 -maxdepth 1 -exec cp -a {} /data/ \;'
           }
 
           if [ "$IMAGE_NAME" = "relay" ]; then
-            volume="quant-relay-smoke-data"
-            docker volume create "$volume" > /dev/null
-          fi
+            source_volume="quant-relay-smoke-source-${run_id}"
+            docker volume create "$source_volume" > /dev/null
+            start_container "$container" "$source_volume"
+            verify_runtime "$container"
+            docker exec --user 10001:10001 "$container" test -s /data/relay.sqlite3
+            assert_invite_absent "$container"
 
-          start_container
-          verify_container
+            seed_invite "$container"
+            assert_invite_listed "$container"
 
-          if [ "$IMAGE_NAME" = "relay" ]; then
-            docker exec "$container" test -s /data/relay.sqlite3
-            echo "=== container logs before restart (${container}) ==="
-            docker logs "$container" 2>&1 || true
-            docker stop "$container" > /dev/null
+            echo "=== clean stop before restart ==="
+            stop_cleanly "$container"
             docker rm "$container" > /dev/null
-            start_container
-            verify_container
-            docker exec "$container" test -s /data/relay.sqlite3
+            start_container "$container" "$source_volume"
+            verify_runtime "$container"
+            assert_invite_listed "$container"
+
+            echo "=== clean stop before backup ==="
+            stop_cleanly "$container"
+            docker rm "$container" > /dev/null
+            backup_volume "$source_volume" "${work_dir}/backup"
+            if [ ! -s "${work_dir}/backup/relay.sqlite3" ]; then
+              echo "Backup is missing a non-empty relay.sqlite3" >&2
+              exit 1
+            fi
+            ls -la "${work_dir}/backup"
+
+            restored_volume="quant-relay-smoke-restored-${run_id}"
+            docker volume create "$restored_volume" > /dev/null
+            restore_volume "$restored_volume" "${work_dir}/backup"
+            start_container "$restored_container" "$restored_volume"
+            verify_runtime "$restored_container"
+            assert_invite_listed "$restored_container"
+            echo "Relay persistence and restore gate passed"
+          else
+            start_container "$container" ""
+            verify_landing
+            echo "Landing route and bundle gate passed"
           fi
