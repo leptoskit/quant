@@ -243,7 +243,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 				.await
 			}
 		})
-		.with_state(options);
+		.with_state(options.clone());
 
 	let cache = Arc::new(PageCache {
 		home: prerender_page(&ssr, "/", StatusCode::OK, HTML_CACHE_CONTROL).await?,
@@ -269,12 +269,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		.fallback(serve_not_found)
 		.with_state(cache);
 
+	// `leptos_routes` is also what registers every server function the app
+	// publishes, such as the deploy checks' `GET /api/health`. The cached pages
+	// replace its page routes, but the published API still belongs on the live
+	// router, so register the server functions with an empty page listing.
+	let api_options = options.clone();
+	let api = Router::new()
+		.leptos_routes(&options, Vec::new(), move || shell(api_options.clone()))
+		.with_state(options);
+
 	// The built files are served with their precompressed brotli and gzip
 	// copies when the browser accepts them.
 	let app = landing_backend::router()
 		.nest_service("/pkg", pkg_service)
 		.nest_service("/assets", assets_service)
 		.merge(readiness.routes())
+		.merge(api)
 		.merge(pages);
 	let listener = tokio::net::TcpListener::bind(address).await?;
 
