@@ -763,20 +763,17 @@ impl Worker {
 		Ok(self.companion.as_ref().expect("just set").clone())
 	}
 
-	/// Make the companion's own signing key. This is called only by an
-	/// explicit companion request, never by collection or a query.
-	fn create_companion_identity(&mut self) -> Result<(), String> {
-		let link = self
-			.saved
-			.link
-			.clone()
-			.ok_or_else(|| "Connect to your vault first".to_owned())?;
-		let endpoint = endpoint(&link)?;
+	/// Open the companion's key, creating one only for an explicit request.
+	fn load_or_create_companion(&mut self, link: &str) -> Result<(), String> {
+		let endpoint = endpoint(link)?;
 		let path = self.config.companion_identity();
-		let identity = Identity::generate(format!("{} (companion)", self.config.name));
-		identity.save(&path).map_err(|error| {
-			format!("This phone's companion identity could not be saved: {error}")
-		})?;
+		let identity =
+			Identity::load_or_create(&path, || format!("{} (companion)", self.config.name))
+				.map_err(|error| {
+					format!(
+						"This phone's companion identity could not be loaded or created: {error}"
+					)
+				})?;
 		self.stats.approve = None;
 		self.ask.approve = None;
 		self.companion_change = None;
@@ -933,12 +930,8 @@ impl Worker {
 			return Err("Connect to your vault first".to_owned());
 		}
 		let link = self.saved.link.clone().expect("checked");
-		if !self.config.companion_identity().exists() {
-			// The only path that makes a new companion key: an explicit
-			// request after no request, a forget, or a lost grant.
-			self.create_companion_identity()?;
-			self.companion_requested.clone_from(&capabilities);
-			return self.pair_companion(&capabilities).await;
+		if self.companion.is_none() || !self.config.companion_identity().exists() {
+			self.load_or_create_companion(&link)?;
 		}
 		let client = self.companion_client(&link)?;
 		if client.identity().client.is_none() {
@@ -1024,20 +1017,14 @@ impl Worker {
 			}
 		};
 		let path = self.config.companion_identity();
-		self.companion = Some(client);
 		// Always persist the answer: a file written before the first pairing
 		// reply has no client id yet, and a pending refresh must repair it.
-		if let Err(error) = self
-			.companion
-			.as_ref()
-			.expect("just set")
-			.identity()
-			.save(&path)
-		{
+		if let Err(error) = client.identity().save(&path) {
 			return Err(format!(
 				"This phone's companion identity could not be saved: {error}"
 			));
 		}
+		self.companion = Some(client);
 		match pairing.status {
 			ClientStatus::Pending => {
 				self.apply_pending(&pairing.pairing_code, capabilities);
@@ -2079,13 +2066,8 @@ impl Worker {
 				.ok_or("No pairing link yet".to_owned())?;
 			let endpoint = endpoint(link)?;
 			let path = self.config.identity();
-			let identity = match Identity::load(&path) {
-				Ok(identity) => identity,
-				Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-					Identity::generate(self.config.name.clone())
-				}
-				Err(error) => return Err(format!("can't read {}: {error}", path.display())),
-			};
+			let identity = Identity::load_or_create(&path, || self.config.name.clone())
+				.map_err(|error| format!("can't load or create {}: {error}", path.display()))?;
 			self.client = Some(Client::new(endpoint, identity));
 		}
 		Ok(self.client.as_mut().expect("just set"))
@@ -2151,6 +2133,7 @@ impl Worker {
 		if before != Some(pairing.client)
 			&& let Err(error) = client.identity().save(&identity_path)
 		{
+			self.client = None;
 			return Link::Unreachable {
 				reason: format!("can't save {}: {error}", identity_path.display()),
 			};
