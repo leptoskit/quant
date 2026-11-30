@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::Result;
 use crate::Store;
 use crate::StoreError;
+use crate::audit::append_audit;
 use crate::from_micros;
 use crate::micros;
 
@@ -296,11 +297,12 @@ impl Store {
 		])?;
 
 		if audit_request {
-			self.audit_and_commit(tx, pairing_request_audit(&client))?;
-		} else {
-			tx.commit()?;
+			append_audit(&tx, pairing_request_audit(&client))?;
 		}
+
+		tx.commit()?;
 		self.bump_access_epoch();
+
 		Ok(client)
 	}
 
