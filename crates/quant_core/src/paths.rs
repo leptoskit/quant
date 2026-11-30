@@ -62,6 +62,22 @@ pub fn secure_socket_dir(root: &Path) -> std::io::Result<()> {
 /// Returns an I/O error if the temporary file cannot be created in the
 /// destination directory, prepared, written, or renamed.
 pub fn write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+	private_temp(path, contents)?
+		.persist(path)
+		.map_err(|error| error.error)?;
+	Ok(())
+}
+
+/// Atomically publish a new file with owner-only permissions on Unix.
+/// Returns `AlreadyExists` if there is already an entry at `path`.
+pub fn create_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+	private_temp(path, contents)?
+		.persist_noclobber(path)
+		.map_err(|error| error.error)?;
+	Ok(())
+}
+
+fn private_temp(path: &Path, contents: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
 	let parent = path
 		.parent()
 		.filter(|parent| !parent.as_os_str().is_empty())
@@ -81,8 +97,7 @@ pub fn write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 	}
 
 	temp.write_all(contents)?;
-	temp.persist(path).map_err(|error| error.error)?;
-	Ok(())
+	Ok(temp)
 }
 
 #[cfg(unix)]
