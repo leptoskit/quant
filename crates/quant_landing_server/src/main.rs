@@ -24,12 +24,15 @@ use leptoskit::server::axum::body::Bytes;
 use leptoskit::server::axum::body::to_bytes;
 use leptoskit::server::axum::extract::State;
 use leptoskit::server::axum::http::HeaderMap;
+use leptoskit::server::axum::http::HeaderName;
 use leptoskit::server::axum::http::HeaderValue;
+use leptoskit::server::axum::http::Method;
 use leptoskit::server::axum::http::Request;
 use leptoskit::server::axum::http::StatusCode;
 use leptoskit::server::axum::http::header;
 use leptoskit::server::axum::middleware::Next;
 use leptoskit::server::axum::middleware::from_fn;
+use leptoskit::server::axum::response::IntoResponse;
 use leptoskit::server::axum::response::Response;
 use leptoskit::server::axum::routing::get;
 use leptoskit::server::leptos_axum::LeptosRoutes;
@@ -210,7 +213,14 @@ fn package_router(directory: &Path) -> Router {
 }
 
 async fn serve_uncached_package(mut request: Request<Body>, next: Next) -> Response {
-	// A rollout can replace a fixed-name bundle without changing file metadata.
+	let is_head = request.method() == Method::HEAD;
+	let conditional_status = match *request.method() {
+		Method::GET | Method::HEAD => package_precondition_status(request.headers()),
+		_ => None,
+	};
+
+	// A rollout can replace a bundle with the same mtime, so this route has no
+	// validators.
 	let headers = request.headers_mut();
 	for name in [
 		header::IF_MODIFIED_SINCE,
@@ -221,16 +231,46 @@ async fn serve_uncached_package(mut request: Request<Body>, next: Next) -> Respo
 		headers.remove(name);
 	}
 
-	if headers.remove(header::IF_RANGE).is_some() {
+	let has_if_range = headers.remove(header::IF_RANGE).is_some();
+	// Preconditions come before ranges. If-Range has no validator to match, and
+	// Range applies to GET.
+	if conditional_status.is_some() || has_if_range || is_head {
 		headers.remove(header::RANGE);
 	}
 
 	let mut response = next.run(request).await;
+
+	// Let the file service resolve the representation first so missing files
+	// still return 404.
+	if let Some(status) = conditional_status.filter(|_| response.status().is_success()) {
+		response = (status, [(header::VARY, VARY_ACCEPT_ENCODING)]).into_response();
+	}
+
+	// The static service's missing-file fallback also supplies a body for HEAD.
+	if is_head {
+		*response.body_mut() = Body::empty();
+	}
+
 	let headers = response.headers_mut();
 	headers.remove(header::LAST_MODIFIED);
 	headers.remove(header::ETAG);
 	headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
 	response
+}
+
+/// Resolve RFC 9110 tag preconditions for a representation without an entity
+/// tag.
+fn package_precondition_status(headers: &HeaderMap) -> Option<StatusCode> {
+	let is_wildcard = |name: HeaderName| {
+		let mut values = headers.get_all(name).iter();
+		matches!((values.next(), values.next()), (Some(value), None) if value.as_bytes().trim_ascii() == b"*")
+	};
+
+	if headers.contains_key(header::IF_MATCH) && !is_wildcard(header::IF_MATCH) {
+		return Some(StatusCode::PRECONDITION_FAILED);
+	}
+
+	is_wildcard(header::IF_NONE_MATCH).then_some(StatusCode::NOT_MODIFIED)
 }
 
 #[tokio::main]

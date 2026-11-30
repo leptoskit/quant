@@ -2,9 +2,9 @@ use std::fs;
 use std::time::Duration;
 use std::time::SystemTime;
 
-use leptoskit::server::axum::http::HeaderName;
-
 use super::*;
+
+type RequestHeaders<'a> = &'a [(HeaderName, &'a str)];
 
 #[tokio::test]
 async fn page_validator_matches_the_selected_bytes() {
@@ -65,6 +65,136 @@ fn conditional_missing_page_stays_not_found() {
 }
 
 #[tokio::test]
+async fn package_get_and_head_honor_entity_tag_preconditions() {
+	let directory = tempfile::tempdir().expect("temporary bundle directory");
+	fs::write(directory.path().join("app.js"), b"bundle").expect("write bundle");
+	let app = package_router(directory.path());
+	let cases: &[(&str, RequestHeaders<'_>, StatusCode)] = &[
+		("/app.js", &[], StatusCode::OK),
+		("/app.js", &[(header::IF_MATCH, "*")], StatusCode::OK),
+		(
+			"/app.js",
+			&[(header::IF_MATCH, "\"old\", W/\"other\"")],
+			StatusCode::PRECONDITION_FAILED,
+		),
+		(
+			"/app.js",
+			&[(header::IF_NONE_MATCH, "\"old\"")],
+			StatusCode::OK,
+		),
+		(
+			"/app.js",
+			&[(header::IF_MATCH, "*"), (header::IF_NONE_MATCH, "*")],
+			StatusCode::NOT_MODIFIED,
+		),
+		(
+			"/app.js",
+			&[(header::IF_MATCH, "\"old\""), (header::IF_NONE_MATCH, "*")],
+			StatusCode::PRECONDITION_FAILED,
+		),
+		(
+			"/missing.js",
+			&[(header::IF_MATCH, "\"old\"")],
+			StatusCode::NOT_FOUND,
+		),
+		(
+			"/missing.js",
+			&[(header::IF_NONE_MATCH, "*")],
+			StatusCode::NOT_FOUND,
+		),
+	];
+
+	for method in [Method::GET, Method::HEAD] {
+		for &(path, headers, status) in cases {
+			let response = request(&app, method.clone(), path, headers).await;
+			assert_eq!(response.status(), status, "{method} {path} {headers:?}");
+			assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+			assert_eq!(response.headers()[header::VARY], "accept-encoding");
+			assert!(!response.headers().contains_key(header::LAST_MODIFIED));
+			assert!(!response.headers().contains_key(header::ETAG));
+
+			if status == StatusCode::OK {
+				assert_eq!(response.headers()[header::CONTENT_LENGTH], "6");
+			}
+
+			if method == Method::GET && status == StatusCode::OK {
+				assert_eq!(body(response).await, b"bundle".as_slice());
+			} else if method == Method::HEAD || status != StatusCode::NOT_FOUND {
+				assert!(
+					body(response).await.is_empty(),
+					"{method} {path} {headers:?}"
+				);
+			}
+		}
+	}
+}
+
+#[tokio::test]
+async fn package_ranges_follow_preconditions() {
+	let directory = tempfile::tempdir().expect("temporary bundle directory");
+	fs::write(directory.path().join("app.js"), b"bundle").expect("write bundle");
+	let app = package_router(directory.path());
+
+	let partial = request(
+		&app,
+		Method::GET,
+		"/app.js",
+		&[(header::RANGE, "bytes=1-3"), (header::IF_MATCH, "*")],
+	)
+	.await;
+	assert_eq!(partial.status(), StatusCode::PARTIAL_CONTENT);
+	assert_eq!(partial.headers()[header::CONTENT_RANGE], "bytes 1-3/6");
+	assert_eq!(partial.headers()[header::CACHE_CONTROL], "no-store");
+	assert_eq!(body(partial).await, b"und".as_slice());
+
+	let full = request(
+		&app,
+		Method::GET,
+		"/app.js",
+		&[(header::RANGE, "bytes=1-3"), (header::IF_RANGE, "\"old\"")],
+	)
+	.await;
+	assert_eq!(full.status(), StatusCode::OK);
+	assert!(!full.headers().contains_key(header::CONTENT_RANGE));
+	assert_eq!(body(full).await, b"bundle".as_slice());
+
+	let outside_bundle = "bytes=10-12";
+	let unsatisfiable = request(
+		&app,
+		Method::GET,
+		"/app.js",
+		&[(header::RANGE, outside_bundle)],
+	)
+	.await;
+	assert_eq!(unsatisfiable.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+
+	let conditional = request(
+		&app,
+		Method::GET,
+		"/app.js",
+		&[
+			(header::RANGE, outside_bundle),
+			(header::IF_NONE_MATCH, "*"),
+		],
+	)
+	.await;
+	assert_eq!(conditional.status(), StatusCode::NOT_MODIFIED);
+	assert!(!conditional.headers().contains_key(header::CONTENT_RANGE));
+	assert!(body(conditional).await.is_empty());
+
+	let head = request(
+		&app,
+		Method::HEAD,
+		"/app.js",
+		&[(header::RANGE, outside_bundle)],
+	)
+	.await;
+	assert_eq!(head.status(), StatusCode::OK);
+	assert_eq!(head.headers()[header::CONTENT_LENGTH], "6");
+	assert!(body(head).await.is_empty());
+}
+
+#[tokio::test]
 async fn old_bundle_dates_do_not_hide_same_mtime_replacements() {
 	let directory = tempfile::tempdir().expect("temporary bundle directory");
 	let previous = leptoskit::server::static_files(directory.path());
@@ -100,38 +230,51 @@ async fn old_bundle_dates_do_not_hide_same_mtime_replacements() {
 			bytes
 		};
 		let bytes_a = write_bundle(script_a);
-		let stale = request(&previous, "/app.js", &[(header::ACCEPT_ENCODING, encoding)]).await;
+		let stale = request(
+			&previous,
+			Method::GET,
+			"/app.js",
+			&[(header::ACCEPT_ENCODING, encoding)],
+		)
+		.await;
 		assert_eq!(stale.status(), StatusCode::OK);
 		let last_modified = stale.headers()[header::LAST_MODIFIED].clone();
 		assert_eq!(body(stale).await, bytes_a.as_slice());
 		let bytes_b = write_bundle(script_b);
 
-		let headers = [
-			(header::ACCEPT_ENCODING, encoding),
-			(
-				header::IF_MODIFIED_SINCE,
-				last_modified.to_str().expect("ASCII date"),
-			),
+		let date = last_modified.to_str().expect("ASCII date");
+		let conditions: &[RequestHeaders<'_>] = &[
+			&[(header::IF_MODIFIED_SINCE, date)],
+			&[(header::IF_UNMODIFIED_SINCE, "Sat, 29 Oct 1994 19:43:31 GMT")],
+			&[(header::RANGE, "bytes=0-3"), (header::IF_RANGE, date)],
 		];
-		let response = request(&current, "/app.js", &headers).await;
-		assert_eq!(response.status(), StatusCode::OK);
-		assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-		assert_eq!(response.headers()[header::VARY], "accept-encoding");
-		assert!(!response.headers().contains_key(header::LAST_MODIFIED));
-		assert!(!response.headers().contains_key(header::ETAG));
-		assert_eq!(
-			response.headers().get(header::CONTENT_ENCODING),
-			(encoding == "gzip").then_some(&ENCODING_GZIP)
-		);
-		assert_eq!(body(response).await, bytes_b.as_slice());
-	}
 
-	let missing = request(&current, "/missing.js", &[(header::IF_NONE_MATCH, "*")]).await;
-	assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+		for condition in conditions {
+			let mut headers = vec![(header::ACCEPT_ENCODING, encoding)];
+			headers.extend_from_slice(condition);
+			let response = request(&current, Method::GET, "/app.js", &headers).await;
+			assert_eq!(response.status(), StatusCode::OK, "{headers:?}");
+			assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+			assert_eq!(response.headers()[header::VARY], "accept-encoding");
+			assert!(!response.headers().contains_key(header::LAST_MODIFIED));
+			assert!(!response.headers().contains_key(header::ETAG));
+			assert!(!response.headers().contains_key(header::CONTENT_RANGE));
+			assert_eq!(
+				response.headers().get(header::CONTENT_ENCODING),
+				(encoding == "gzip").then_some(&ENCODING_GZIP)
+			);
+			assert_eq!(body(response).await, bytes_b.as_slice());
+		}
+	}
 }
 
-async fn request(app: &Router, path: &str, headers: &[(HeaderName, &str)]) -> Response {
-	let mut request = Request::builder().uri(path);
+async fn request(
+	app: &Router,
+	method: Method,
+	path: &str,
+	headers: RequestHeaders<'_>,
+) -> Response {
+	let mut request = Request::builder().method(method).uri(path);
 	for (name, value) in headers {
 		request = request.header(name, *value);
 	}
