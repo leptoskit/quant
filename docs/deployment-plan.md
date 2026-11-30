@@ -299,27 +299,33 @@ client traffic. Use `wss://`, preserve the external host through any proxy,
 and keep automatic idle shutdown disabled. Keep proxy timeouts compatible
 with the daemon's 30-second ping interval.
 
-Bootstrap invite gating on the persistent database before opening registration
-to general traffic. Run the image's `/app/server invite add` through a private
-operator console; the first invite enables gating. Keep the initial endpoint
-restricted to the pilot until this is done. Store the generated code privately;
-do not embed it in the image or a public release record.
+Bootstrap registration on the persistent database before opening the endpoint
+to general traffic. The hosted pilot runs with
+`RELAY_REGISTRATION="invite-only"` from `deploy/relay/fly.toml`, so a fresh
+volume refuses every new rendezvous id until an invite exists. Run the image's
+`/app/server invite add` through a private operator console before the pilot
+daemon starts, or it will be refused and retry. Keep the initial endpoint
+restricted to the pilot until the invite exists and a daemon without one has
+been refused. Store the generated code privately; do not embed it in the image
+or a public release record. Do not set `RELAY_REGISTRATION=open` on the pilot.
 
 ### End-to-end acceptance
 
 Use a synthetic daemon and a second client, then repeat for the owner pilot:
 
-1. Configure the daemon with `quant relay set wss://<relay-host>` and a pilot
-   invite where required. Confirm `quant relay status` and outbound connection.
+1. Configure the daemon with
+   `quant relay set wss://<relay-host> --invite <pilot-code>`. Confirm
+   `quant relay status` and outbound connection.
 2. Pair and approve the client with limited scopes, lookback and expiry.
 3. Make the direct path unreachable and prove the request actually used the
    relay; a healthy direct request is not a relay test.
 4. Verify certificate-pin mismatch rejection, unapproved-client rejection,
    insufficient-scope rejection, a successful permitted request and its audit
    entry. Verify revoked grants stop working.
-5. Restart the relay. Confirm existing sockets reconnect and registrations,
-   invite state and usage counters survive. An empty database is a failed
-   persistence test, not a successful restart.
+5. Restart the relay. Confirm existing daemons reconnect by proof of key
+   without a new invite, and registrations, invite state and usage counters
+   survive. An empty database is a failed persistence test, not a successful
+   restart.
 6. Exercise configured limits and an interrupted upload/retry without duplicate
    ingestion or unbounded backlog. Check logs contain no payloads or keys.
 
@@ -582,8 +588,9 @@ Gates before adopting LeptosKit Cloud once those SDK limits are lifted:
   plain `lk deploy` ship to Cloud.
 - Run the relay as exactly one always-on instance (`min = 1`, `max = 1`,
   `sleep = "never"`), because its connection routing is in process memory.
-- Provide another route for `relay invite add` before using invite gating there,
-  because Cloud has no way to run a one-off command in a container.
+- Provide another route for `relay invite add` before deploying the relay
+  there, because Cloud has no way to run a one-off command in a container and
+  invite-only registration starts closed.
 - Verify on the live service that UID 10001 can write the mounted `/data` volume
   and that a `wss://` connection survives more than two minutes idle through its
   proxy.
