@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -30,6 +31,9 @@ class VerifyAndroidBundle {
     private static final String ANDROID = "http://schemas.android.com/apk/res/android";
     private static final String WATCH_FEATURE = "android.hardware.type.watch";
     private static final String STANDALONE = "com.google.android.wearable.standalone";
+    private static final String WEAR_BIND_PERMISSION = "com.google.android.wearable.permission.";
+    private static final String COMPLICATION = "android.support.wearable.complications.";
+    private static final Map<String, String> ENROLLMENT_URI = Map.of("scheme", "quant", "host", "link");
     private static final String GUEST = "base/assets/app.lkb";
     private static final String ABI = "arm64-v8a";
     private static final String BRIDGE = "base/lib/" + ABI + "/libleptoskit_bridge_jni.so";
@@ -208,6 +212,7 @@ class VerifyAndroidBundle {
         require(application != null, "Missing application");
         require(Set.of("", "false").contains(attr(application, "debuggable")), "Bundle is debuggable");
         require(Set.of("", "false").contains(attr(application, "testOnly")), "Bundle is test-only");
+        require(enabled(application), "Application is disabled");
         Element feature = child(root, "uses-feature", WATCH_FEATURE);
         Element standalone = child(application, "meta-data", STANDALONE);
         if (watch) {
@@ -217,14 +222,85 @@ class VerifyAndroidBundle {
                     "Wear OS must declare standalone=true");
             String namespace = PACKAGE + ".wearos.";
             require(child(application, "activity", namespace + "MainActivity") != null, "Missing watch activity");
-            require(child(application, "service", namespace + "TileService") != null, "Missing Wear OS tile service");
-            require(child(application, "service", namespace + "ComplicationDataSource") != null,
-                    "Missing Wear OS complication service");
+            verifyWatchService(application, namespace + "TileService", "BIND_TILE_PROVIDER",
+                    "androidx.wear.tiles.action.BIND_TILE_PROVIDER");
+            Element complication = verifyWatchService(application, namespace + "ComplicationDataSource",
+                    "BIND_COMPLICATION_PROVIDER", COMPLICATION + "ACTION_COMPLICATION_UPDATE_REQUEST");
+            verifyComplicationMetadata(complication);
         } else {
             require(feature == null && standalone == null, "Phone bundle declares Wear OS targeting");
-            require(child(application, "activity", PACKAGE + ".MainActivity") != null, "Missing phone activity");
+            Element activity = child(application, "activity", PACKAGE + ".MainActivity");
+            require(activity != null, "Missing phone activity");
+            require(enabled(activity) && attr(activity, "exported").equals("true"),
+                    "Phone enrollment activity must be enabled and exported");
+            require(attr(application, "permission").isEmpty() && attr(activity, "permission").isEmpty(),
+                    "Phone enrollment activity must be accessible without a permission");
+            require(children(activity, "intent-filter").stream().anyMatch(VerifyAndroidBundle::isEnrollmentFilter),
+                    "Phone enrollment activity requires a VIEW/BROWSABLE/DEFAULT filter for quant://link");
         }
         return versionName;
+    }
+
+    private static boolean isEnrollmentFilter(Element filter) {
+        if (child(filter, "action", "android.intent.action.VIEW") == null
+                || child(filter, "category", "android.intent.category.BROWSABLE") == null
+                || child(filter, "category", "android.intent.category.DEFAULT") == null
+                || child(filter, "uri-relative-filter-group", null) != null) {
+            return false;
+        }
+        // Android combines data declarations within a filter. Quant's enrollment URI
+        // needs only a scheme and host, with no MIME type, port or path restrictions.
+        Set<String> uriParts = new HashSet<>();
+        for (Element data : children(filter, "data")) {
+            var attributes = data.getAttributes();
+            for (int i = 0; i < attributes.getLength(); i++) {
+                Node attribute = attributes.item(i);
+                if (!ANDROID.equals(attribute.getNamespaceURI())) {
+                    continue;
+                }
+                String part = attribute.getLocalName();
+                if (!attribute.getNodeValue().equals(ENROLLMENT_URI.get(part))) {
+                    return false;
+                }
+                uriParts.add(part);
+            }
+        }
+        return uriParts.equals(ENROLLMENT_URI.keySet());
+    }
+
+    private static Element verifyWatchService(Element application, String name, String permission, String action) {
+        Element service = child(application, "service", name);
+        require(service != null, "Missing Wear OS service " + name);
+        require(enabled(service) && attr(service, "exported").equals("true"),
+                name + " must be enabled and exported");
+        require(attr(service, "permission").equals(WEAR_BIND_PERMISSION + permission),
+                name + " requires binding permission " + WEAR_BIND_PERMISSION + permission);
+        require(children(service, "intent-filter").stream().anyMatch(filter ->
+                        child(filter, "action", action) != null && child(filter, "data", null) == null),
+                name + " requires an intent filter for " + action);
+        return service;
+    }
+
+    private static void verifyComplicationMetadata(Element complication) {
+        require(metadataValue(complication, COMPLICATION + "SUPPORTED_TYPES").equals("SHORT_TEXT"),
+                "Wear OS complication requires SUPPORTED_TYPES=SHORT_TEXT");
+        String error = "Wear OS complication requires UPDATE_PERIOD_SECONDS of 0 or at least 300";
+        int updatePeriod;
+        try {
+            updatePeriod = Integer.parseInt(metadataValue(complication, COMPLICATION + "UPDATE_PERIOD_SECONDS"));
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(error);
+        }
+        require(updatePeriod == 0 || updatePeriod >= 300, error);
+    }
+
+    private static String metadataValue(Element service, String name) {
+        Element metadata = child(service, "meta-data", name);
+        return metadata != null && attr(metadata, "resource").isEmpty() ? attr(metadata, "value") : "";
+    }
+
+    private static boolean enabled(Element element) {
+        return Set.of("", "true").contains(attr(element, "enabled"));
     }
 
     private static String attr(Element element, String name) {
@@ -232,13 +308,19 @@ class VerifyAndroidBundle {
     }
 
     private static Element child(Element parent, String tag, String name) {
+        return children(parent, tag).stream()
+                .filter(element -> name == null || name.equals(attr(element, "name")))
+                .findFirst().orElse(null);
+    }
+
+    private static List<Element> children(Element parent, String tag) {
+        List<Element> children = new ArrayList<>();
         for (Node node = parent.getFirstChild(); node != null; node = node.getNextSibling()) {
-            if (node instanceof Element element && element.getTagName().equals(tag)
-                    && (name == null || name.equals(attr(element, "name")))) {
-                return element;
+            if (node instanceof Element element && element.getTagName().equals(tag)) {
+                children.add(element);
             }
         }
-        return null;
+        return children;
     }
 
     private static void require(boolean condition, String message) {

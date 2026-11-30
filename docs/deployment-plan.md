@@ -554,7 +554,13 @@ The `native build android` and `native build wearos` entry points also accept
 `--release --build-number` and write the same target-specific outputs. The
 local gate verifies the signature on every payload entry, validates the AAB
 with bundletool, and checks the package, version, SDK levels, debuggable flag,
-platform declarations, ARM64 JNI library and guest container. Both bundles
+ARM64 JNI library and guest container. In the packaged manifest, it checks
+that the exported phone enrollment activity accepts `quant://link` with a
+VIEW filter containing BROWSABLE and DEFAULT. For Wear OS it checks watch
+targeting and standalone mode, the exported Tile and Complication services
+with their platform binding permissions and intent actions, and the
+Complication's SHORT_TEXT type and update period of zero for push updates
+or at least 300 seconds for periodic updates. Both bundles
 target API 36. The phone has min SDK 26 and the watch has min SDK 30. Both
 currently package only `arm64-v8a`, so devices that need a 32-bit or x86
 binary are outside this package's device coverage.
