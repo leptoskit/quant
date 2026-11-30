@@ -3349,6 +3349,7 @@ dependencies = [
 name = "landing"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "landing_app",
  "landing_backend",
  "leptoskit",
@@ -6300,7 +6301,6 @@ dependencies = [
  "leptoskit_plugin_notifications",
  "leptoskit_plugin_pedometer",
  "leptoskit_plugin_secure_store",
- "leptoskit_plugin_sensors",
  "leptoskit_plugin_thermal",
  "leptoskit_plugin_watch_sync",
  "leptoskit_plugin_wearable",

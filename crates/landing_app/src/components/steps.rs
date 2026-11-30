@@ -2,6 +2,7 @@
 
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
+use skribble_leptoskit::RoughPen;
 use skribble_leptoskit::Shape;
 use skribble_leptoskit::Sketch;
 use skribble_leptoskit::WiredCircle;
@@ -99,6 +100,7 @@ fn StepArrow(index: usize, seed: i64) -> Element {
 					width=88.0
 					height=40.0
 					seed=seed
+					pen=RoughPen::UNIFORM
 					theme=ink.skribble
 					stroke=ink.violet
 					shapes=vec![
@@ -112,6 +114,7 @@ fn StepArrow(index: usize, seed: i64) -> Element {
 					width=40.0
 					height=64.0
 					seed=seed + 50
+					pen=RoughPen::UNIFORM
 					theme=ink.skribble
 					stroke=ink.violet
 					shapes=vec![

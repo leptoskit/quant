@@ -350,8 +350,8 @@ permissions = [
 ]
 
 [bundle]
-optimize = "fast"
-split = true
+optimize = "smallest"
+split = false
 wasm_opt = true
 precompress = true
 

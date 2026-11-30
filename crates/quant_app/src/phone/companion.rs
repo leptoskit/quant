@@ -15,6 +15,7 @@ use leptoskit::prelude::Set;
 use leptoskit::prelude::Switch;
 use leptoskit::prelude::Text;
 use leptoskit::prelude::View;
+use leptoskit::prelude::With;
 use quant_model::phone::Command;
 use quant_model::phone::CompanionCapability;
 use quant_model::phone::CompanionChange;
@@ -46,20 +47,24 @@ pub(crate) fn access_card(state: &State, focus: CompanionCapability) -> Element 
 	let state = state.clone();
 	For(
 		move || {
-			let s = snapshot.get();
-			let (this_state, other_state) = match focus {
-				CompanionCapability::StatsSummary => (s.stats, s.ask),
-				CompanionCapability::AskAgents => (s.ask, s.stats),
-			};
-			vec![AccessPart {
-				focus,
-				this_state,
-				other_state,
-				change: s.companion_change,
-				cap_stats: cap_stats.get(),
-				cap_ask: cap_ask.get(),
-				manage: manage.get(),
-			}]
+			let cap_stats = cap_stats.get();
+			let cap_ask = cap_ask.get();
+			let manage = manage.get();
+			vec![snapshot.with(|s| {
+				let (this_state, other_state) = match focus {
+					CompanionCapability::StatsSummary => (s.stats.clone(), s.ask.clone()),
+					CompanionCapability::AskAgents => (s.ask.clone(), s.stats.clone()),
+				};
+				AccessPart {
+					focus,
+					this_state,
+					other_state,
+					change: s.companion_change.clone(),
+					cap_stats,
+					cap_ask,
+					manage,
+				}
+			})]
 		},
 		Clone::clone,
 		move |part| render_access(&state, &part),

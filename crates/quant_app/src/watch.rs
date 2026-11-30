@@ -16,6 +16,7 @@ use leptoskit::prelude::Get;
 use leptoskit::prelude::ScrollView;
 use leptoskit::prelude::Text;
 use leptoskit::prelude::View;
+use leptoskit::prelude::With;
 use leptoskit::prelude::component;
 use leptoskit_watch::DeliveryMode;
 use leptoskit_watch::SamplingPolicy;
@@ -149,13 +150,14 @@ pub fn WatchScreen(state: State) -> Element {
 	let reset_state = state.clone();
 
 	let alert = move || {
-		let s = snapshot.get();
-		problem
-			.get()
-			.or_else(|| collector.get())
-			.or_else(|| status_from_snapshot(&s).notice)
-			.or_else(|| s.notice.map(|n| n.text))
-			.filter(|text| !text.is_empty())
+		let p = problem.with(Clone::clone);
+		let c = collector.with(Clone::clone);
+		snapshot.with(|s| {
+			p.or(c)
+				.or_else(|| status_from_snapshot(s).notice)
+				.or_else(|| s.notice.as_ref().map(|n| n.text.clone()))
+				.filter(|text| !text.is_empty())
+		})
 	};
 
 	ScrollView().class("flex-1 bg-black").child(
@@ -167,42 +169,37 @@ pub fn WatchScreen(state: State) -> Element {
 					.test_id("watch-title"),
 			)
 			.child(
-				Text(move || {
-					let s = snapshot.get();
-					// Validate the synthesized watch surfaces whenever
-					// snapshot updates so tiles/complications stay within
-					// platform budgets.
-					let _ = build_watch_surfaces(active_watch_kind(), &s);
-					status_from_snapshot(&s).headline
-				})
-				.class("text-base font-semibold text-white")
-				.test_id("watch-headline"),
+				Text(move || snapshot.with(|s| status_from_snapshot(s).headline))
+					.class("text-base font-semibold text-white")
+					.test_id("watch-headline"),
 			)
 			.child(
 				Text(move || {
-					let s = snapshot.get();
-					match (s.latest_heart_rate_bpm, s.steps_today) {
-						(Some(bpm), Some(steps)) => format!("{bpm} bpm · {steps} steps"),
-						(Some(bpm), None) => format!("{bpm} bpm"),
-						(None, Some(steps)) => format!("{steps} steps"),
-						(None, None) => "Waiting for wrist sensors".to_owned(),
-					}
+					snapshot.with(|s| {
+						match (s.latest_heart_rate_bpm, s.steps_today) {
+							(Some(bpm), Some(steps)) => format!("{bpm} bpm · {steps} steps"),
+							(Some(bpm), None) => format!("{bpm} bpm"),
+							(None, Some(steps)) => format!("{steps} steps"),
+							(None, None) => "Waiting for wrist sensors".to_owned(),
+						}
+					})
 				})
 				.class("text-xs text-stone-300")
 				.test_id("watch-vitals"),
 			)
 			.child(
 				Text(move || {
-					let s = snapshot.get();
-					let queue = match s.waiting {
-						0 => "All synced".to_owned(),
-						1 => "1 queued".to_owned(),
-						n => format!("{n} queued"),
-					};
-					match s.battery_percent {
-						Some(pct) => format!("{queue} · {pct}%"),
-						None => queue,
-					}
+					snapshot.with(|s| {
+						let queue = match s.waiting {
+							0 => "All synced".to_owned(),
+							1 => "1 queued".to_owned(),
+							n => format!("{n} queued"),
+						};
+						match s.battery_percent {
+							Some(pct) => format!("{queue} · {pct}%"),
+							None => queue,
+						}
+					})
 				})
 				.class("text-[11px] text-stone-400")
 				.test_id("watch-queue"),
@@ -216,7 +213,7 @@ pub fn WatchScreen(state: State) -> Element {
 				},
 			))
 			.child(For(
-				move || vec![matches!(snapshot.get().storage, Storage::Failed { .. })],
+				move || vec![snapshot.with(|s| matches!(s.storage, Storage::Failed { .. }))],
 				|failed| *failed,
 				move |failed| {
 					if !failed {
@@ -233,7 +230,7 @@ pub fn WatchScreen(state: State) -> Element {
 				View()
 					.class("flex-row items-center justify-center gap-2 pt-1")
 					.child(For(
-						move || vec![snapshot.get().collecting],
+						move || vec![snapshot.with(|s| s.collecting)],
 						|collecting| *collecting,
 						move |collecting| {
 							let toggle = toggle_state.clone();
@@ -280,7 +277,7 @@ pub fn WatchScreen(state: State) -> Element {
 				},
 			))
 			.child(For(
-				move || vec![permissions.get().wearable],
+				move || vec![permissions.with(|p| p.wearable)],
 				|grant| *grant,
 				move |grant| {
 					match grant {

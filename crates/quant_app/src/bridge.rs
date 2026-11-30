@@ -41,7 +41,15 @@ pub async fn send(command: &Command) -> Reply {
 
 #[cfg(all(target_arch = "wasm32", feature = "native"))]
 fn client() -> Result<leptoskit_bridge::guest::Client, String> {
-	leptoskit_bridge::guest::Client::new(quant_model::SERVICE).map_err(|e| e.to_string())
+	static CLIENT: std::sync::OnceLock<leptoskit_bridge::guest::Client> =
+		std::sync::OnceLock::new();
+	if let Some(client) = CLIENT.get() {
+		return Ok(*client);
+	}
+	let client =
+		leptoskit_bridge::guest::Client::new(quant_model::SERVICE).map_err(|e| e.to_string())?;
+	let _ = CLIENT.set(client);
+	Ok(client)
 }
 
 /// Outside the native guest there is no service.

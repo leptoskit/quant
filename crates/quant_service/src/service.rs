@@ -104,7 +104,7 @@ impl Service {
 						.complete(call.id, Err(Error::InvalidArgument))?;
 					return Ok(true);
 				};
-				if let Some(job) = self.command(command) {
+				if let Some(job) = Self::command(command) {
 					self.next_ticket += 1;
 					self.commands.insert(self.next_ticket, call.id);
 					self.core.send(job, Some(self.next_ticket));
@@ -131,7 +131,7 @@ impl Service {
 	}
 
 	/// The worker's job for a command, or `None` when it is done here.
-	fn command(&self, command: Command) -> Option<Job> {
+	fn command(command: Command) -> Option<Job> {
 		Some(match command {
 			Command::Refresh => Job::Refresh { moments: true },
 			Command::Unlock { passphrase } => Job::Unlock(Zeroizing::new(passphrase)),
@@ -160,11 +160,7 @@ impl Service {
 				crate::desktop::open_url(pane.url());
 				return None;
 			}
-			Command::OpenAtLogin { enabled } => {
-				let now = crate::autostart::set_registered(enabled);
-				self.core.shared.update(|s| s.opens_at_login = now);
-				return None;
-			}
+			Command::OpenAtLogin { enabled } => Job::OpenAtLogin(enabled),
 			Command::TouchIdChallenge => Job::TouchIdChallenge,
 			Command::UnlockWithDevice {
 				device,

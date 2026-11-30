@@ -17,7 +17,7 @@ default = []
 ui-preview = []
 # The native Wasm guest. The window talks only to the app's own service.
 native = ["leptoskit/guest", "leptoskit_bridge/guest"]
-macos = ["native", "leptoskit/macos"]
+macos = ["native", "leptoskit/macos", "dep:leptoskit_plugin_device_keys"]
 # The phone screen and its collector, in place of the desktop window. The
 # guest drives the plugins that record location, app usage, battery and
 # thermal state, and hands what they report to the `quant-phone` service.
@@ -33,14 +33,13 @@ phone = [
 	"dep:leptoskit_plugin_notifications",
 	"dep:leptoskit_plugin_pedometer",
 	"dep:leptoskit_plugin_secure_store",
-	"dep:leptoskit_plugin_sensors",
 	"dep:leptoskit_plugin_thermal",
 	"dep:leptoskit_plugin_watch_sync",
 	"dep:leptoskit_plugin_wearable",
 ]
 android = ["phone", "leptoskit/android"]
 ios = ["phone", "leptoskit/ios"]
-watch = ["phone", "leptoskit/watch"]
+watch = ["phone", "leptoskit/watch", "dep:leptoskit_watch"]
 wearos = ["watch", "leptoskit/wearos"]
 watchos = ["watch", "leptoskit/watchos"]
 harmonyos = ["phone"]
@@ -50,9 +49,11 @@ devtools = ["leptoskit/devtools"]
 
 [dependencies]
 leptoskit = { workspace = true }
-leptoskit_watch = { workspace = true }
 quant_model = { workspace = true }
 serde_json = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+leptoskit_watch = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 base64 = { workspace = true, optional = true }
@@ -61,16 +62,16 @@ leptoskit_plugin_app_usage = { workspace = true, features = ["guest"], optional 
 leptoskit_plugin_background = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_battery = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_ble = { workspace = true, features = ["guest"], optional = true }
-leptoskit_plugin_device_keys = { workspace = true, features = ["guest"] }
+leptoskit_plugin_device_keys = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_health = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_location = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_notifications = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_pedometer = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_secure_store = { workspace = true, features = ["guest"], optional = true }
-leptoskit_plugin_sensors = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_thermal = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_watch_sync = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_wearable = { workspace = true, features = ["guest"], optional = true }
+leptoskit_watch = { workspace = true, optional = true }
 
 [dev-dependencies]
 leptoskit_testing = { workspace = true }

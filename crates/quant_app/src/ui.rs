@@ -17,6 +17,7 @@ use leptoskit::prelude::Color;
 use leptoskit::prelude::Dimension;
 use leptoskit::prelude::Element;
 use leptoskit::prelude::Get;
+use leptoskit::prelude::GetUntracked;
 use leptoskit::prelude::PasswordInput;
 use leptoskit::prelude::PathData;
 use leptoskit::prelude::RwSignal;
@@ -28,6 +29,8 @@ use leptoskit::prelude::Vector;
 use leptoskit::prelude::VectorPath;
 use leptoskit::prelude::View;
 use leptoskit::prelude::ViewBox;
+use leptoskit::prelude::With;
+use leptoskit::prelude::WithUntracked;
 use leptoskit::prelude::component;
 use quant_model::AuditRow;
 use quant_model::Command;
@@ -35,7 +38,6 @@ use quant_model::GrantRow;
 use quant_model::Link;
 use quant_model::Moment;
 use quant_model::OwnerDeviceRow;
-use quant_model::OwnerView;
 use quant_model::PendingClient;
 use quant_model::PhoneLink;
 use quant_model::PhoneQr;
@@ -180,9 +182,7 @@ impl State {
 
 	fn approval(&self, client: &PendingClient) -> Approval {
 		self.approvals
-			.get()
-			.into_iter()
-			.find(|a| a.client == client.id)
+			.with_untracked(|list| list.iter().find(|a| a.client == client.id).cloned())
 			.unwrap_or_else(|| {
 				Approval {
 					client: client.id.clone(),
@@ -194,7 +194,7 @@ impl State {
 	}
 
 	fn set_approval(&self, approval: Approval) {
-		let mut approvals = self.approvals.get();
+		let mut approvals = self.approvals.get_untracked();
 		approvals.retain(|a| a.client != approval.client);
 		approvals.push(approval);
 		self.approvals.set(approvals);
@@ -236,11 +236,11 @@ fn header(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let problem = state.problem;
 	let message = move || {
-		let snapshot = snapshot.get();
-		problem
-			.get()
-			.or_else(|| snapshot.notice.map(|notice| notice.text))
-			.filter(|text| !text.is_empty() && *text != snapshot.headline)
+		let err = problem.with(Clone::clone);
+		snapshot.with(|snapshot| {
+			err.or_else(|| snapshot.notice.as_ref().map(|notice| notice.text.clone()))
+				.filter(|text| !text.is_empty() && *text != snapshot.headline)
+		})
 	};
 	let view = View()
 		.class("gap-3 px-5 pt-5 pb-4")
@@ -257,7 +257,7 @@ fn header(state: &State) -> Element {
 				),
 		)
 		.child(
-			Text(move || snapshot.get().headline)
+			Text(move || snapshot.with(|s| s.headline.clone()))
 				.class("text-sm font-medium text-stone-700 dark:text-stone-200")
 				.test_id("headline"),
 		)
@@ -355,16 +355,17 @@ fn status_tab(state: &State) -> Element {
 	// keeps its selection while the status refreshes.
 	View().class("gap-3").child(phone_card(&state)).child(For(
 		move || {
-			let s = snapshot.get();
-			vec![StatusPart {
-				link: s.link,
-				daemon: s.daemon,
-				paused: s.paused,
-				sources: s.sources,
-				opens_at_login: s.opens_at_login,
-				moments: s.moments.len(),
-				grants: s.owner.as_ref().map(|owner| owner.grants.len()),
-			}]
+			vec![snapshot.with(|s| {
+				StatusPart {
+					link: s.link.clone(),
+					daemon: s.daemon.clone(),
+					paused: s.paused,
+					sources: s.sources.clone(),
+					opens_at_login: s.opens_at_login,
+					moments: s.moments.len(),
+					grants: s.owner.as_ref().map(|owner| owner.grants.len()),
+				}
+			})]
 		},
 		Clone::clone,
 		move |part| status_view(&state, &part),
@@ -690,11 +691,8 @@ fn moments_tab(state: &State) -> Element {
 	let state = state.clone();
 	For(
 		move || {
-			vec![(
-				snapshot.get().link == Link::Ready,
-				snapshot.get().moments,
-				renaming.get(),
-			)]
+			let (ready, moments) = snapshot.with(|s| (s.link == Link::Ready, s.moments.clone()));
+			vec![(ready, moments, renaming.get())]
 		},
 		Clone::clone,
 		move |(ready, moments, renaming)| {
@@ -757,7 +755,7 @@ fn moment_row(state: &State, moment: &Moment, renaming: bool) -> Element {
 				.child(Button("Save").test_id("rename-save").on_press(move || {
 					save.send(Command::Rename {
 						id: save_id.clone(),
-						title: save.title.get(),
+						title: save.title.get_untracked(),
 					});
 					save.renaming.set(None);
 				}))
@@ -803,38 +801,38 @@ fn agents_tab(state: &State) -> Element {
 	let approvals = state.approvals;
 	let state = state.clone();
 	For(
-		move || vec![(snapshot.get().owner, approvals.get())],
+		move || {
+			let agents = snapshot.with(|s| {
+				s.owner
+					.as_ref()
+					.map(|o| (o.pending.clone(), o.grants.clone()))
+			});
+			vec![(agents, approvals.get())]
+		},
 		Clone::clone,
-		move |(owner, _)| {
-			match owner {
-				Some(owner) => agents_view(&state, &owner),
+		move |(agents, _)| {
+			match agents {
+				Some((pending, grants)) => agents_view(&state, &pending, &grants),
 				None => locked("Unlock to see and approve agents."),
 			}
 		},
 	)
 }
 
-fn agents_view(state: &State, owner: &OwnerView) -> Element {
+fn agents_view(state: &State, pending: &[PendingClient], grants: &[GrantRow]) -> Element {
 	View()
 		.class("gap-3")
 		.child(Text("Waiting for approval").class(HEADING))
+		.children(pending.iter().map(|client| pending_card(state, client)))
 		.children(
-			owner
-				.pending
-				.iter()
-				.map(|client| pending_card(state, client)),
-		)
-		.children(
-			owner
-				.pending
+			pending
 				.is_empty()
 				.then(|| Text("Nobody is waiting.").class(MUTED)),
 		)
 		.child(Text("Active grants").class(HEADING))
-		.children(owner.grants.iter().map(|grant| grant_card(state, grant)))
+		.children(grants.iter().map(|grant| grant_card(state, grant)))
 		.children(
-			owner
-				.grants
+			grants
 				.is_empty()
 				.then(|| Text("No live grants.").class(MUTED)),
 		)
@@ -996,13 +994,28 @@ fn devices_tab(state: &State) -> Element {
 	let state = state.clone();
 	For(
 		move || {
-			let s = snapshot.get();
-			vec![(s.owner, s.touch_id.device_id, touch_id.get())]
+			let (owner_devices, device_id) = snapshot.with(|s| {
+				(
+					s.owner
+						.as_ref()
+						.map(|o| (o.devices.clone(), o.passphrase_session)),
+					s.touch_id.device_id.clone(),
+				)
+			});
+			vec![(owner_devices, device_id, touch_id.get())]
 		},
 		Clone::clone,
-		move |(owner, device_id, availability)| {
-			match owner {
-				Some(owner) => devices_view(&state, &owner, device_id.as_deref(), &availability),
+		move |(owner_devices, device_id, availability)| {
+			match owner_devices {
+				Some((devices, passphrase_session)) => {
+					devices_view(
+						&state,
+						&devices,
+						passphrase_session,
+						device_id.as_deref(),
+						&availability,
+					)
+				}
 				None => locked("Unlock to manage owner devices."),
 			}
 		},
@@ -1011,23 +1024,28 @@ fn devices_tab(state: &State) -> Element {
 
 fn devices_view(
 	state: &State,
-	owner: &OwnerView,
+	devices: &[OwnerDeviceRow],
+	passphrase_session: bool,
 	device_id: Option<&str>,
 	availability: &TouchIdAvailability,
 ) -> Element {
 	View()
 		.class("gap-3")
-		.child(touch_id_card(state, owner, device_id, availability))
+		.child(touch_id_card(
+			state,
+			devices,
+			passphrase_session,
+			device_id,
+			availability,
+		))
 		.child(Text("Owner devices").class(HEADING))
 		.children(
-			owner
-				.devices
+			devices
 				.iter()
 				.map(|device| device_card(state, device, device_id == Some(device.id.as_str()))),
 		)
 		.children(
-			owner
-				.devices
+			devices
 				.is_empty()
 				.then(|| Text("No owner devices enrolled.").class(MUTED)),
 		)
@@ -1035,14 +1053,14 @@ fn devices_view(
 
 fn touch_id_card(
 	state: &State,
-	owner: &OwnerView,
+	devices: &[OwnerDeviceRow],
+	passphrase_session: bool,
 	device_id: Option<&str>,
 	availability: &TouchIdAvailability,
 ) -> Element {
 	let state = state.clone();
 	let set_up = device_id.is_some();
-	let label = owner
-		.devices
+	let label = devices
 		.iter()
 		.find(|device| device_id == Some(device.id.as_str()))
 		.map(|device| device.label.clone());
@@ -1063,7 +1081,7 @@ fn touch_id_card(
 						.on_press(move || turn_off_touch_id(&state)),
 				),
 			);
-	} else if availability.available && owner.passphrase_session {
+	} else if availability.available && passphrase_session {
 		card = card
 			.child(Text("Unlock with a fingerprint instead of the passphrase.").class(MUTED))
 			.child(
@@ -1074,7 +1092,7 @@ fn touch_id_card(
 			);
 	} else if let Some(reason) = &availability.reason {
 		card = card.child(Text(reason).class(MUTED).test_id("touch-id-unavailable"));
-	} else if !owner.passphrase_session {
+	} else if !passphrase_session {
 		card = card.child(Text("Unlock with your passphrase to set up Touch ID.").class(MUTED));
 	} else {
 		card = card.child(Text("Touch ID isn't available on this Mac.").class(MUTED));
@@ -1109,7 +1127,7 @@ fn device_card(state: &State, device: &OwnerDeviceRow, this_mac: bool) -> Elemen
 fn questions_tab(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	For(
-		move || vec![snapshot.get().owner.map(|o| o.questions)],
+		move || vec![snapshot.with(|s| s.owner.as_ref().map(|o| o.questions.clone()))],
 		Clone::clone,
 		|questions| {
 			match questions {
@@ -1188,7 +1206,7 @@ fn question_card(row: &QuestionRow) -> Element {
 fn audit_tab(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	For(
-		move || vec![snapshot.get().owner.map(|o| (o.chain_ok, o.audit))],
+		move || vec![snapshot.with(|s| s.owner.as_ref().map(|o| (o.chain_ok, o.audit.clone())))],
 		Clone::clone,
 		|audit| {
 			match audit {
@@ -1261,11 +1279,11 @@ fn locked(text: &str) -> Element {
 }
 
 /// Touch ID flows that need the native guest's Secure Enclave key. They run
-/// only on the native guest; there is no software-key fallback anywhere.
-#[cfg(all(target_arch = "wasm32", feature = "native"))]
+/// only on the native macOS guest; there is no software-key fallback anywhere.
+#[cfg(all(target_arch = "wasm32", feature = "macos"))]
 pub(crate) mod touch_id {
-	use leptoskit::prelude::Get;
 	use leptoskit::prelude::Set;
+	use leptoskit::prelude::WithUntracked;
 	#[cfg(not(feature = "ui-preview"))]
 	use leptoskit_plugin_device_keys::Biometry;
 	#[cfg(not(feature = "ui-preview"))]
@@ -1323,7 +1341,10 @@ pub(crate) mod touch_id {
 	/// and starts setup over; a device revoked elsewhere is forgotten the
 	/// next time the window loads the device list.
 	pub async fn unlock(state: State) {
-		let Some(device) = state.snapshot.get().touch_id.device_id.clone() else {
+		let Some(device) = state
+			.snapshot
+			.with_untracked(|s| s.touch_id.device_id.clone())
+		else {
 			return;
 		};
 		let Ok(keys) = DeviceKeys::new() else {
@@ -1334,7 +1355,7 @@ pub(crate) mod touch_id {
 		};
 		let reply = crate::bridge::send(&Command::TouchIdChallenge).await;
 		let Some(ReplyData::TouchIdChallenge { challenge, message }) =
-			reply.ok.then(|| reply.data).flatten()
+			reply.ok.then_some(reply.data).flatten()
 		else {
 			state.problem.set(reply.error);
 			return;
@@ -1361,7 +1382,7 @@ pub(crate) mod touch_id {
 					"Touch ID is locked out; use your passphrase.".to_owned(),
 				));
 			}
-			Err(KeyError::Unavailable) | Err(KeyError::NotEnrolled) => {
+			Err(KeyError::Unavailable | KeyError::NotEnrolled) => {
 				state.problem.set(Some(
 					"Touch ID is unavailable; use your passphrase.".to_owned(),
 				));
@@ -1379,7 +1400,7 @@ pub(crate) mod touch_id {
 					.problem
 					.set(Some("Touch ID needs setting up again.".to_owned()));
 			}
-			Err(KeyError::AlreadyExists) | Err(KeyError::Failed) => {
+			Err(KeyError::AlreadyExists | KeyError::Failed) => {
 				state
 					.problem
 					.set(Some("Touch ID failed; use your passphrase.".to_owned()));
@@ -1431,22 +1452,22 @@ pub(crate) mod touch_id {
 }
 
 fn start_unlock_touch_id(state: &State) {
-	#[cfg(all(target_arch = "wasm32", feature = "native"))]
+	#[cfg(all(target_arch = "wasm32", feature = "macos"))]
 	leptoskit::guest::spawn(touch_id::unlock(state.clone()));
-	#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
+	#[cfg(not(all(target_arch = "wasm32", feature = "macos")))]
 	let _ = state;
 }
 
 fn start_set_up_touch_id(state: &State) {
-	#[cfg(all(target_arch = "wasm32", feature = "native"))]
+	#[cfg(all(target_arch = "wasm32", feature = "macos"))]
 	leptoskit::guest::spawn(touch_id::set_up(state.clone()));
-	#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
+	#[cfg(not(all(target_arch = "wasm32", feature = "macos")))]
 	let _ = state;
 }
 
 fn turn_off_touch_id(state: &State) {
 	state.send(Command::TouchIdOff);
-	#[cfg(all(target_arch = "wasm32", feature = "native"))]
+	#[cfg(all(target_arch = "wasm32", feature = "macos"))]
 	leptoskit::guest::spawn(touch_id::delete_key());
 }
 
@@ -1490,7 +1511,7 @@ fn revoke_device(state: &State, id: &str, this_mac: bool) {
 		device: id.to_owned(),
 	});
 	if this_mac {
-		#[cfg(all(target_arch = "wasm32", feature = "native"))]
+		#[cfg(all(target_arch = "wasm32", feature = "macos"))]
 		leptoskit::guest::spawn(touch_id::delete_key());
 	}
 }
@@ -1504,11 +1525,11 @@ fn owner_bar(state: &State) -> Element {
 			 dark:bg-[#252520]",
 		)
 		.child(Show(
-			move || snapshot.get().owner.is_none(),
+			move || snapshot.with(|s| s.owner.is_none()),
 			move || unlock_form(&unlock),
 		))
 		.child(Show(
-			move || snapshot.get().owner.is_some(),
+			move || snapshot.with(|s| s.owner.is_some()),
 			move || lock_bar(&lock),
 		))
 }
@@ -1522,17 +1543,19 @@ fn unlock_form(state: &State) -> Element {
 		.class("gap-2")
 		.child(
 			Text(move || {
-				snapshot.get().unlock_reason.unwrap_or_else(|| {
-					"Approving agents, pausing, and the audit log need your passphrase. It is kept \
-					 for this session only, never stored."
-						.to_owned()
+				snapshot.with(|s| {
+					s.unlock_reason.clone().unwrap_or_else(|| {
+						"Approving agents, pausing, and the audit log need your passphrase. It is \
+						 kept for this session only, never stored."
+							.to_owned()
+					})
 				})
 			})
 			.class(MUTED)
 			.test_id("unlock-reason"),
 		)
 		.child(Show(
-			move || snapshot.get().touch_id.device_id.is_some(),
+			move || snapshot.with(|s| s.touch_id.device_id.is_some()),
 			move || {
 				let touch = touch.clone();
 				View().class("flex-row items-center gap-2").child(
@@ -1558,7 +1581,7 @@ fn unlock_form(state: &State) -> Element {
 						.class(PRIMARY)
 						.test_id("unlock")
 						.on_press(move || {
-							let typed = submit.passphrase.get();
+							let typed = submit.passphrase.get_untracked();
 							if typed.is_empty() {
 								return;
 							}
@@ -1576,11 +1599,12 @@ fn lock_bar(state: &State) -> Element {
 		.class("flex-row items-center justify-between gap-2")
 		.child(
 			Text(move || {
-				snapshot
-					.get()
-					.owner
-					.map(|o| format!("Unlocked until {}", o.until))
-					.unwrap_or_default()
+				snapshot.with(|s| {
+					s.owner
+						.as_ref()
+						.map(|o| format!("Unlocked until {}", o.until))
+						.unwrap_or_default()
+				})
 			})
 			.class(MUTED),
 		)
@@ -1600,6 +1624,7 @@ mod tests {
 	use leptoskit_testing::Queries;
 	use leptoskit_testing::WidgetTester;
 	use quant_model::Notice;
+	use quant_model::OwnerView;
 
 	use super::*;
 
