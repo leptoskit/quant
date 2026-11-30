@@ -515,7 +515,7 @@ mod tests {
 
 	fn frame(text: &str) -> Record {
 		Record::new("screen.frame".parse().unwrap(), DeviceId::new())
-			.starting(Timestamp::now())
+			.starting(Timestamp::from_microsecond(1_234_567).unwrap())
 			.with_text(text)
 	}
 
