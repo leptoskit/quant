@@ -66,6 +66,37 @@ The app finds the daemon the way the CLI does: `QUANT_ADDR`, or the socket of `Q
 QUANT_HOME=/tmp/q/vault QUANT_CONFIG=/tmp/q/clients .leptoskit/macos/App.app/Contents/MacOS/App
 ```
 
+### Capture permissions
+
+`quant daemon` opens the microphone, captures the screen and uses on-device
+speech recognition. The standalone `quant` executable embeds its own
+`Info.plist` in `__TEXT,__info_plist`. It uses the LaunchAgent identifier
+`dev.leptoskit.quant.daemon`, the Cargo package version for both version keys,
+and separate purpose strings for Microphone and Speech Recognition. macOS
+handles the Screen Recording prompt separately.
+
+The desktop packaging job signs the staged CLI ad hoc so its signature binds
+the plist. To inspect a local release build, sign a temporary copy and read its
+metadata with the Xcode tools:
+
+```sh
+cargo build --locked --release -p quant_cli --bin quant
+stage=$(mktemp -d)
+cp target/release/quant "$stage/quant"
+codesign --force --sign - "$stage/quant"
+codesign --verify --strict --verbose=2 -R='identifier "dev.leptoskit.quant.daemon"' "$stage/quant"
+xcrun otool -l "$stage/quant" | sed -n '/sectname __info_plist/,+4p'
+xcrun segedit "$stage/quant" -extract __TEXT __info_plist "$stage/Info.plist"
+plutil -lint "$stage/Info.plist"
+plutil -p "$stage/Info.plist"
+"$stage/quant" --version
+rm -r "$stage"
+```
+
+The artifact checks verify the metadata and signature. Consent and permission
+persistence across updates require testing the installed daemon in a macOS user
+session. See [installed-build acceptance](deployment-plan.md#installed-build-acceptance).
+
 ### Open at login
 
 The Status section has an "Open Quant at login" checkbox, off by default and never prompted for. Toggling it registers a per-user login entry through `leptoskit_plugin_autostart`: a LaunchAgent at `~/Library/LaunchAgents/dev.leptoskit.quant.plist` pointing at this app's own executable, written only when the owner turns it on. The capture daemon installed by `quant service install` uses its own LaunchAgent label (`dev.leptoskit.quant.daemon`, at `~/Library/LaunchAgents/dev.leptoskit.quant.daemon.plist`), so toggling this switch does not interfere with the daemon's entry. The switch reflects the entry actually present, and the app does nothing at first launch. A local build points at its `.leptoskit` path; a signed copy in `/Applications` registers its real location.

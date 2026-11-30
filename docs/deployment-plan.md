@@ -48,7 +48,7 @@ claims are already present. Each affects only the destinations listed.
 | Desktop | Verify the separated daemon/UI login entries (resolved in code). The daemon's LaunchAgent label is `dev.leptoskit.quant.daemon`; the menu-bar app's login entry keeps the bundle identifier `dev.leptoskit.quant`. `quant service install` and `uninstall` move or remove an entry the old installer wrote under the old label, recognised by its `daemon` argument, and never touch the app's own entry. | On an installed build, toggling "Open Quant at login" leaves the daemon's entry alone (section 8). |
 | Desktop | Package and update the daemon as well as the menu-bar app. The app is currently a client of a separately installed daemon. The `desktop` job of `application-targets` now uploads a development artifact named `quant-desktop-macos` (a tarball of `App.app` and the release `quant` binary, ad-hoc signed, not notarized); it is for the owner's own pilot, not a distribution package. | Fresh-machine installation, stable executable paths, daemon discovery and upgrade/uninstall tests. |
 | Desktop | Produce a distribution signature. The SDK build currently applies an ad-hoc signature; `--release` alone is insufficient. | Developer ID signature, required entitlements, notarization and Gatekeeper checks. |
-| Desktop | Verify capture consent for the executable that actually requests access. | Required purpose strings, permission denial/revocation tests, and approved capture from an installed build. The menu-bar host's current plist alone does not prove this. |
+| Desktop | Verify capture consent for the `quant` executable. The desktop packaging job checks its embedded `Info.plist`, including the `dev.leptoskit.quant.daemon` identifier, microphone and speech purpose strings, and versions. It also verifies the staged executable's code signature. | Verify first-use attribution, denial and revocation, and approved capture and transcription from an installed build (section 8). |
 | Desktop | Synchronize package/app versions and architecture support. | Workspace/config version, plist version/build number, CLI version and native architecture recorded together. |
 | Web/mobile | Complete the product web target (the only target marked `unavailable` in `leptoskit.toml`) and measure the mobile and watch development builds. `android`, `ios`, `wearos`, `watchos`, `harmonyos` and `harmonyos-watch` are selectable so that development builds can be made; none of them is released. | A working target plus the acceptance evidence in section 10; removing `unavailable` alone does not qualify, and a selectable target building does not either. |
 | Android and Wear OS | Advance the SDK pin past the foreground-service crash fixed in https://github.com/leptoskit/leptoskit/pull/1027. With the SDK pinned before that fix, the Android app crashes about a second after launch on Android 14 and later because the SDK's background plugin restarts its foreground service without a service type (`InvalidForegroundServiceTypeException`), reproduced on Android 14 and Android 16 phones. | Before any Android or Wear OS build is handed to anyone, the SDK pin includes that fix and the app is seen to stay running on an Android 14 or later device with its collecting notification showing. |
@@ -178,10 +178,11 @@ cargo build --locked --release -p quant_cli --bin quant
 
 Run the desktop build on a supported Mac. The `desktop` job of
 `application-targets` also runs
-`cargo build --locked --release -p quant_cli --bin quant`, so that command no
-longer needs a separate local run when the candidate has a green
-`application-targets` run. Package/architecture checks and container builds are
-additional gates; a local Rust build does not substitute for them.
+`cargo build --locked --release -p quant_cli --bin quant` and checks the
+staged executable's [privacy metadata and signature](desktop.md#capture-permissions).
+A green `application-targets` run covers these checks for the candidate.
+Package/architecture checks and container builds are additional gates; a local
+Rust build does not substitute for them.
 
 ## 5. Build artifacts once
 
@@ -335,9 +336,10 @@ TLS, health and rollback requirements when using either alternative.
 
 ### Distribution package
 
-Close the desktop prerequisites in section 2 first. Preserve the bundle ID
-`dev.leptoskit.quant` and the signing team across updates unless an identity
-migration has been designed and tested.
+Close the desktop prerequisites in section 2 first. Preserve the app's bundle
+ID `dev.leptoskit.quant`, the CLI's signing identifier
+`dev.leptoskit.quant.daemon`, and the signing team across updates unless an
+identity migration has been designed and tested.
 
 Package the menu-bar app and CLI/daemon together with a documented, stable
 installation layout. Configure daemon startup only after the owner initializes
@@ -383,9 +385,14 @@ architectures whose final packages were tested.
   does not alter the daemon. Closing the window hides it and keeps its guest
   loaded while the menu-bar service remains available. Quitting UI and stopping
   capture have clearly tested behavior.
-- Capture consent, denial, revocation, pause/resume, screen lock, sleep/wake
-  and offline recovery behave correctly. Test microphone/screen permissions
-  on the actual installed executable identities.
+- Use a clean macOS user session with a disposable vault and synthetic inputs.
+  Exercise the installed daemon at its stable path through its LaunchAgent.
+  Record which executable macOS attributes Microphone, Screen Recording and
+  Speech Recognition to. Verify first-use prompts where requested, denial,
+  revocation after a grant, and approved capture and transcription. The
+  current speech backend checks authorization without requesting it. Verify
+  the authorization path before release. Repeat after a signed upgrade and
+  check pause/resume, screen lock, sleep/wake and offline recovery.
 - A previous-version vault upgrades without losing records, media, grants,
   client identities or audit continuity. Uninstall preserves owner data unless
   deletion is separately requested through the existing owner-controlled path.

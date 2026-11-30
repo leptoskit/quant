@@ -157,6 +157,36 @@ jobs:
           mkdir -p "$staging"
           ditto "$app_bundle" "$staging/App.app"
           cp "$quant_binary" "$staging/quant"
+          # Check the executable that ships and bind its plist into the signature.
+          plist=$(mktemp "$RUNNER_TEMP/quant-info.XXXXXX")
+          trap 'rm -f "$plist"' EXIT
+          xcrun segedit "$staging/quant" -extract __TEXT __info_plist "$plist"
+          plutil -lint "$plist"
+          if [[ $(plutil -extract CFBundleIdentifier raw -expect string -o - "$plist") != dev.leptoskit.quant.daemon ]]; then
+            echo '::error::The CLI Info.plist must use dev.leptoskit.quant.daemon'
+            exit 1
+          fi
+          if [[ $(plutil -extract CFBundleExecutable raw -expect string -o - "$plist") != quant ||
+                $(plutil -extract CFBundleName raw -expect string -o - "$plist") != Quant ]]; then
+            echo '::error::The CLI Info.plist must name the Quant CLI executable'
+            exit 1
+          fi
+          for key in NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
+            purpose=$(plutil -extract "$key" raw -expect string -o - "$plist")
+            if [[ $purpose != *[![:space:]]* ]]; then
+              echo "::error::$key is blank in the CLI Info.plist"
+              exit 1
+            fi
+          done
+          codesign --force --sign - "$staging/quant"
+          codesign --verify --strict --verbose=2 -R='identifier "dev.leptoskit.quant.daemon"' "$staging/quant"
+          version=$("$staging/quant" --version)
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            if [[ "quant $(plutil -extract "$key" raw -expect string -o - "$plist")" != "$version" ]]; then
+              echo "::error::$key in the CLI Info.plist does not match quant --version"
+              exit 1
+            fi
+          done
           cat > "$staging/README.txt" <<EOF
           Quant desktop development build
 
