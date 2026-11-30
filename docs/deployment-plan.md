@@ -255,6 +255,15 @@ at desktop and phone widths. Run `npm run test:browser` with `QUANT_SITE_URL`
 set to this environment's site origin. Check TLS, redirects and absence of
 vault/service routes or credentials in public assets.
 
+Keep the landing server and its `/pkg` bundle from the same image digest on
+rollout and rollback. The hydration files use fixed URLs, so avoid serving
+different landing revisions at the same time. From a fresh browser context,
+confirm that documents require revalidation and `/pkg` responds with
+`Cache-Control: no-store`. A conditional bundle request carrying a previous
+release's `If-Modified-Since` must return `200` with the current bytes. On the
+first rollout of this policy, responses cached under the older freshness rules
+can still be reused until the client or intermediary revalidates them.
+
 Promote the same digest to production using production inventory values.
 Keep downloads or capture claims limited to platforms actually released.
 An unhealthy deployment or broken hydrated page is a rollback condition even

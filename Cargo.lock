@@ -3349,10 +3349,12 @@ dependencies = [
 name = "landing"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "flate2",
  "landing_app",
  "landing_backend",
  "leptoskit",
+ "tempfile",
 ]
 
 [[package]]

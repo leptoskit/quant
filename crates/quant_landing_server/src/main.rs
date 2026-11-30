@@ -3,11 +3,11 @@
 //!
 //! All three landing pages (`/`, `/privacy`, and the static 404 page) have
 //! deterministic initial HTML, so the server renders and pre-compresses them
-//! once at startup and serves them straight from memory with strong `ETag`s,
-//! conditional `304 Not Modified`, gzip negotiation, and explicit cache
-//! headers.
+//! once at startup. The home and privacy pages revalidate on navigation and
+//! the unversioned hydration bundle is fetched from the current deployment.
 
 use std::io::Write;
+use std::path::Path;
 use std::sync::Arc;
 
 use flate2::Compression;
@@ -28,6 +28,8 @@ use leptoskit::server::axum::http::HeaderValue;
 use leptoskit::server::axum::http::Request;
 use leptoskit::server::axum::http::StatusCode;
 use leptoskit::server::axum::http::header;
+use leptoskit::server::axum::middleware::Next;
+use leptoskit::server::axum::middleware::from_fn;
 use leptoskit::server::axum::response::Response;
 use leptoskit::server::axum::routing::get;
 use leptoskit::server::leptos_axum::LeptosRoutes;
@@ -40,17 +42,11 @@ use leptoskit::server::tower_http::set_header::SetResponseHeaderLayer;
 /// Maximum bytes accepted while collecting a pre-rendered SSR page at startup.
 const MAX_PRERENDER_BYTES: usize = 8 * 1024 * 1024;
 
-/// Cache policy for HTML documents: fast repeat loads with background
-/// revalidation and strong `ETag` conditional checks.
-const HTML_CACHE_CONTROL: HeaderValue =
-	HeaderValue::from_static("public, max-age=60, stale-while-revalidate=86400");
+/// Revalidate documents before loading the current bundle at its fixed URLs.
+const HTML_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("public, no-cache");
 
 /// Cache policy for 404 responses so newly deployed routes appear promptly.
 const NOT_FOUND_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("public, max-age=15");
-
-/// Cache policy for `/pkg` (WASM + JS glue).
-const PKG_CACHE_CONTROL: HeaderValue =
-	HeaderValue::from_static("public, max-age=3600, stale-while-revalidate=86400");
 
 /// Cache policy for `/assets` (fonts, favicon, static media).
 const ASSETS_CACHE_CONTROL: HeaderValue =
@@ -68,7 +64,8 @@ struct CachedPage {
 	gzip: Bytes,
 	raw_len: HeaderValue,
 	gzip_len: HeaderValue,
-	etag: HeaderValue,
+	raw_etag: HeaderValue,
+	gzip_etag: HeaderValue,
 }
 
 impl CachedPage {
@@ -80,8 +77,9 @@ impl CachedPage {
 		let gzip = Bytes::from(encoder.finish().expect("in-memory gzip finish cannot fail"));
 		let raw_len = HeaderValue::from(raw.len());
 		let gzip_len = HeaderValue::from(gzip.len());
-		let etag = HeaderValue::from_str(&format!("\"{:016x}\"", fnv1a64(&raw)))
-			.expect("hex ETag is valid ASCII");
+		let raw_etag = content_etag(&raw);
+		let gzip_etag = content_etag(&gzip);
+
 		Self {
 			status,
 			cache_control,
@@ -89,36 +87,47 @@ impl CachedPage {
 			gzip,
 			raw_len,
 			gzip_len,
-			etag,
+			raw_etag,
+			gzip_etag,
 		}
 	}
 
 	fn respond(&self, headers: &HeaderMap) -> Response {
-		if etag_matches(headers, &self.etag) {
+		let use_gzip = accepts_gzip(headers) && self.gzip.len() < self.raw.len();
+		let (body, content_length, etag) = if use_gzip {
+			(&self.gzip, &self.gzip_len, &self.gzip_etag)
+		} else {
+			(&self.raw, &self.raw_len, &self.raw_etag)
+		};
+		let revalidatable = self.status == StatusCode::OK;
+
+		if revalidatable && etag_matches(headers, etag) {
 			return Response::builder()
 				.status(StatusCode::NOT_MODIFIED)
-				.header(header::ETAG, self.etag.clone())
-				.header(header::CACHE_CONTROL, self.cache_control.clone())
+				.header(header::ETAG, etag)
+				.header(header::CACHE_CONTROL, &self.cache_control)
 				.header(header::VARY, VARY_ACCEPT_ENCODING)
 				.body(Body::empty())
 				.expect("valid 304 response");
 		}
-		let use_gzip = accepts_gzip(headers) && self.gzip.len() < self.raw.len();
+
 		let mut builder = Response::builder()
 			.status(self.status)
 			.header(header::CONTENT_TYPE, HTML_CONTENT_TYPE)
-			.header(header::ETAG, self.etag.clone())
-			.header(header::CACHE_CONTROL, self.cache_control.clone())
-			.header(header::VARY, VARY_ACCEPT_ENCODING);
-		let (body, content_length) = if use_gzip {
-			builder = builder.header(header::CONTENT_ENCODING, ENCODING_GZIP);
-			(self.gzip.clone(), self.gzip_len.clone())
-		} else {
-			(self.raw.clone(), self.raw_len.clone())
-		};
-		builder
 			.header(header::CONTENT_LENGTH, content_length)
-			.body(Body::from(body))
+			.header(header::CACHE_CONTROL, &self.cache_control)
+			.header(header::VARY, VARY_ACCEPT_ENCODING);
+
+		if revalidatable {
+			builder = builder.header(header::ETAG, etag);
+		}
+
+		if use_gzip {
+			builder = builder.header(header::CONTENT_ENCODING, ENCODING_GZIP);
+		}
+
+		builder
+			.body(Body::from(body.clone()))
 			.expect("valid cached HTML response")
 	}
 }
@@ -129,13 +138,8 @@ struct PageCache {
 	not_found: CachedPage,
 }
 
-fn fnv1a64(bytes: &[u8]) -> u64 {
-	let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-	for &b in bytes {
-		hash ^= u64::from(b);
-		hash = hash.wrapping_mul(0x0100_0000_01b3);
-	}
-	hash
+fn content_etag(bytes: &[u8]) -> HeaderValue {
+	HeaderValue::from_str(&format!("\"{}\"", blake3::hash(bytes))).expect("hex ETag is valid ASCII")
 }
 
 fn etag_matches(headers: &HeaderMap, etag: &HeaderValue) -> bool {
@@ -201,6 +205,34 @@ async fn serve_not_found(State(cache): State<Arc<PageCache>>, headers: HeaderMap
 	cache.not_found.respond(&headers)
 }
 
+fn package_router(directory: &Path) -> Router {
+	leptoskit::server::static_files(directory).layer(from_fn(serve_uncached_package))
+}
+
+async fn serve_uncached_package(mut request: Request<Body>, next: Next) -> Response {
+	// A rollout can replace a fixed-name bundle without changing file metadata.
+	let headers = request.headers_mut();
+	for name in [
+		header::IF_MODIFIED_SINCE,
+		header::IF_UNMODIFIED_SINCE,
+		header::IF_NONE_MATCH,
+		header::IF_MATCH,
+	] {
+		headers.remove(name);
+	}
+
+	if headers.remove(header::IF_RANGE).is_some() {
+		headers.remove(header::RANGE);
+	}
+
+	let mut response = next.run(request).await;
+	let headers = response.headers_mut();
+	headers.remove(header::LAST_MODIFIED);
+	headers.remove(header::ETAG);
+	headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+	response
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// `leptoskit rpc spec` and `leptoskit rpc generate` run this binary with
@@ -257,9 +289,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		.await?,
 	});
 
-	let pkg_service = leptoskit::server::static_files(package_dir.as_ref()).layer(
-		SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, PKG_CACHE_CONTROL),
-	);
 	let assets_service = leptoskit::server::static_files(assets_dir.as_ref()).layer(
 		SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, ASSETS_CACHE_CONTROL),
 	);
@@ -281,7 +310,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// The built files are served with their precompressed brotli and gzip
 	// copies when the browser accepts them.
 	let app = landing_backend::router()
-		.nest_service("/pkg", pkg_service)
+		.nest_service("/pkg", package_router(Path::new(&package_dir)))
 		.nest_service("/assets", assets_service)
 		.merge(readiness.routes())
 		.merge(api)
@@ -297,3 +326,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 	Ok(())
 }
+
+#[cfg(test)]
+mod tests;
