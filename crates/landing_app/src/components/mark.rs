@@ -8,6 +8,7 @@
 
 use leptoskit::prelude::*;
 use skribble_leptoskit::FillStyle;
+use skribble_leptoskit::RoughPen;
 use skribble_leptoskit::Shape;
 use skribble_leptoskit::Sketch;
 
@@ -49,9 +50,9 @@ pub fn Mark(
 
 	// The smooth left half: points around the disc from its bottom, through
 	// its left, to its top, closed by the diameter.
-	let half = (0..=18)
+	let half = (0..=10)
 		.map(|step| {
-			let angle = std::f64::consts::PI * f64::from(90 + step * 10) / 180.0;
+			let angle = std::f64::consts::PI * f64::from(90 + step * 18) / 180.0;
 			(
 				(CENTRE + RADIUS * angle.cos()) * scale,
 				(CENTRE + RADIUS * angle.sin()) * scale,
@@ -77,6 +78,7 @@ pub fn Mark(
 				width=size
 				height=size
 				seed=seed
+				pen=RoughPen::UNIFORM
 				shapes=vec![Shape::polygon(half)]
 				fill_style=FillStyle::Solid
 				fill=palette.violet
@@ -88,6 +90,7 @@ pub fn Mark(
 				width=size
 				height=size
 				seed=seed + 7
+				pen=RoughPen::UNIFORM
 				shapes=bars
 				fill_style=FillStyle::Solid
 				fill=palette.coral

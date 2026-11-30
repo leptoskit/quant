@@ -11,18 +11,25 @@
 //! person, and drives the plugins that record location, app usage, battery
 //! and thermal state.
 
+#[cfg(any(not(target_arch = "wasm32"), not(feature = "phone")))]
 pub mod bridge;
+#[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
 pub mod phone;
+#[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
 pub mod theme;
+#[cfg(any(not(target_arch = "wasm32"), not(feature = "phone")))]
 pub mod ui;
+#[cfg(any(not(target_arch = "wasm32"), feature = "watch"))]
 pub mod watch;
 
-#[cfg(all(feature = "ui-preview", target_arch = "wasm32"))]
+#[cfg(all(feature = "ui-preview", target_arch = "wasm32", not(feature = "phone")))]
 mod preview;
 
+#[cfg(any(not(target_arch = "wasm32"), not(feature = "phone")))]
 pub use ui::State;
 
 /// Follow the service's snapshots for as long as the guest runs.
+#[cfg(any(not(target_arch = "wasm32"), not(feature = "phone")))]
 pub async fn follow(state: State) {
 	let mut seen = 0;
 	loop {
@@ -139,6 +146,7 @@ mod entry {
 		#[cfg(not(feature = "ui-preview"))]
 		{
 			leptoskit::guest::spawn(follow(state.clone()));
+			#[cfg(feature = "macos")]
 			leptoskit::guest::spawn(ui::touch_id::check(state.clone()));
 		}
 		#[cfg(feature = "ui-preview")]

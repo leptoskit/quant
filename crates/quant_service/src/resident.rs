@@ -110,8 +110,9 @@ pub fn stop() {
 
 impl Core {
 	fn poll(&mut self) {
+		let mut refreshed = false;
 		for action in self.desktop.drain() {
-			self.act(action);
+			refreshed |= self.act(action);
 		}
 		let shared = &self.handle.shared;
 		if let Some(snapshot) = shared.snapshot_since(self.seen) {
@@ -123,26 +124,33 @@ impl Core {
 		}
 		let fast = self.desktop.is_open();
 		shared.fast.store(fast, Ordering::Release);
-		if fast && !self.was_fast {
+		if fast && !self.was_fast && !refreshed {
 			self.handle.send(Job::Refresh { moments: false }, None);
 		}
 		self.was_fast = fast;
 	}
 
-	fn act(&mut self, action: Action) {
-		let job = match action {
-			Action::Looked => Job::Refresh { moments: false },
+	fn act(&mut self, action: Action) -> bool {
+		let (job, is_refresh) = match action {
+			Action::Looked => (Job::Refresh { moments: false }, true),
 			Action::Open => {
 				crate::desktop::open_window();
-				Job::Refresh { moments: true }
+				(Job::Refresh { moments: true }, true)
 			}
-			Action::Save(minutes) => Job::Save(minutes),
-			Action::Pause(minutes) => Job::Pause(minutes),
-			Action::Resume => Job::Resume,
-			Action::Settings(pane) => return crate::desktop::open_url(pane.url()),
-			Action::Quit => return crate::desktop::quit(),
+			Action::Save(minutes) => (Job::Save(minutes), false),
+			Action::Pause(minutes) => (Job::Pause(minutes), false),
+			Action::Resume => (Job::Resume, false),
+			Action::Settings(pane) => {
+				crate::desktop::open_url(pane.url());
+				return false;
+			}
+			Action::Quit => {
+				crate::desktop::quit();
+				return false;
+			}
 		};
 		self.handle.send(job, None);
+		is_refresh
 	}
 }
 

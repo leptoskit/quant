@@ -29,6 +29,7 @@ use leptoskit::guest::sleep;
 use leptoskit::guest::spawn;
 use leptoskit::prelude::GetUntracked;
 use leptoskit::prelude::Set;
+use leptoskit::prelude::WithUntracked;
 use leptoskit_bridge::Error;
 #[cfg(any(feature = "android", feature = "ios"))]
 use leptoskit_bridge::MethodId;
@@ -72,6 +73,7 @@ use quant_model::phone::MAX_EVENT_PAGES;
 use quant_model::phone::MAX_STATS_STREAMS;
 use quant_model::phone::Reading;
 use quant_model::phone::ReplyData;
+#[cfg(not(feature = "watch"))]
 use quant_model::phone::StatsAccess;
 use quant_model::phone::StatsReply;
 use quant_model::phone::Storage;
@@ -83,6 +85,7 @@ use super::Action;
 use super::Grant;
 #[cfg(any(feature = "android", feature = "ios"))]
 use super::Invite;
+#[cfg(not(feature = "watch"))]
 use super::Segment;
 use super::State;
 use super::Step;
@@ -183,12 +186,14 @@ impl Running {
 
 /// How often the visible Ask segment polls for replies while a message is
 /// waiting for an agent.
+#[cfg(not(feature = "watch"))]
 const ASK_REFRESH: Duration = Duration::from_secs(10);
 
 /// Start following the service and collecting.
 pub fn start(state: &State) {
 	spawn(follow(state.clone()));
 	spawn(run(state.clone()));
+	#[cfg(not(feature = "watch"))]
 	spawn(ask_autorefresh(state.clone()));
 	#[cfg(any(feature = "android", feature = "ios"))]
 	spawn(watch_links(state.clone()));
@@ -197,6 +202,7 @@ pub fn start(state: &State) {
 /// Automatically refresh the visible Ask conversation while at least one
 /// message is waiting for an agent reply. Stops querying whenever Ask is not
 /// visible or Ask access is not Ready.
+#[cfg(not(feature = "watch"))]
 async fn ask_autorefresh(state: State) {
 	loop {
 		if sleep(ASK_REFRESH).await.is_err() {
@@ -205,11 +211,16 @@ async fn ask_autorefresh(state: State) {
 		if state.segment.get_untracked() != Segment::Ask {
 			continue;
 		}
-		if state.snapshot.get_untracked().ask.access != StatsAccess::Ready {
+		if state
+			.snapshot
+			.with_untracked(|s| s.ask.access != StatsAccess::Ready)
+		{
 			continue;
 		}
-		let ui = state.ask_ui.get_untracked();
-		if ui.has_waiting() && !ui.messages_state.loading() {
+		let should_refresh = state
+			.ask_ui
+			.with_untracked(|ui| ui.has_waiting() && !ui.messages_state.loading());
+		if should_refresh {
 			state.refresh_ask_messages();
 		}
 	}
@@ -260,7 +271,7 @@ pub fn act(state: &State, action: Action) {
 					Some(ReplyData::VaultStats { stats }) => stats,
 					_ => {
 						StatsReply {
-							access: state.snapshot.get_untracked().stats.access,
+							access: state.snapshot.with_untracked(|s| s.stats.access.clone()),
 							approve: None,
 							problem: reply
 								.error
@@ -291,7 +302,7 @@ pub fn act(state: &State, action: Action) {
 					Some(ReplyData::VaultStreamDetail { detail }) => *detail,
 					_ => {
 						StreamDetailReply {
-							access: state.snapshot.get_untracked().stats.access,
+							access: state.snapshot.with_untracked(|s| s.stats.access.clone()),
 							approve: None,
 							problem: reply
 								.error
@@ -321,7 +332,7 @@ pub fn act(state: &State, action: Action) {
 					Some(ReplyData::CompanionAgents { reply }) => reply,
 					_ => {
 						CompanionAgentsReply {
-							access: state.snapshot.get_untracked().ask.access,
+							access: state.snapshot.with_untracked(|s| s.ask.access.clone()),
 							approve: None,
 							problem: reply
 								.error
@@ -338,7 +349,7 @@ pub fn act(state: &State, action: Action) {
 					Some(ReplyData::CompanionMessages { reply }) => reply,
 					_ => {
 						CompanionMessagesReply {
-							access: state.snapshot.get_untracked().ask.access,
+							access: state.snapshot.with_untracked(|s| s.ask.access.clone()),
 							approve: None,
 							problem: reply
 								.error
@@ -366,7 +377,7 @@ pub fn act(state: &State, action: Action) {
 					Some(ReplyData::CompanionMessage { reply }) => reply,
 					_ => {
 						CompanionMessageReply {
-							access: state.snapshot.get_untracked().ask.access,
+							access: state.snapshot.with_untracked(|s| s.ask.access.clone()),
 							approve: None,
 							problem: reply
 								.error
@@ -383,7 +394,7 @@ pub fn act(state: &State, action: Action) {
 					Some(ReplyData::CompanionMessage { reply }) => reply,
 					_ => {
 						CompanionMessageReply {
-							access: state.snapshot.get_untracked().ask.access,
+							access: state.snapshot.with_untracked(|s| s.ask.access.clone()),
 							approve: None,
 							problem: reply
 								.error
@@ -857,13 +868,15 @@ fn sync(state: &State) {
 }
 
 async fn sync_once(state: &State) {
-	let snapshot = state.snapshot.get_untracked();
-	if !snapshot.collecting {
+	let (collecting, storage_open) = state
+		.snapshot
+		.with_untracked(|s| (s.collecting, s.storage == Storage::Open));
+	if !collecting {
 		stop(state).await;
 		state.collector.set(None);
 		return;
 	}
-	if snapshot.storage != Storage::Open {
+	if !storage_open {
 		// Nothing can be queued yet; the storage card says why.
 		return;
 	}
@@ -1298,10 +1311,10 @@ async fn hand_over(state: &State, reading: &Reading<'_>) {
 	// watch later reaches the vault directly.
 	if WATCH
 		&& !matches!(reading, Reading::WatchSync(_))
-		&& matches!(
-			state.snapshot.get_untracked().link,
-			Link::Unreachable { .. } | Link::Unpaired
-		) {
+		&& state
+			.snapshot
+			.with_untracked(|s| matches!(s.link, Link::Unreachable { .. } | Link::Unpaired))
+	{
 		ferry_reading_to_phone(state, &frame).await;
 	}
 }
@@ -1687,7 +1700,7 @@ async fn ferry_reading_to_phone(state: &State, frame: &[u8]) {
 	let Ok(plugin) = WatchSync::new() else {
 		return;
 	};
-	let device_id = state.snapshot.get_untracked().device_id;
+	let device_id = state.snapshot.with_untracked(|s| s.device_id.clone());
 	let watch_name = if cfg!(feature = "watchos") {
 		"Apple Watch"
 	} else if cfg!(feature = "harmonyos-watch") {

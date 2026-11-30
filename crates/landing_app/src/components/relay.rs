@@ -2,6 +2,7 @@
 
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
+use skribble_leptoskit::RoughPen;
 use skribble_leptoskit::Shape;
 use skribble_leptoskit::Sketch;
 use skribble_leptoskit::WiredBox;
@@ -99,6 +100,7 @@ fn Diagram() -> Element {
 							width=64.0
 							height=96.0
 							seed=92
+							pen=RoughPen::UNIFORM
 							theme=ink.skribble
 							shapes=vec![
 								Shape::rounded_rectangle(6.0, 4.0, 52.0, 88.0, 10.0),
@@ -117,6 +119,7 @@ fn Diagram() -> Element {
 								width=96.0
 								height=34.0
 								seed=95
+								pen=RoughPen::UNIFORM
 								theme=ink.skribble
 								stroke=ink.coral
 								shapes=vec![Shape::curve([
@@ -146,6 +149,7 @@ fn Diagram() -> Element {
 							width=104.0
 							height=84.0
 							seed=97
+							pen=RoughPen::UNIFORM
 							theme=ink.skribble
 							shapes=vec![
 								Shape::rounded_rectangle(10.0, 6.0, 84.0, 54.0, 6.0),
@@ -165,6 +169,7 @@ fn Diagram() -> Element {
 						width=40.0
 						height=46.0
 						seed=98
+						pen=RoughPen::UNIFORM
 						theme=ink.skribble
 						stroke=ink.violet
 						fill=ink.violet
@@ -176,6 +181,7 @@ fn Diagram() -> Element {
 						width=40.0
 						height=46.0
 						seed=99
+						pen=RoughPen::UNIFORM
 						theme=ink.skribble
 						stroke=ink.violet
 						shapes=vec![Shape::curve([
@@ -206,6 +212,7 @@ fn Wire(index: usize, seed: i64) -> Element {
 					width=84.0
 					height=36.0
 					seed=seed
+					pen=RoughPen::UNIFORM
 					theme=ink.skribble
 					shapes=vec![
 						Shape::curve([(6.0, 10.0), (30.0, 6.0), (54.0, 12.0), (78.0, 9.0)])
@@ -220,6 +227,7 @@ fn Wire(index: usize, seed: i64) -> Element {
 					width=40.0
 					height=60.0
 					seed=seed + 40
+					pen=RoughPen::UNIFORM
 					theme=ink.skribble
 					shapes=vec![
 						Shape::curve([(10.0, 6.0), (13.0, 20.0), (8.0, 36.0), (11.0, 54.0)])

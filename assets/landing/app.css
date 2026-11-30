@@ -104,7 +104,6 @@ body {
 	font-size: 18px;
 	line-height: 1.6;
 	-webkit-font-smoothing: antialiased;
-	text-rendering: optimizeLegibility;
 }
 ::selection {
 	background: var(--hi);
@@ -186,6 +185,14 @@ body {
 	max-width: var(--max);
 	margin: 0 auto;
 	padding: var(--section) var(--gutter) 0;
+	contain: layout style;
+}
+#relay,
+#platforms,
+#principles,
+#closing {
+	content-visibility: auto;
+	contain-intrinsic-size: auto 600px;
 }
 [id$="-rule"] {
 	margin-bottom: clamp(28px, 4vw, 44px);
@@ -277,9 +284,7 @@ body {
 	top: 0;
 	z-index: 30;
 	width: 100%;
-	background: color-mix(in srgb, var(--paper) 90%, transparent);
-	-webkit-backdrop-filter: blur(12px);
-	backdrop-filter: blur(12px);
+	background: color-mix(in srgb, var(--paper) 96%, transparent);
 	border-bottom: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
 }
 #nav-bar {

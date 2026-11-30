@@ -1053,7 +1053,31 @@ impl<'a> Reading<'a> {
 	/// The frame for this reading, or `None` when a part is too large to
 	/// frame or there are more than [`MAX_EVENT_PAGES`] event replies.
 	pub fn encode(&self) -> Option<Vec<u8>> {
-		let mut frame = Vec::new();
+		let capacity = match self {
+			Reading::Location(bytes)
+			| Reading::Wearable(bytes)
+			| Reading::Pedometer(bytes)
+			| Reading::Ble(bytes)
+			| Reading::WatchSync(bytes) => 1 + 4 + bytes.len(),
+			Reading::Usage {
+				sessions, events, ..
+			} => {
+				if events.len() > MAX_EVENT_PAGES {
+					return None;
+				}
+				1 + 8
+					+ 4
+					+ sessions.len()
+					+ 1
+					+ events.iter().map(|page| 4 + page.len()).sum::<usize>()
+			}
+			Reading::Power { battery, thermal } => {
+				1 + 4 + battery.map_or(0, <[u8]>::len) + 4 + thermal.map_or(0, <[u8]>::len)
+			}
+			Reading::Health { payload, .. } => 1 + 1 + 4 + payload.len(),
+			Reading::Motion { batch, .. } => 1 + 4 + 4 + batch.len(),
+		};
+		let mut frame = Vec::with_capacity(capacity);
 		match self {
 			Reading::Location(updates) => {
 				frame.push(KIND_LOCATION);
@@ -1064,9 +1088,6 @@ impl<'a> Reading<'a> {
 				sessions,
 				events,
 			} => {
-				if events.len() > MAX_EVENT_PAGES {
-					return None;
-				}
 				frame.push(KIND_USAGE);
 				frame.extend_from_slice(&until_ms.to_le_bytes());
 				part(&mut frame, sessions)?;

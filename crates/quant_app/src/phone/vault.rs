@@ -10,11 +10,12 @@ use leptoskit::native::reactive::For;
 use leptoskit::prelude::ActivityIndicator;
 use leptoskit::prelude::Button;
 use leptoskit::prelude::Element;
-use leptoskit::prelude::Get;
 use leptoskit::prelude::GetUntracked;
 use leptoskit::prelude::Set;
 use leptoskit::prelude::Text;
 use leptoskit::prelude::View;
+use leptoskit::prelude::With;
+use leptoskit::prelude::WithUntracked;
 use quant_model::phone::CompanionCapability;
 use quant_model::phone::StatsAccess;
 use quant_model::phone::StatsBucket;
@@ -82,6 +83,31 @@ pub struct VaultUiState {
 }
 
 impl VaultUiState {
+	/// Whether any session data or in-flight request is currently held.
+	#[must_use]
+	pub fn has_session_state(&self) -> bool {
+		self.catalog_state != LoadState::Idle
+			|| self.loading_more
+			|| self.from.is_some()
+			|| self.to.is_some()
+			|| self.fetched.is_some()
+			|| self.total_streams != 0
+			|| self.next_offset.is_some()
+			|| !self.streams.is_empty()
+			|| self.error.is_some()
+			|| self.selected_stream.is_some()
+			|| self.loading_detail
+			|| self.detail.is_some()
+			|| self.detail_from.is_some()
+			|| self.detail_to.is_some()
+			|| self.detail_fetched.is_some()
+			|| self.total_channels != 0
+			|| self.next_channel_offset.is_some()
+			|| self.total_groups != 0
+			|| self.next_group_offset.is_some()
+			|| self.detail_error.is_some()
+	}
+
 	/// Clear all session data and bump request sequences so any in-flight
 	/// response for an earlier vault, grant, or range is ignored.
 	pub fn clear_session(&mut self) {
@@ -124,45 +150,46 @@ pub(crate) fn vault_segment(state: &State) -> Element {
 		))
 		.child(For(
 			move || {
-				let access = snapshot.get().stats.access;
-				if access != StatsAccess::Ready {
+				if !snapshot.with(|s| s.stats.access == StatsAccess::Ready) {
 					return Vec::new();
 				}
-				let ui = vault_ui.get();
-				vec![VaultViewKey {
-					window: ui.window,
-					catalog_state: ui.catalog_state,
-					loading_more: ui.loading_more,
-					from: ui.from,
-					to: ui.to,
-					fetched: ui.fetched,
-					total_streams: ui.total_streams,
-					next_offset: ui.next_offset,
-					streams_len: ui.streams.len(),
-					catalog_seq: ui.catalog_seq,
-					error: ui.error,
-					selected_stream: ui.selected_stream,
-					detail_seq: ui.detail_seq,
-					loading_detail: ui.loading_detail,
-					detail_present: ui.detail.is_some(),
-					detail_from: ui.detail_from,
-					detail_to: ui.detail_to,
-					detail_fetched: ui.detail_fetched,
-					total_channels: ui.total_channels,
-					next_channel_offset: ui.next_channel_offset,
-					total_groups: ui.total_groups,
-					next_group_offset: ui.next_group_offset,
-					detail_error: ui.detail_error,
-				}]
+				vec![vault_ui.with(|ui| {
+					VaultViewKey {
+						window: ui.window,
+						catalog_state: ui.catalog_state,
+						loading_more: ui.loading_more,
+						from: ui.from.clone(),
+						to: ui.to.clone(),
+						fetched: ui.fetched.clone(),
+						total_streams: ui.total_streams,
+						next_offset: ui.next_offset,
+						streams_len: ui.streams.len(),
+						catalog_seq: ui.catalog_seq,
+						error: ui.error.clone(),
+						selected_stream: ui.selected_stream.clone(),
+						detail_seq: ui.detail_seq,
+						loading_detail: ui.loading_detail,
+						detail_present: ui.detail.is_some(),
+						detail_from: ui.detail_from.clone(),
+						detail_to: ui.detail_to.clone(),
+						detail_fetched: ui.detail_fetched.clone(),
+						total_channels: ui.total_channels,
+						next_channel_offset: ui.next_channel_offset,
+						total_groups: ui.total_groups,
+						next_group_offset: ui.next_group_offset,
+						detail_error: ui.detail_error.clone(),
+					}
+				})]
 			},
 			Clone::clone,
 			move |_| {
-				let ui = state_for_body.vault_ui.get_untracked();
-				if ui.selected_stream.is_some() {
-					detail_view(&state_for_body, &ui)
-				} else {
-					catalog_view(&state_for_body, &ui)
-				}
+				state_for_body.vault_ui.with_untracked(|ui| {
+					if ui.selected_stream.is_some() {
+						detail_view(&state_for_body, ui)
+					} else {
+						catalog_view(&state_for_body, ui)
+					}
+				})
 			},
 		))
 }

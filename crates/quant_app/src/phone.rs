@@ -37,6 +37,8 @@ use leptoskit::prelude::Text;
 use leptoskit::prelude::TextInput;
 use leptoskit::prelude::Update;
 use leptoskit::prelude::View;
+use leptoskit::prelude::With;
+use leptoskit::prelude::WithUntracked;
 use leptoskit::prelude::component;
 use quant_model::phone::Command;
 use quant_model::phone::CompanionAgentsReply;
@@ -652,7 +654,9 @@ impl State {
 	}
 
 	pub(crate) fn act(&self, action: Action) {
-		self.problem.set(None);
+		if self.problem.with_untracked(Option::is_some) {
+			self.problem.set(None);
+		}
 		(self.act)(action);
 	}
 
@@ -664,46 +668,92 @@ impl State {
 	/// session data whenever the vault identity or companion access changes.
 	pub fn apply_snapshot(&self, snapshot: Snapshot) {
 		let prev_gen = self.last_vault_gen.get_untracked();
-		let prev_vault = self.last_vault.get_untracked();
-		let prev_stats = self.last_stats_access.get_untracked();
-		let prev_ask = self.last_ask_access.get_untracked();
+		let vault_eq = self
+			.last_vault
+			.with_untracked(|prev| *prev == snapshot.vault);
+		let vault_was_some = self.last_vault.with_untracked(Option::is_some);
+		let stats_eq = self
+			.last_stats_access
+			.with_untracked(|prev| *prev == snapshot.stats.access);
+		let prev_stats_ready = self
+			.last_stats_access
+			.with_untracked(|prev| *prev == StatsAccess::Ready);
+		let ask_eq = self
+			.last_ask_access
+			.with_untracked(|prev| *prev == snapshot.ask.access);
+		let prev_ask_ready = self
+			.last_ask_access
+			.with_untracked(|prev| *prev == StatsAccess::Ready);
 
 		let vault_changed = (prev_gen != 0 && snapshot.vault_generation != prev_gen)
-			|| (prev_vault.is_some() && snapshot.vault != prev_vault)
+			|| (vault_was_some && !vault_eq)
 			|| matches!(snapshot.link, Link::Unpaired);
 
 		if vault_changed {
-			self.vault_ui.update(vault::VaultUiState::clear_session);
-			self.ask_ui.update(ask::AskUiState::clear_all);
-			self.manage_access.set(false);
-			if matches!(snapshot.link, Link::Unpaired) {
+			if self
+				.vault_ui
+				.with_untracked(vault::VaultUiState::has_session_state)
+			{
+				self.vault_ui.update(vault::VaultUiState::clear_session);
+			}
+			if self
+				.ask_ui
+				.with_untracked(ask::AskUiState::has_session_state)
+			{
+				self.ask_ui.update(ask::AskUiState::clear_all);
+			}
+			if self.manage_access.get_untracked() {
+				self.manage_access.set(false);
+			}
+			if matches!(snapshot.link, Link::Unpaired)
+				&& self.segment.get_untracked() != Segment::Phone
+			{
 				self.segment.set(Segment::Phone);
 			}
 		} else {
-			if snapshot.stats.access != StatsAccess::Ready {
+			if snapshot.stats.access != StatsAccess::Ready
+				&& self
+					.vault_ui
+					.with_untracked(vault::VaultUiState::has_session_state)
+			{
 				self.vault_ui.update(vault::VaultUiState::clear_session);
 			}
 			match snapshot.ask.access {
 				StatsAccess::Ready => {}
 				StatsAccess::Unreachable { .. } => {
-					self.ask_ui.update(ask::AskUiState::clear_transient_offline);
+					if self.ask_ui.with_untracked(ask::AskUiState::has_inflight) {
+						self.ask_ui.update(ask::AskUiState::clear_transient_offline);
+					}
 				}
 				_ => {
-					self.ask_ui.update(ask::AskUiState::clear_all);
+					if self
+						.ask_ui
+						.with_untracked(ask::AskUiState::has_session_state)
+					{
+						self.ask_ui.update(ask::AskUiState::clear_all);
+					}
 				}
 			}
 		}
 
-		let stats_became_ready =
-			prev_stats != StatsAccess::Ready && snapshot.stats.access == StatsAccess::Ready;
-		let ask_became_ready =
-			prev_ask != StatsAccess::Ready && snapshot.ask.access == StatsAccess::Ready;
+		let stats_became_ready = !prev_stats_ready && snapshot.stats.access == StatsAccess::Ready;
+		let ask_became_ready = !prev_ask_ready && snapshot.ask.access == StatsAccess::Ready;
 
-		self.last_vault_gen.set(snapshot.vault_generation);
-		self.last_vault.set(snapshot.vault.clone());
-		self.last_stats_access.set(snapshot.stats.access.clone());
-		self.last_ask_access.set(snapshot.ask.access.clone());
-		self.snapshot.set(snapshot);
+		if snapshot.vault_generation != prev_gen {
+			self.last_vault_gen.set(snapshot.vault_generation);
+		}
+		if !vault_eq {
+			self.last_vault.set(snapshot.vault.clone());
+		}
+		if !stats_eq {
+			self.last_stats_access.set(snapshot.stats.access.clone());
+		}
+		if !ask_eq {
+			self.last_ask_access.set(snapshot.ask.access.clone());
+		}
+		if self.snapshot.with_untracked(|cur| *cur != snapshot) {
+			self.snapshot.set(snapshot);
+		}
 
 		let segment = self.segment.get_untracked();
 		if stats_became_ready && segment == Segment::Vault {
@@ -717,9 +767,12 @@ impl State {
 	/// Align the capability selection switches with what is already enabled
 	/// plus the focused segment's capability.
 	pub(crate) fn sync_capability_toggles(&self, focus: CompanionCapability) {
-		let s = self.snapshot.get_untracked();
-		let has_stats = s.stats.access == StatsAccess::Ready;
-		let has_ask = s.ask.access == StatsAccess::Ready;
+		let (has_stats, has_ask) = self.snapshot.with_untracked(|s| {
+			(
+				s.stats.access == StatsAccess::Ready,
+				s.ask.access == StatsAccess::Ready,
+			)
+		});
 		self.cap_stats
 			.set(has_stats || focus == CompanionCapability::StatsSummary);
 		self.cap_ask
@@ -729,17 +782,23 @@ impl State {
 	/// Switch between Phone, Vault, and Ask without prompting for any OS
 	/// collection permissions.
 	pub fn select_segment(&self, segment: Segment) {
-		self.segment.set(segment);
-		self.manage_access.set(false);
-		let snapshot = self.snapshot.get_untracked();
+		if self.segment.get_untracked() != segment {
+			self.segment.set(segment);
+		}
+		if self.manage_access.get_untracked() {
+			self.manage_access.set(false);
+		}
 		match segment {
 			Segment::Phone => {}
 			Segment::Vault => {
 				self.sync_capability_toggles(CompanionCapability::StatsSummary);
-				match snapshot.stats.access {
+				let access = self.snapshot.with_untracked(|s| s.stats.access.clone());
+				match access {
 					StatsAccess::Ready => {
-						let ui = self.vault_ui.get_untracked();
-						if ui.catalog_state == LoadState::Idle {
+						if self
+							.vault_ui
+							.with_untracked(|ui| ui.catalog_state == LoadState::Idle)
+						{
 							self.reload_vault();
 						}
 					}
@@ -749,12 +808,14 @@ impl State {
 			}
 			Segment::Ask => {
 				self.sync_capability_toggles(CompanionCapability::AskAgents);
-				match snapshot.ask.access {
+				let access = self.snapshot.with_untracked(|s| s.ask.access.clone());
+				match access {
 					StatsAccess::Ready => {
-						let ui = self.ask_ui.get_untracked();
-						if ui.agents_state == LoadState::Idle
-							|| ui.messages_state == LoadState::Idle
-						{
+						let idle = self.ask_ui.with_untracked(|ui| {
+							ui.agents_state == LoadState::Idle
+								|| ui.messages_state == LoadState::Idle
+						});
+						if idle {
 							self.reload_ask();
 						}
 					}
@@ -1201,18 +1262,18 @@ impl State {
 	/// Submit the composed question, blocking duplicate taps while in flight
 	/// and reusing the same `dedupe` key across unresolved retries.
 	pub fn submit_ask_question(&self) {
-		let nonce = {
-			let raw = self.snapshot.get_untracked().session_nonce;
+		let nonce = self.snapshot.with_untracked(|s| {
+			let raw = s.session_nonce.as_str();
 			if raw.len() >= 6
 				&& raw
 					.chars()
 					.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
 			{
-				raw
+				raw.to_owned()
 			} else {
 				"session".to_owned()
 			}
-		};
+		});
 		let mut dispatch: Option<(String, String, String, u64)> = None;
 		self.ask_ui.update(|ui| {
 			if ui.sending {
@@ -1388,7 +1449,8 @@ fn home_header(state: &State) -> Element {
 	let state = state.clone();
 	For(
 		move || {
-			let show = stage(&snapshot.get().link, pairing.get()) == Stage::Home;
+			let p = pairing.get();
+			let show = snapshot.with(|s| stage(&s.link, p) == Stage::Home);
 			show.then_some(()).into_iter().collect::<Vec<_>>()
 		},
 		|()| (),
@@ -1457,7 +1519,10 @@ fn stage_view(state: &State) -> Element {
 	let pairing = state.pairing;
 	let state = state.clone();
 	For(
-		move || vec![stage(&snapshot.get().link, pairing.get())],
+		move || {
+			let p = pairing.get();
+			vec![snapshot.with(|s| stage(&s.link, p))]
+		},
 		Clone::clone,
 		move |stage| {
 			match stage {
@@ -1487,9 +1552,9 @@ fn invite_card(state: &State) -> Element {
 	let state = state.clone();
 	For(
 		move || {
-			let replace = !matches!(snapshot.get().link, Link::Unpaired);
+			let replace = snapshot.with(|s| !matches!(s.link, Link::Unpaired));
 			invite
-				.get()
+				.with(Clone::clone)
 				.map(|invite| InvitePart { invite, replace })
 				.into_iter()
 				.collect()
@@ -1650,17 +1715,17 @@ fn pair_stage(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let problem = state.problem;
 	let message = move || {
-		let snapshot = snapshot.get();
-		problem
-			.get()
-			.or_else(|| snapshot.notice.map(|notice| notice.text))
-			.filter(|text| !text.is_empty() && *text != snapshot.headline)
+		let err = problem.with(Clone::clone);
+		snapshot.with(|snapshot| {
+			err.or_else(|| snapshot.notice.as_ref().map(|notice| notice.text.clone()))
+				.filter(|text| !text.is_empty() && *text != snapshot.headline)
+		})
 	};
 	let back = state.clone();
 	View()
 		.class("gap-6 pt-2")
 		.child(Show(
-			move || snapshot.get().link == Link::Unpaired,
+			move || snapshot.with(|s| s.link == Link::Unpaired),
 			move || {
 				let back = back.clone();
 				Button("Back")
@@ -1730,7 +1795,7 @@ fn top_bar(state: &State) -> Element {
 				.child(theme::wordmark("w-[68px] h-[24px]")),
 		)
 		.child(For(
-			move || vec![snapshot.get().collecting],
+			move || vec![snapshot.with(|s| s.collecting)],
 			Clone::clone,
 			status_pill,
 		))
@@ -1764,17 +1829,17 @@ fn hero(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let problem = state.problem;
 	let message = move || {
-		let snapshot = snapshot.get();
-		problem
-			.get()
-			.or_else(|| snapshot.notice.map(|notice| notice.text))
-			.filter(|text| !text.is_empty() && *text != snapshot.headline)
+		let err = problem.with(Clone::clone);
+		snapshot.with(|snapshot| {
+			err.or_else(|| snapshot.notice.as_ref().map(|notice| notice.text.clone()))
+				.filter(|text| !text.is_empty() && *text != snapshot.headline)
+		})
 	};
 	let toggle = state.clone();
 	View()
 		.class(theme::HERO)
 		.child(
-			Text(move || snapshot.get().headline)
+			Text(move || snapshot.with(|s| s.headline.clone()))
 				.class(theme::TITLE)
 				.test_id("headline"),
 		)
@@ -1787,7 +1852,7 @@ fn hero(state: &State) -> Element {
 			},
 		))
 		.child(For(
-			move || vec![snapshot.get().collecting],
+			move || vec![snapshot.with(|s| s.collecting)],
 			Clone::clone,
 			move |collecting| {
 				let toggle = toggle.clone();
@@ -1822,7 +1887,7 @@ fn storage_card(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let state = state.clone();
 	For(
-		move || vec![snapshot.get().storage],
+		move || vec![snapshot.with(|s| s.storage.clone())],
 		Clone::clone,
 		move |storage| {
 			let Storage::Failed { reason } = storage else {
@@ -1874,12 +1939,13 @@ fn vault_card(state: &State) -> Element {
 	let state = state.clone();
 	For(
 		move || {
-			let s = snapshot.get();
-			vec![VaultPart {
-				link: s.link,
-				vault: s.vault,
-				approve: s.approve,
-			}]
+			vec![snapshot.with(|s| {
+				VaultPart {
+					link: s.link.clone(),
+					vault: s.vault.clone(),
+					approve: s.approve.clone(),
+				}
+			})]
 		},
 		Clone::clone,
 		move |part| vault_view(&state, &part),
@@ -2080,7 +2146,7 @@ fn pair_view(state: &State) -> Element {
 				.child(
 					TextInput()
 						.class(theme::INPUT)
-						.value(link.get())
+						.value(link.get_untracked())
 						.placeholder("quant://link?addr=…")
 						.accessibility_label("Pairing link")
 						.test_id("link")
@@ -2091,7 +2157,7 @@ fn pair_view(state: &State) -> Element {
 						.class(theme::PRIMARY)
 						.test_id("connect")
 						.on_press(move || {
-							let link = connect.link.get();
+							let link = connect.link.get_untracked();
 							if link.trim().is_empty() {
 								connect.problem.set(Some(
 									"Paste the link `quant link` prints first".to_owned(),
@@ -2139,11 +2205,13 @@ fn collecting_card(state: &State) -> Element {
 	let collector = state.collector;
 	For(
 		move || {
-			let s = snapshot.get();
-			vec![CollectingPart {
-				sources: s.sources,
-				collector: collector.get(),
-			}]
+			let err = collector.with(Clone::clone);
+			vec![snapshot.with(|s| {
+				CollectingPart {
+					sources: s.sources.clone(),
+					collector: err,
+				}
+			})]
 		},
 		Clone::clone,
 		move |part| {
@@ -2211,7 +2279,7 @@ fn permissions_card(state: &State) -> Element {
 	let permissions = state.permissions;
 	let state = state.clone();
 	For(
-		move || vec![permissions.get()],
+		move || vec![permissions.with(|p| *p)],
 		Clone::clone,
 		move |permissions| {
 			let steps: Vec<_> = Step::ALL
@@ -2287,152 +2355,148 @@ fn permission_row(state: &State, step: Step, grant: Grant) -> Element {
 		}))
 }
 
-/// What the delivery card shows, as a region key.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct DeliveryPart {
-	ready: bool,
-	waiting: u64,
-	delivered: Option<String>,
-	problem: Option<String>,
-}
-
 fn delivery_card(state: &State) -> Element {
 	let snapshot = state.snapshot;
-	let state = state.clone();
-	For(
-		move || {
-			let s = snapshot.get();
-			vec![DeliveryPart {
-				ready: s.link == Link::Ready,
-				waiting: s.waiting,
-				delivered: s.delivered,
-				problem: s.upload_problem,
-			}]
-		},
-		Clone::clone,
-		move |part| {
-			let upload = state.clone();
-			let waiting = match part.waiting {
-				0 => "Nothing is waiting".to_owned(),
-				1 => "1 reading is waiting on this phone".to_owned(),
-				n => format!("{n} readings are waiting on this phone"),
-			};
-			let delivered = part.delivered.as_deref().map_or_else(
-				|| "Nothing delivered since the app opened".to_owned(),
-				|when| format!("Last delivered {when}"),
-			);
+	let upload = state.clone();
+	View()
+		.class(theme::CARD)
+		.child(Text("Delivery").class(theme::HEADING))
+		.child(
 			View()
-				.class(theme::CARD)
-				.child(Text("Delivery").class(theme::HEADING))
+				.class("flex-row items-center gap-4")
+				.child(Text(move || snapshot.with(|s| s.waiting.to_string())).class(theme::STAT))
 				.child(
 					View()
-						.class("flex-row items-center gap-4")
-						.child(Text(part.waiting.to_string()).class(theme::STAT))
+						.class("flex-1 gap-1")
 						.child(
-							View()
-								.class("flex-1 gap-1")
-								.child(Text(waiting).class(theme::BODY).test_id("waiting"))
-								.child(Text(delivered).class(theme::MUTED).test_id("delivered")),
+							Text(move || {
+								snapshot.with(|s| {
+									match s.waiting {
+										0 => "Nothing is waiting".to_owned(),
+										1 => "1 reading is waiting on this phone".to_owned(),
+										n => format!("{n} readings are waiting on this phone"),
+									}
+								})
+							})
+							.class(theme::BODY)
+							.test_id("waiting"),
+						)
+						.child(
+							Text(move || {
+								snapshot.with(|s| {
+									s.delivered.as_deref().map_or_else(
+										|| "Nothing delivered since the app opened".to_owned(),
+										|when| format!("Last delivered {when}"),
+									)
+								})
+							})
+							.class(theme::MUTED)
+							.test_id("delivered"),
 						),
-				)
-				.children(part.problem.clone().map(|problem| {
-					Text(problem)
-						.class(theme::PROBLEM)
-						.test_id("upload-problem")
-				}))
-				.children((part.ready && part.waiting > 0).then(|| {
-					Button("Deliver now")
-						.class(theme::SECONDARY)
-						.test_id("upload")
-						.on_press(move || upload.send(Command::Upload))
-				}))
-		},
-	)
-}
-
-/// What the wearables & companion watch card shows, as a region key.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct WearablesPart {
-	vault_ready: bool,
-	watch_connected: bool,
-	watch_name: Option<String>,
-	latest_heart_rate_bpm: Option<u16>,
-	steps_today: Option<u64>,
-	ble_devices: Vec<String>,
+				),
+		)
+		.child(Show(
+			move || snapshot.with(|s| s.upload_problem.is_some()),
+			move || {
+				Text(move || snapshot.with(|s| s.upload_problem.clone().unwrap_or_default()))
+					.class(theme::PROBLEM)
+					.test_id("upload-problem")
+			},
+		))
+		.child(Show(
+			move || snapshot.with(|s| s.link == Link::Ready && s.waiting > 0),
+			move || {
+				let upload = upload.clone();
+				Button("Deliver now")
+					.class(theme::SECONDARY)
+					.test_id("upload")
+					.on_press(move || upload.send(Command::Upload))
+			},
+		))
 }
 
 fn wearables_card(state: &State) -> Element {
 	let snapshot = state.snapshot;
-	let state = state.clone();
-	For(
-		move || {
-			let s = snapshot.get();
-			vec![WearablesPart {
-				vault_ready: s.link == Link::Ready,
-				watch_connected: s.watch_connected,
-				watch_name: s.watch_name,
-				latest_heart_rate_bpm: s.latest_heart_rate_bpm,
-				steps_today: s.steps_today,
-				ble_devices: s.ble_devices,
-			}]
-		},
-		Clone::clone,
-		move |part| {
-			let push = state.clone();
-			let scan = state.clone();
-			let watch_line = if part.watch_connected {
-				part.watch_name.as_deref().map_or_else(
-					|| "Watch connected".to_owned(),
-					|name| format!("Watch connected · {name}"),
-				)
-			} else {
-				"No watch linked yet · Wear OS, Apple Watch, Huawei Watch".to_owned()
-			};
-			let vitals = match (part.latest_heart_rate_bpm, part.steps_today) {
-				(Some(bpm), Some(steps)) => Some(format!("Latest: {bpm} bpm · {steps} steps")),
-				(Some(bpm), None) => Some(format!("Latest: {bpm} bpm")),
-				(None, Some(steps)) => Some(format!("Latest: {steps} steps")),
-				(None, None) => None,
-			};
-			let ble_line = if part.ble_devices.is_empty() {
-				"No Bluetooth straps or rings connected".to_owned()
-			} else {
-				format!("Bluetooth sensors: {}", part.ble_devices.join(", "))
-			};
+	let push = state.clone();
+	let scan = state.clone();
+	View()
+		.class(theme::CARD)
+		.child(Text("Watches and sensors").class(theme::HEADING))
+		.child(
 			View()
-				.class(theme::CARD)
-				.child(Text("Watches and sensors").class(theme::HEADING))
+				.class("flex-row items-center gap-3")
+				.child(theme::tile(Icon::Watch))
 				.child(
-					View()
-						.class("flex-row items-center gap-3")
-						.child(theme::tile(Icon::Watch))
-						.child(
-							Text(watch_line)
-								.class(theme::BODY)
-								.class("flex-1")
-								.test_id("watch-status"),
-						),
-				)
-				.children(vitals.map(|line| Text(line).class(theme::MUTED).test_id("phone-vitals")))
-				.child(Text(ble_line).class(theme::MUTED).test_id("ble-status"))
+					Text(move || {
+						snapshot.with(|s| {
+							if s.watch_connected {
+								s.watch_name.as_deref().map_or_else(
+									|| "Watch connected".to_owned(),
+									|name| format!("Watch connected · {name}"),
+								)
+							} else {
+								"No watch linked yet · Wear OS, Apple Watch, Huawei Watch"
+									.to_owned()
+							}
+						})
+					})
+					.class(theme::BODY)
+					.class("flex-1")
+					.test_id("watch-status"),
+				),
+		)
+		.child(Show(
+			move || snapshot.with(|s| s.latest_heart_rate_bpm.is_some() || s.steps_today.is_some()),
+			move || {
+				Text(move || {
+					snapshot.with(|s| {
+						match (s.latest_heart_rate_bpm, s.steps_today) {
+							(Some(bpm), Some(steps)) => {
+								format!("Latest: {bpm} bpm · {steps} steps")
+							}
+							(Some(bpm), None) => format!("Latest: {bpm} bpm"),
+							(None, Some(steps)) => format!("Latest: {steps} steps"),
+							(None, None) => String::new(),
+						}
+					})
+				})
+				.class(theme::MUTED)
+				.test_id("phone-vitals")
+			},
+		))
+		.child(
+			Text(move || {
+				snapshot.with(|s| {
+					if s.ble_devices.is_empty() {
+						"No Bluetooth straps or rings connected".to_owned()
+					} else {
+						format!("Bluetooth sensors: {}", s.ble_devices.join(", "))
+					}
+				})
+			})
+			.class(theme::MUTED)
+			.test_id("ble-status"),
+		)
+		.child(
+			View()
+				.class("gap-2")
+				.child(Show(
+					move || snapshot.with(|s| s.link == Link::Ready),
+					move || {
+						let push = push.clone();
+						Button("Pair watch with vault")
+							.class(theme::SECONDARY)
+							.test_id("push-watch-link")
+							.on_press(move || push.act(Action::PushPairLinkToWatch))
+					},
+				))
 				.child(
-					View()
-						.class("gap-2")
-						.children(part.vault_ready.then(|| {
-							Button("Pair watch with vault")
-								.class(theme::SECONDARY)
-								.test_id("push-watch-link")
-								.on_press(move || push.act(Action::PushPairLinkToWatch))
-						}))
-						.child(
-							Button("Scan Bluetooth sensors")
-								.class(theme::SECONDARY)
-								.test_id("scan-ble")
-								.on_press(move || scan.act(Action::ScanBleSensors)),
-						),
-				)
-		},
-	)
+					Button("Scan Bluetooth sensors")
+						.class(theme::SECONDARY)
+						.test_id("scan-ble")
+						.on_press(move || scan.act(Action::ScanBleSensors)),
+				),
+		)
 }
 
 #[cfg(test)]

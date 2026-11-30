@@ -66,16 +66,27 @@ pub fn App() -> impl leptos::prelude::IntoView {
 	{
 		let menu_store = store.clone();
 		let current = navigation.clone();
-		Effect::new(move |_: Option<()>| {
+		Effect::new(move |previous: Option<()>| {
 			current.current();
-			menu_store.nav_open().set(false);
+			if previous.is_some() && menu_store.nav_open().get_untracked() {
+				menu_store.nav_open().set(false);
+			}
 		});
 		let applied = store.clone();
 		Effect::new(move |previous: Option<()>| {
 			if previous.is_none() {
 				applied.restore_appearance();
 			}
-			applied.apply_to_document();
+			if previous.is_some()
+				|| applied.appearance().get_untracked() != store::Appearance::System
+			{
+				applied.apply_to_document();
+			} else {
+				// Subscribe to future appearance changes without touching the
+				// DOM or localStorage on the common
+				// default-theme initial load.
+				let _ = applied.appearance().get();
+			}
 		});
 	}
 
@@ -86,7 +97,7 @@ pub fn App() -> impl leptos::prelude::IntoView {
 }
 
 /// The complete HTML document sent by the SSR server.
-#[cfg(feature = "web")]
+#[cfg(feature = "ssr")]
 pub fn shell(options: leptos::config::LeptosOptions) -> impl leptos::prelude::IntoView {
 	use leptos::prelude::*;
 
@@ -116,7 +127,7 @@ pub fn shell(options: leptos::config::LeptosOptions) -> impl leptos::prelude::In
 				/>
 				<title>"Quant: quantify your life, and decide who reads it"</title>
 				<HydrationScripts options />
-				<style>{include_str!("../../../assets/landing/app.css")}</style>
+				<style>{include_str!(concat!(env!("OUT_DIR"), "/app.min.css"))}</style>
 			</head>
 			<body>
 				<App />

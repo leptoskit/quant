@@ -28,22 +28,32 @@ pub async fn reading(frame: &[u8]) -> Reply {
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "native"))]
-fn answer(bytes: Result<Vec<u8>, String>) -> Reply {
+fn answer(bytes: Result<leptoskit_bridge::Bytes, String>) -> Reply {
 	bytes
 		.and_then(|bytes| serde_json::from_slice::<Reply>(&bytes).map_err(|e| e.to_string()))
 		.unwrap_or_else(Reply::failed)
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "native"))]
-async fn call(method: u32, payload: &[u8]) -> Result<Vec<u8>, String> {
+fn client() -> Result<leptoskit_bridge::guest::Client, String> {
+	static CLIENT: std::sync::OnceLock<leptoskit_bridge::guest::Client> =
+		std::sync::OnceLock::new();
+	if let Some(client) = CLIENT.get() {
+		return Ok(*client);
+	}
 	let client = leptoskit_bridge::guest::Client::new(quant_model::phone::SERVICE)
 		.map_err(|e| e.to_string())?;
-	let bytes = client
+	let _ = CLIENT.set(client);
+	Ok(client)
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "native"))]
+async fn call(method: u32, payload: &[u8]) -> Result<leptoskit_bridge::Bytes, String> {
+	client()?
 		.call(leptoskit_bridge::MethodId(method), payload)
 		.map_err(|e| e.to_string())?
 		.await
-		.map_err(|e| e.to_string())?;
-	Ok(bytes.to_vec())
+		.map_err(|e| e.to_string())
 }
 
 /// Outside the native guest there is no service.

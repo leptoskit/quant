@@ -1,23 +1,205 @@
 //! Web SSR entrypoint. Application UI and backend handlers live in their
 //! crates.
 //!
-//! Everything the server is built from comes through `leptoskit::server`:
-//! `axum`, `tokio`, and `leptos_axum` are re-exported there, so this package
-//! depends on `leptoskit` alone.
+//! All three landing pages (`/`, `/privacy`, and the static 404 page) have
+//! deterministic initial HTML, so the server renders and pre-compresses them
+//! once at startup and serves them straight from memory with strong `ETag`s,
+//! conditional `304 Not Modified`, gzip negotiation, and explicit cache
+//! headers.
 
+use std::io::Write;
+use std::sync::Arc;
+
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use landing_app::App;
 use landing_app::InitialPath;
 use landing_app::shell;
 use leptoskit::leptos::prelude::provide_context;
 use leptoskit::server::GracefulShutdown;
 use leptoskit::server::Readiness;
+use leptoskit::server::axum::Router;
 use leptoskit::server::axum::body::Body;
+use leptoskit::server::axum::body::Bytes;
+use leptoskit::server::axum::body::to_bytes;
+use leptoskit::server::axum::extract::State;
+use leptoskit::server::axum::http::HeaderMap;
+use leptoskit::server::axum::http::HeaderValue;
 use leptoskit::server::axum::http::Request;
 use leptoskit::server::axum::http::StatusCode;
+use leptoskit::server::axum::http::header;
+use leptoskit::server::axum::response::Response;
+use leptoskit::server::axum::routing::get;
 use leptoskit::server::leptos_axum::LeptosRoutes;
 use leptoskit::server::leptos_axum::generate_route_list;
 use leptoskit::server::leptos_axum::render_app_to_stream_with_context;
 use leptoskit::server::tokio;
+use leptoskit::server::tower::ServiceExt;
+use leptoskit::server::tower_http::set_header::SetResponseHeaderLayer;
+
+/// Maximum bytes accepted while collecting a pre-rendered SSR page at startup.
+const MAX_PRERENDER_BYTES: usize = 8 * 1024 * 1024;
+
+/// Cache policy for HTML documents: fast repeat loads with background
+/// revalidation and strong `ETag` conditional checks.
+const HTML_CACHE_CONTROL: HeaderValue =
+	HeaderValue::from_static("public, max-age=60, stale-while-revalidate=86400");
+
+/// Cache policy for 404 responses so newly deployed routes appear promptly.
+const NOT_FOUND_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("public, max-age=15");
+
+/// Cache policy for `/pkg` (WASM + JS glue).
+const PKG_CACHE_CONTROL: HeaderValue =
+	HeaderValue::from_static("public, max-age=3600, stale-while-revalidate=86400");
+
+/// Cache policy for `/assets` (fonts, favicon, static media).
+const ASSETS_CACHE_CONTROL: HeaderValue =
+	HeaderValue::from_static("public, max-age=86400, stale-while-revalidate=604800");
+
+const HTML_CONTENT_TYPE: HeaderValue = HeaderValue::from_static("text/html; charset=utf-8");
+const VARY_ACCEPT_ENCODING: HeaderValue = HeaderValue::from_static("accept-encoding");
+const ENCODING_GZIP: HeaderValue = HeaderValue::from_static("gzip");
+
+#[derive(Clone)]
+struct CachedPage {
+	status: StatusCode,
+	cache_control: HeaderValue,
+	raw: Bytes,
+	gzip: Bytes,
+	raw_len: HeaderValue,
+	gzip_len: HeaderValue,
+	etag: HeaderValue,
+}
+
+impl CachedPage {
+	fn from_html(status: StatusCode, cache_control: HeaderValue, raw: Bytes) -> Self {
+		let mut encoder = GzEncoder::new(Vec::with_capacity(raw.len() / 4), Compression::best());
+		encoder
+			.write_all(&raw)
+			.expect("in-memory gzip write cannot fail");
+		let gzip = Bytes::from(encoder.finish().expect("in-memory gzip finish cannot fail"));
+		let raw_len = HeaderValue::from(raw.len());
+		let gzip_len = HeaderValue::from(gzip.len());
+		let etag = HeaderValue::from_str(&format!("\"{:016x}\"", fnv1a64(&raw)))
+			.expect("hex ETag is valid ASCII");
+		Self {
+			status,
+			cache_control,
+			raw,
+			gzip,
+			raw_len,
+			gzip_len,
+			etag,
+		}
+	}
+
+	fn respond(&self, headers: &HeaderMap) -> Response {
+		if etag_matches(headers, &self.etag) {
+			return Response::builder()
+				.status(StatusCode::NOT_MODIFIED)
+				.header(header::ETAG, self.etag.clone())
+				.header(header::CACHE_CONTROL, self.cache_control.clone())
+				.header(header::VARY, VARY_ACCEPT_ENCODING)
+				.body(Body::empty())
+				.expect("valid 304 response");
+		}
+		let use_gzip = accepts_gzip(headers) && self.gzip.len() < self.raw.len();
+		let mut builder = Response::builder()
+			.status(self.status)
+			.header(header::CONTENT_TYPE, HTML_CONTENT_TYPE)
+			.header(header::ETAG, self.etag.clone())
+			.header(header::CACHE_CONTROL, self.cache_control.clone())
+			.header(header::VARY, VARY_ACCEPT_ENCODING);
+		let (body, content_length) = if use_gzip {
+			builder = builder.header(header::CONTENT_ENCODING, ENCODING_GZIP);
+			(self.gzip.clone(), self.gzip_len.clone())
+		} else {
+			(self.raw.clone(), self.raw_len.clone())
+		};
+		builder
+			.header(header::CONTENT_LENGTH, content_length)
+			.body(Body::from(body))
+			.expect("valid cached HTML response")
+	}
+}
+
+struct PageCache {
+	home: CachedPage,
+	privacy: CachedPage,
+	not_found: CachedPage,
+}
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+	let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+	for &b in bytes {
+		hash ^= u64::from(b);
+		hash = hash.wrapping_mul(0x0100_0000_01b3);
+	}
+	hash
+}
+
+fn etag_matches(headers: &HeaderMap, etag: &HeaderValue) -> bool {
+	let Ok(expected) = etag.to_str() else {
+		return false;
+	};
+	let Some(raw) = headers.get(header::IF_NONE_MATCH) else {
+		return false;
+	};
+	let Ok(value) = raw.to_str() else {
+		return false;
+	};
+	value.split(',').any(|candidate| {
+		let trimmed = candidate.trim();
+		trimmed == "*" || trimmed == expected || trimmed.strip_prefix("W/") == Some(expected)
+	})
+}
+
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+	headers.get_all(header::ACCEPT_ENCODING).iter().any(|val| {
+		val.to_str().is_ok_and(|raw| {
+			raw.split(',').any(|item| {
+				let mut parts = item.split(';');
+				let Some(enc) = parts.next() else {
+					return false;
+				};
+				if !enc.trim().eq_ignore_ascii_case("gzip") {
+					return false;
+				}
+				!parts.any(|param| {
+					param
+						.trim()
+						.strip_prefix("q=")
+						.or_else(|| param.trim().strip_prefix("Q="))
+						.is_some_and(|q| q.trim().parse::<f32>().ok() == Some(0.0))
+				})
+			})
+		})
+	})
+}
+
+async fn prerender_page(
+	ssr: &Router,
+	path: &str,
+	status: StatusCode,
+	cache_control: HeaderValue,
+) -> Result<CachedPage, Box<dyn std::error::Error>> {
+	let request = Request::builder().uri(path).body(Body::empty())?;
+	let response = ssr.clone().oneshot(request).await?;
+	let html = to_bytes(response.into_body(), MAX_PRERENDER_BYTES).await?;
+	Ok(CachedPage::from_html(status, cache_control, html))
+}
+
+async fn serve_home(State(cache): State<Arc<PageCache>>, headers: HeaderMap) -> Response {
+	cache.home.respond(&headers)
+}
+
+async fn serve_privacy(State(cache): State<Arc<PageCache>>, headers: HeaderMap) -> Response {
+	cache.privacy.respond(&headers)
+}
+
+async fn serve_not_found(State(cache): State<Arc<PageCache>>, headers: HeaderMap) -> Response {
+	cache.not_found.respond(&headers)
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -41,42 +223,59 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// sends traffic to an instance that can serve it. Add a check with
 	// `readiness.check("name")` for work that has to finish first.
 	let readiness = Readiness::new();
+
+	// Pre-render the three static pages once through the real Leptos SSR router
+	// so the cached markup and hydration scripts stay byte-for-byte identical
+	// to live SSR while serving straight from memory.
 	let routes = generate_route_list(App);
 	let app_options = options.clone();
 	let page_options = options.clone();
-	// The built files are served with their precompressed brotli and gzip
-	// copies when the browser accepts them.
-	let app = landing_backend::router()
-		.nest_service(
-			"/pkg",
-			leptoskit::server::static_files(package_dir.as_ref()),
-		)
-		.nest_service(
-			"/assets",
-			leptoskit::server::static_files(assets_dir.as_ref()),
-		)
+	let ssr = Router::new()
 		.leptos_routes(&options, routes, move || shell(app_options.clone()))
-		// Every other address, rendered for its own route so `/privacy` and the
-		// not-found page arrive complete, the not-found one with a 404.
 		.fallback(move |request: Request<Body>| {
 			let options = page_options.clone();
 			async move {
 				let path = request.uri().path().to_owned();
-				let missing = !landing_app::is_page(&path);
-				let initial = path.clone();
-				let mut response = render_app_to_stream_with_context(
-					move || provide_context(InitialPath(initial.clone())),
+				render_app_to_stream_with_context(
+					move || provide_context(InitialPath(path.clone())),
 					move || shell(options.clone()),
 				)(request)
-				.await;
-				if missing {
-					*response.status_mut() = StatusCode::NOT_FOUND;
-				}
-				response
+				.await
 			}
 		})
-		.with_state(options)
-		.merge(readiness.routes());
+		.with_state(options);
+
+	let cache = Arc::new(PageCache {
+		home: prerender_page(&ssr, "/", StatusCode::OK, HTML_CACHE_CONTROL).await?,
+		privacy: prerender_page(&ssr, "/privacy", StatusCode::OK, HTML_CACHE_CONTROL).await?,
+		not_found: prerender_page(
+			&ssr,
+			"/__not_found",
+			StatusCode::NOT_FOUND,
+			NOT_FOUND_CACHE_CONTROL,
+		)
+		.await?,
+	});
+
+	let pkg_service = leptoskit::server::static_files(package_dir.as_ref()).layer(
+		SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, PKG_CACHE_CONTROL),
+	);
+	let assets_service = leptoskit::server::static_files(assets_dir.as_ref()).layer(
+		SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, ASSETS_CACHE_CONTROL),
+	);
+	let pages = Router::new()
+		.route("/", get(serve_home))
+		.route("/privacy", get(serve_privacy))
+		.fallback(serve_not_found)
+		.with_state(cache);
+
+	// The built files are served with their precompressed brotli and gzip
+	// copies when the browser accepts them.
+	let app = landing_backend::router()
+		.nest_service("/pkg", pkg_service)
+		.nest_service("/assets", assets_service)
+		.merge(readiness.routes())
+		.merge(pages);
 	let listener = tokio::net::TcpListener::bind(address).await?;
 
 	println!("listening on http://{address}");

@@ -13,6 +13,7 @@ use std::process::Child;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::task::Waker;
@@ -197,6 +198,8 @@ pub enum Job {
 	RevokeDevice(String),
 	/// Make the pairing link and QR code the window shows for a phone.
 	PhoneLink,
+	/// Register or unregister opening Quant at login off the UI thread.
+	OpenAtLogin(bool),
 }
 
 impl Job {
@@ -369,19 +372,50 @@ pub fn spawn(
 async fn run(config: Config, shared: Arc<Shared>, mut jobs: mpsc::UnboundedReceiver<Request>) {
 	let mut worker = Worker::new(config, Arc::clone(&shared));
 	worker.clear_cache();
-	worker.refresh(false).await;
+	worker.refresh(false, true).await;
+	let mut pending: Option<Request> = None;
 	loop {
-		let wait = if shared.fast.load(Ordering::Acquire) {
-			FAST
+		let next = if let Some(req) = pending.take() {
+			Some(req)
 		} else {
-			SLOW
-		};
-		tokio::select! {
-			request = jobs.recv() => {
-				let Some(request) = request else { break };
-				worker.handle(request).await;
+			let fast = shared.fast.load(Ordering::Acquire);
+			let wait = if fast { FAST } else { SLOW };
+			tokio::select! {
+				request = jobs.recv() => {
+					let Some(request) = request else { break };
+					Some(request)
+				}
+				() = tokio::time::sleep(wait) => {
+					let include_owner = fast || worker.owner_data.is_none();
+					worker.refresh(false, include_owner).await;
+					None
+				}
 			}
-			() = tokio::time::sleep(wait) => worker.refresh(false).await,
+		};
+		let Some(mut request) = next else {
+			continue;
+		};
+		// Coalesce back-to-back refresh requests queued while we were busy or
+		// during a menu/window transition so we do one refresh instead of two.
+		if let Job::Refresh { ref mut moments } = request.job {
+			let mut extra_tickets = Vec::new();
+			while let Ok(queued) = jobs.try_recv() {
+				if let Job::Refresh { moments: more } = queued.job {
+					*moments |= more;
+					if let Some(t) = queued.ticket {
+						extra_tickets.push(t);
+					}
+				} else {
+					pending = Some(queued);
+					break;
+				}
+			}
+			worker.handle(request).await;
+			for ticket in extra_tickets {
+				shared.finish(Some(ticket), ok(), false);
+			}
+		} else {
+			worker.handle(request).await;
 		}
 	}
 	worker.stop_playing();
@@ -462,6 +496,10 @@ impl Worker {
 			self.shared.finish(ticket, failed(reason), true);
 			return;
 		}
+		let skip_refresh = matches!(
+			job,
+			Job::TouchIdChallenge | Job::OpenAtLogin(_) | Job::PhoneLink
+		);
 		let moments = matches!(
 			job,
 			Job::Save(_) | Job::Rename { .. } | Job::Refresh { moments: true }
@@ -485,7 +523,9 @@ impl Worker {
 				failed(text)
 			}
 		};
-		self.refresh(moments).await;
+		if !skip_refresh {
+			self.refresh(moments, true).await;
+		}
 		self.shared.finish(ticket, reply, false);
 		if self.unlocked()
 			&& let Some(deferred) = self.deferred.take()
@@ -608,6 +648,11 @@ impl Worker {
 			Job::TouchIdOff => self.touch_id_off().await,
 			Job::RevokeDevice(device) => self.revoke_device(&device).await,
 			Job::PhoneLink => self.phone_link().await,
+			Job::OpenAtLogin(enabled) => {
+				let now = crate::autostart::set_registered(enabled);
+				self.shared.update(|s| s.opens_at_login = now);
+				Ok(Done::Quiet)
+			}
 		}
 	}
 
@@ -636,8 +681,8 @@ impl Worker {
 	/// The challenge and message the window's Touch ID key signs.
 	async fn touch_id_challenge(&mut self) -> Result<Done, String> {
 		let client = self.client()?.clone();
-		let hello = client.hello().await.map_err(|e| problem(&e))?;
-		let challenge = client.owner_challenge().await.map_err(|e| problem(&e))?;
+		let (hello, challenge) =
+			tokio::try_join!(client.hello(), client.owner_challenge()).map_err(|e| problem(&e))?;
 		let message = quant_api::owner_unlock_message(&hello.vault_id, &challenge.challenge);
 		Ok(Done::Data(ReplyData::TouchIdChallenge {
 			challenge: challenge.challenge,
@@ -868,7 +913,7 @@ impl Worker {
 		Ok(self.client.as_mut().expect("just set"))
 	}
 
-	async fn refresh(&mut self, moments: bool) {
+	async fn refresh(&mut self, moments: bool, include_owner: bool) {
 		if self
 			.owner
 			.as_ref()
@@ -878,15 +923,39 @@ impl Worker {
 			self.owner_data = None;
 		}
 		self.link = self.check().await;
+		let fetch_moments = self.link == Link::Ready && moments;
+		let fetch_owner = include_owner && self.owner.is_some();
 		if self.link != Link::Ready {
 			self.capture = None;
 			self.moments.clear();
 			self.media.clear();
-		} else if moments {
-			self.load_moments().await;
 		}
-		if self.owner.is_some() {
-			self.load_owner().await;
+		match (fetch_moments, fetch_owner) {
+			(true, true) => {
+				let client = self.client.clone();
+				let owner = self.owner.clone();
+				let tz = self.config.tz.clone();
+				let (moments_res, owner_res) =
+					tokio::join!(fetch_moments_data(client, tz), fetch_owner_data(owner));
+				if let Some((moments_list, media_map)) = moments_res {
+					self.moments = moments_list;
+					self.media = media_map;
+				}
+				self.apply_owner_data(owner_res);
+			}
+			(true, false) => {
+				let client = self.client.clone();
+				let tz = self.config.tz.clone();
+				if let Some((moments_list, media_map)) = fetch_moments_data(client, tz).await {
+					self.moments = moments_list;
+					self.media = media_map;
+				}
+			}
+			(false, true) => {
+				let owner_res = fetch_owner_data(self.owner.clone()).await;
+				self.apply_owner_data(owner_res);
+			}
+			(false, false) => {}
 		}
 		if self
 			.notice
@@ -896,6 +965,33 @@ impl Worker {
 			self.notice = None;
 		}
 		self.publish();
+	}
+
+	fn apply_owner_data(&mut self, fetched: Option<Result<OwnerData, ()>>) {
+		match fetched {
+			Some(Err(())) => {
+				// The session lapsed or the daemon restarted.
+				self.owner = None;
+				self.owner_data = None;
+			}
+			Some(Ok(data)) => {
+				// If this Mac's device was revoked on the daemon (from the CLI
+				// or another device), forget it here so the window stops
+				// offering it.
+				let touch_id = self.touch_id.clone();
+				if let Some(device) = touch_id
+					&& let Ok(id) = device.parse::<OwnerDeviceId>()
+					&& !data
+						.devices
+						.iter()
+						.any(|d| d.id == id && d.revoked_at.is_none())
+				{
+					self.forget_touch_id();
+				}
+				self.owner_data = Some(data);
+			}
+			None => {}
+		}
 	}
 
 	/// How this app stands with the daemon, pairing on first contact.
@@ -991,83 +1087,6 @@ impl Worker {
 		}
 	}
 
-	async fn load_moments(&mut self) {
-		let Some(client) = self.client.clone() else {
-			return;
-		};
-		let now = Timestamp::now();
-		let request = RecordsRequest {
-			streams: vec![CLIP_STREAM.to_owned()],
-			from: Some(now - MOMENTS_SINCE),
-			limit: Some(50),
-			..RecordsRequest::default()
-		};
-		let records = match client.records(&request, None).await {
-			Ok(records) => records.records,
-			// No clips yet, or a daemon without them: nothing to list.
-			Err(_) => Vec::new(),
-		};
-		self.media.clear();
-		self.moments = records
-			.into_iter()
-			.map(|record| {
-				if let Some(media) = &record.media {
-					self.media.insert(record.id.to_string(), media.clone());
-				}
-				moment(&record, now, &self.config.tz)
-			})
-			.collect();
-	}
-
-	async fn load_owner(&mut self) {
-		let Some(owner) = self.owner.clone() else {
-			return;
-		};
-		let status = owner.status().await;
-		if let Err(error) = &status
-			&& error.code() == Some("unauthenticated")
-		{
-			// The session lapsed or the daemon restarted.
-			self.owner = None;
-			self.owner_data = None;
-			return;
-		}
-		let devices = owner.owner_devices().await.unwrap_or_default();
-		// If this Mac's device was revoked on the daemon (from the CLI or
-		// another device), forget it here so the window stops offering it.
-		let touch_id = self.touch_id.clone();
-		if let Some(device) = touch_id
-			&& let Ok(id) = device.parse::<OwnerDeviceId>()
-			&& !devices.iter().any(|d| d.id == id && d.revoked_at.is_none())
-		{
-			self.forget_touch_id();
-		}
-		let audit = owner
-			.audit(&AuditRequest {
-				limit: Some(50),
-				newest: true,
-				..AuditRequest::default()
-			})
-			.await
-			.ok();
-		let questions = owner
-			.questions(&QuestionListRequest {
-				limit: Some(30),
-				client: None,
-			})
-			.await
-			.unwrap_or_default();
-		self.owner_data = Some(OwnerData {
-			questions,
-			status: status.ok(),
-			clients: owner.clients().await.unwrap_or_default(),
-			grants: owner.grants().await.unwrap_or_default(),
-			devices,
-			chain_ok: audit.as_ref().and_then(|a| a.chain_ok),
-			audit: audit.map(|a| a.entries).unwrap_or_default(),
-		});
-	}
-
 	fn publish(&self) {
 		let now = Timestamp::now();
 		let tz = &self.config.tz;
@@ -1105,6 +1124,72 @@ impl Worker {
 			snapshot.touch_id.device_id = touch_id;
 		});
 	}
+}
+
+async fn fetch_moments_data(
+	client: Option<Client>,
+	tz: TimeZone,
+) -> Option<(Vec<Moment>, HashMap<String, MediaRef>)> {
+	let client = client?;
+	let now = Timestamp::now();
+	let request = RecordsRequest {
+		streams: vec![CLIP_STREAM.to_owned()],
+		from: Some(now - MOMENTS_SINCE),
+		limit: Some(50),
+		..RecordsRequest::default()
+	};
+	let records = match client.records(&request, None).await {
+		Ok(records) => records.records,
+		// No clips yet, or a daemon without them: nothing to list.
+		Err(_) => Vec::new(),
+	};
+	let mut media = HashMap::with_capacity(records.len());
+	let moments = records
+		.into_iter()
+		.map(|record| {
+			if let Some(m) = &record.media {
+				media.insert(record.id.to_string(), m.clone());
+			}
+			moment(&record, now, &tz)
+		})
+		.collect();
+	Some((moments, media))
+}
+
+async fn fetch_owner_data(owner: Option<OwnerSession>) -> Option<Result<OwnerData, ()>> {
+	let owner = owner?;
+	let audit_req = AuditRequest {
+		limit: Some(50),
+		newest: true,
+		..AuditRequest::default()
+	};
+	let questions_req = QuestionListRequest {
+		limit: Some(30),
+		client: None,
+	};
+	let (status, devices, audit, questions, clients, grants) = tokio::join!(
+		owner.status(),
+		owner.owner_devices(),
+		owner.audit(&audit_req),
+		owner.questions(&questions_req),
+		owner.clients(),
+		owner.grants(),
+	);
+	if let Err(error) = &status
+		&& error.code() == Some("unauthenticated")
+	{
+		return Some(Err(()));
+	}
+	let audit = audit.ok();
+	Some(Ok(OwnerData {
+		questions: questions.unwrap_or_default(),
+		status: status.ok(),
+		clients: clients.unwrap_or_default(),
+		grants: grants.unwrap_or_default(),
+		devices: devices.unwrap_or_default(),
+		chain_ok: audit.as_ref().and_then(|a| a.chain_ok),
+		audit: audit.map(|a| a.entries).unwrap_or_default(),
+	}))
 }
 
 /// A failed call, for people.
@@ -1305,9 +1390,13 @@ impl qrcode::render::Canvas for PathCanvas {
 	type Pixel = PathPixel;
 
 	fn new(width: u32, _height: u32, _: PathPixel, _: PathPixel) -> Self {
+		let side = u16::try_from(width).unwrap_or(0);
+		let cap = usize::from(side)
+			.saturating_mul(usize::from(side))
+			.saturating_mul(3);
 		Self {
-			side: u16::try_from(width).unwrap_or(0),
-			path: String::new(),
+			side,
+			path: String::with_capacity(cap),
 			pending: None,
 		}
 	}
@@ -1384,14 +1473,19 @@ fn failed(error: String) -> Reply {
 }
 
 /// The machine's short hostname, or nothing when `/bin/hostname` is missing.
-fn short_hostname() -> Option<String> {
-	std::process::Command::new("/bin/hostname")
-		.arg("-s")
-		.output()
-		.ok()
-		.and_then(|out| String::from_utf8(out.stdout).ok())
-		.map(|name| name.trim().to_owned())
-		.filter(|name| !name.is_empty())
+fn short_hostname() -> Option<&'static str> {
+	static HOSTNAME: OnceLock<Option<String>> = OnceLock::new();
+	HOSTNAME
+		.get_or_init(|| {
+			std::process::Command::new("/bin/hostname")
+				.arg("-s")
+				.output()
+				.ok()
+				.and_then(|out| String::from_utf8(out.stdout).ok())
+				.map(|name| name.trim().to_owned())
+				.filter(|name| !name.is_empty())
+		})
+		.as_deref()
 }
 
 fn device_name() -> String {
@@ -1403,7 +1497,7 @@ fn device_name() -> String {
 
 /// The label this Mac's Touch ID key is enrolled under, at most 64 characters.
 fn touch_id_label() -> String {
-	let host = short_hostname().unwrap_or_else(|| "This Mac".to_owned());
+	let host = short_hostname().unwrap_or("This Mac");
 	format!("{host} Touch ID").chars().take(64).collect()
 }
 
@@ -1499,16 +1593,25 @@ fn moment(record: &ServedRecord, now: Timestamp, tz: &TimeZone) -> Moment {
 	}
 }
 
+fn client_kind_str(kind: ClientKind) -> &'static str {
+	match kind {
+		ClientKind::Agent => "agent",
+		ClientKind::Cli => "cli",
+		ClientKind::Device => "device",
+		ClientKind::App => "app",
+	}
+}
+
 fn owner_view(
 	session: &OwnerSession,
 	data: &OwnerData,
 	now: Timestamp,
 	tz: &TimeZone,
 ) -> OwnerView {
-	let names: HashMap<String, &str> = data
+	let names: HashMap<quant_core::ClientId, &str> = data
 		.clients
 		.iter()
-		.map(|c| (c.id.to_string(), c.name.as_str()))
+		.map(|c| (c.id, c.name.as_str()))
 		.collect();
 	let pending = data
 		.clients
@@ -1518,10 +1621,7 @@ fn owner_view(
 			PendingClient {
 				id: c.id.to_string(),
 				name: c.name.clone(),
-				kind: serde_json::to_value(c.kind)
-					.ok()
-					.and_then(|v| v.as_str().map(ToOwned::to_owned))
-					.unwrap_or_default(),
+				kind: client_kind_str(c.kind).to_owned(),
 				agent: c.agent.as_ref().map(quant_access::AgentIdentity::summary),
 				code: c.pairing_code.clone(),
 				requested: c.requested.clone(),
@@ -1531,14 +1631,10 @@ fn owner_view(
 		.collect();
 	// Grants show the agent identity of the client holding them, when the
 	// client is still known.
-	let agent_of: HashMap<String, String> = data
+	let agent_of: HashMap<quant_core::ClientId, String> = data
 		.clients
 		.iter()
-		.filter_map(|c| {
-			c.agent
-				.as_ref()
-				.map(|agent| (c.id.to_string(), agent.summary()))
-		})
+		.filter_map(|c| c.agent.as_ref().map(|agent| (c.id, agent.summary())))
 		.collect();
 	let grants = data
 		.grants
@@ -1551,7 +1647,7 @@ fn owner_view(
 				scopes: g.scopes.to_strings(),
 				lookback: words::lookback(g.lookback),
 				expires: g.expires_at.map(|at| words::when(at, now, tz)),
-				agent: agent_of.get(&g.client.to_string()).cloned(),
+				agent: agent_of.get(&g.client).cloned(),
 			}
 		})
 		.collect();
@@ -1568,7 +1664,7 @@ fn owner_view(
 					Actor::System => "system".to_owned(),
 					Actor::Client { client, .. } => {
 						names
-							.get(&client.to_string())
+							.get(client)
 							.map_or_else(|| client.to_string(), |name| (*name).to_owned())
 					}
 					Actor::Unknown { claimed } => {
@@ -1606,13 +1702,14 @@ fn owner_view(
 		.questions
 		.iter()
 		.map(|q| {
-			let id = q.client.to_string();
-			let name = names.get(&id).map_or(id.as_str(), |name| name);
+			let name = names
+				.get(&q.client)
+				.map_or_else(|| q.client.to_string(), |name| (*name).to_owned());
 			QuestionRow {
 				id: q.id.to_string(),
-				asker: match agent_of.get(&id) {
+				asker: match agent_of.get(&q.client) {
 					Some(agent) => format!("{name} · {agent}"),
-					None => name.to_owned(),
+					None => name,
 				},
 				asked: words::when(q.asked_at, now, tz),
 				question: q.question.clone(),

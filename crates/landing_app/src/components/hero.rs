@@ -6,6 +6,7 @@ use leptoskit::native::Role;
 use leptoskit::prelude::*;
 use skribble_leptoskit::FillStyle;
 use skribble_leptoskit::HighlightKind;
+use skribble_leptoskit::RoughPen;
 use skribble_leptoskit::Shape;
 use skribble_leptoskit::Sketch;
 use skribble_leptoskit::WiredHighlight;
@@ -83,6 +84,7 @@ fn note(index: usize, seed: i64, text: &'static str) -> Element {
 					width=44.0
 					height=30.0
 					seed=seed
+					pen=RoughPen::UNIFORM
 					theme=ink.skribble
 					stroke=ink.violet
 					shapes=vec![
@@ -120,6 +122,7 @@ fn DayPage() -> Element {
 					width=300.0
 					height=64.0
 					seed=21
+					pen=RoughPen::UNIFORM
 					theme=ink.skribble
 					stroke=ink.coral
 					shapes=vec![Shape::curve([
@@ -146,6 +149,7 @@ fn DayPage() -> Element {
 					width=300.0
 					height=30.0
 					seed=22
+					pen=RoughPen::UNIFORM
 					theme=ink.skribble
 					fill=ink.wash
 					fill_style=FillStyle::Solid

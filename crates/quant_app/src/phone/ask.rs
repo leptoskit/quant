@@ -10,12 +10,13 @@ use leptoskit::native::reactive::For;
 use leptoskit::prelude::ActivityIndicator;
 use leptoskit::prelude::Button;
 use leptoskit::prelude::Element;
-use leptoskit::prelude::Get;
 use leptoskit::prelude::GetUntracked;
 use leptoskit::prelude::Set;
 use leptoskit::prelude::Text;
 use leptoskit::prelude::TextInput;
 use leptoskit::prelude::View;
+use leptoskit::prelude::With;
+use leptoskit::prelude::WithUntracked;
 use quant_model::phone::CompanionAgentRow;
 use quant_model::phone::CompanionCapability;
 use quant_model::phone::CompanionMessageRow;
@@ -67,6 +68,29 @@ pub struct AskUiState {
 }
 
 impl AskUiState {
+	/// Whether any session data, draft, or in-flight request is currently held.
+	#[must_use]
+	pub fn has_session_state(&self) -> bool {
+		self.agents_state != LoadState::Idle
+			|| self.messages_state != LoadState::Idle
+			|| !self.agents.is_empty()
+			|| !self.messages.is_empty()
+			|| self.fetched.is_some()
+			|| self.recipient_id.is_some()
+			|| !self.draft_question.is_empty()
+			|| self.draft_dedupe.is_some()
+			|| self.sending
+			|| self.load_error.is_some()
+			|| self.send_error.is_some()
+			|| (self.message_limit != 0 && self.message_limit != 50)
+	}
+
+	/// Whether any transient load or send request is currently in flight.
+	#[must_use]
+	pub fn has_inflight(&self) -> bool {
+		self.agents_state.loading() || self.messages_state.loading() || self.sending
+	}
+
 	/// Clear fetched session data and unresolved drafts on vault or revoked
 	/// access changes, bumping sequences so stale responses are ignored.
 	pub fn clear_all(&mut self) {
@@ -120,32 +144,33 @@ pub(crate) fn ask_segment(state: &State) -> Element {
 		))
 		.child(For(
 			move || {
-				let access = snapshot.get().ask.access;
-				if access != StatsAccess::Ready {
+				if !snapshot.with(|s| s.ask.access == StatsAccess::Ready) {
 					return Vec::new();
 				}
-				let ui = ask_ui.get();
 				// Key on structural state excluding live typing edits so the
 				// TextInput keeps focus and text while the owner types.
-				vec![AskViewKey {
-					agents: ui.agents,
-					messages: ui.messages,
-					agents_state: ui.agents_state,
-					messages_state: ui.messages_state,
-					fetched: ui.fetched,
-					recipient_id: ui.recipient_id,
-					sending: ui.sending,
-					has_dedupe: ui.draft_dedupe.is_some(),
-					draft_clear_epoch: ui.draft_question.is_empty(),
-					load_error: ui.load_error,
-					send_error: ui.send_error,
-					message_limit: ui.message_limit,
-				}]
+				vec![ask_ui.with(|ui| {
+					AskViewKey {
+						agents: ui.agents.clone(),
+						messages: ui.messages.clone(),
+						agents_state: ui.agents_state,
+						messages_state: ui.messages_state,
+						fetched: ui.fetched.clone(),
+						recipient_id: ui.recipient_id.clone(),
+						sending: ui.sending,
+						has_dedupe: ui.draft_dedupe.is_some(),
+						draft_clear_epoch: ui.draft_question.is_empty(),
+						load_error: ui.load_error.clone(),
+						send_error: ui.send_error.clone(),
+						message_limit: ui.message_limit,
+					}
+				})]
 			},
 			Clone::clone,
 			move |_| {
-				let ui = state_for_body.ask_ui.get_untracked();
-				ask_ready_view(&state_for_body, &ui)
+				state_for_body
+					.ask_ui
+					.with_untracked(|ui| ask_ready_view(&state_for_body, ui))
 			},
 		))
 }

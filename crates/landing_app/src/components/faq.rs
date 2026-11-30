@@ -3,6 +3,7 @@
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
 use skribble_leptoskit::HighlightKind;
+use skribble_leptoskit::RoughPen;
 use skribble_leptoskit::Shape;
 use skribble_leptoskit::Sketch;
 use skribble_leptoskit::WiredHighlight;
@@ -189,6 +190,7 @@ fn question_button(index: usize, question: &'static str, open: bool) -> Element 
 					width=26.0
 					height=26.0
 					seed=140 + i64::try_from(index).expect("small fixed list")
+					pen=RoughPen::UNIFORM
 					theme=ink.skribble
 					shapes=shapes
 				/>
