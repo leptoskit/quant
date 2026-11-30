@@ -24,17 +24,89 @@ pub mod relay;
 mod state;
 pub mod tls;
 
+use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::Body;
 use axum::extract::DefaultBodyLimit;
+use axum::extract::Request;
+use axum::http::HeaderValue;
+use axum::http::header;
+use axum::middleware;
+use axum::middleware::Next;
+use axum::response::Response;
 use axum::routing::get;
 use axum::routing::post;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use jiff::Timestamp;
 use quant_api::routes;
 pub use state::State;
+
+/// Minimum response body size in bytes before gzip compression is applied.
+const GZIP_MIN_BYTES: usize = 256;
+
+fn accepts_gzip(headers: &axum::http::HeaderMap) -> bool {
+	headers
+		.get(header::ACCEPT_ENCODING)
+		.and_then(|v| v.to_str().ok())
+		.is_some_and(|v| {
+			v.split(',').any(|part| {
+				part.split(';')
+					.next()
+					.unwrap_or("")
+					.trim()
+					.eq_ignore_ascii_case("gzip")
+			})
+		})
+}
+
+fn is_compressible(headers: &axum::http::HeaderMap) -> bool {
+	if headers.contains_key(header::CONTENT_ENCODING) {
+		return false;
+	}
+	headers
+		.get(header::CONTENT_TYPE)
+		.and_then(|v| v.to_str().ok())
+		.is_some_and(|ct| {
+			ct.starts_with("application/json")
+				|| ct.starts_with(quant_api::series_bin::SERIES_BIN_MIME)
+				|| ct.starts_with("text/")
+		})
+}
+
+async fn compress_response(request: Request, next: Next) -> Response {
+	let wants_gzip = accepts_gzip(request.headers());
+	let response = next.run(request).await;
+	if !wants_gzip || !is_compressible(response.headers()) {
+		return response;
+	}
+	let (mut parts, body) = response.into_parts();
+	let Ok(bytes) = axum::body::to_bytes(body, authn::MAX_BODY * 2).await else {
+		return Response::from_parts(parts, Body::empty());
+	};
+	if bytes.len() < GZIP_MIN_BYTES {
+		return Response::from_parts(parts, Body::from(bytes));
+	}
+	let mut encoder = GzEncoder::new(Vec::with_capacity(bytes.len() / 2), Compression::fast());
+	if encoder.write_all(&bytes).is_ok()
+		&& let Ok(compressed) = encoder.finish()
+		&& compressed.len() < bytes.len()
+	{
+		parts
+			.headers
+			.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+		parts
+			.headers
+			.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+		parts.headers.remove(header::CONTENT_LENGTH);
+		return Response::from_parts(parts, Body::from(compressed));
+	}
+	Response::from_parts(parts, Body::from(bytes))
+}
 
 /// The API router over shared state.
 pub fn router(state: Arc<State>) -> Router {
@@ -121,6 +193,7 @@ pub fn router(state: Arc<State>) -> Router {
 			routes::OWNER_RELAY,
 			get(relay::owner_state).post(relay::owner_set),
 		)
+		.layer(middleware::from_fn(compress_response))
 		.layer(DefaultBodyLimit::max(authn::MAX_BODY))
 		.with_state(state)
 }

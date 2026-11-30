@@ -1994,3 +1994,198 @@ async fn uploaded_ambient_audio_is_queued_once_and_transcripts_keep_class_permis
 	assert!(result.records.is_empty());
 	assert_eq!(result.withheld, vec!["audio.transcript"]);
 }
+
+#[tokio::test]
+async fn concurrent_cold_tls_requests_multiplex_over_pooled_http2() {
+	let h = start().await;
+	seed(&h.state);
+	let tls_identity =
+		quant_daemon::tls::TlsIdentity::load_or_create(&h.state.vault.store).unwrap();
+	let fp = tls_identity.fingerprint();
+	let listener =
+		quant_daemon::tls::TlsListener::bind("127.0.0.1:0".parse().unwrap(), &tls_identity)
+			.await
+			.unwrap();
+	let addr = listener.local_addr().unwrap();
+	let state = Arc::clone(&h.state);
+	let server = tokio::spawn(async move {
+		axum::serve(listener, quant_daemon::router(state))
+			.await
+			.unwrap();
+	});
+
+	let endpoint = Endpoint::parse(&format!("tls://{addr}#{fp}")).unwrap();
+	let mut paired = Client::new(endpoint.clone(), Identity::generate("burst"));
+	let agent = identity("burst");
+	let request = paired
+		.pair(ClientKind::Agent, &["*:read".into()], Some(&agent))
+		.await
+		.unwrap();
+	let owner = h.owner().await;
+	let mut approval = approve(&["*:read"]);
+	approval.client = request.pairing_code;
+	owner.approve(&approval).await.unwrap();
+
+	// Fresh cold client: launch 6 concurrent requests simultaneously to
+	// exercise H2 dial coalescing and stream multiplexing over one TLS
+	// handshake.
+	let cold = Client::new(endpoint, paired.identity().clone());
+	let p = purpose();
+	let overview_req = OverviewRequest::default();
+	let records_req = RecordsRequest::default();
+	let (r1, r2, r3, r4, r5, r6) = tokio::join!(
+		cold.me(),
+		cold.streams(),
+		cold.overview(&overview_req, Some(&p)),
+		cold.records(&records_req, Some(&p)),
+		cold.capture_status(),
+		cold.hello(),
+	);
+	assert_eq!(r1.unwrap().status, ClientStatus::Active);
+	assert!(!r2.unwrap().is_empty());
+	assert!(!r3.unwrap().streams.is_empty());
+	assert!(!r4.unwrap().records.is_empty());
+	let _ = r5.unwrap();
+	assert_eq!(r6.unwrap().vault_id, h.state.vault.manifest.vault_id);
+	server.abort();
+}
+
+#[tokio::test]
+async fn media_responses_send_immutable_etag_and_304_not_modified() {
+	let h = start().await;
+	let device = h
+		.paired("camera", ClientKind::Device, approve(&["screen:write"]))
+		.await;
+	let stream: quant_core::StreamId = "screen.frame".parse().unwrap();
+	let payload = b"immutable png bytes".to_vec();
+	let media = device
+		.ingest_media(&stream, "image/png", payload.clone())
+		.await
+		.unwrap();
+	let record = Record::new(stream, DeviceId::new()).with_media(media.clone());
+	device
+		.ingest_records(&IngestRecords {
+			records: vec![record],
+			device_name: None,
+			platform: None,
+		})
+		.await
+		.unwrap();
+
+	let reader = h
+		.paired("reader", ClientKind::Agent, approve(&["screen:raw"]))
+		.await;
+	let reader_id = reader.identity().clone();
+	let client_id = reader_id.client.unwrap();
+	let owner = h.owner().await;
+
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = listener.local_addr().unwrap();
+	let state = Arc::clone(&h.state);
+	let server = tokio::spawn(async move {
+		axum::serve(listener, quant_daemon::router(state))
+			.await
+			.unwrap();
+	});
+
+	let path = format!("{}/{}", quant_api::routes::MEDIA, media.hash);
+	let fetch = |if_none_match: Option<String>| {
+		let reader_id = reader_id.clone();
+		let path = path.clone();
+		async move {
+			use std::fmt::Write as _;
+
+			use tokio::io::AsyncReadExt;
+			use tokio::io::AsyncWriteExt;
+
+			let meta = quant_access::auth::RequestMeta {
+				purpose: Some("check media etag caching".into()),
+				question: None,
+				model: None,
+			};
+			let headers =
+				reader_id
+					.key()
+					.sign(client_id, "GET", &path, &[], Timestamp::now(), &meta);
+			let mut raw = String::new();
+			let _ = write!(raw, "GET {path} HTTP/1.1\r\n");
+			raw.push_str("Host: quantd\r\nConnection: close\r\n");
+			let _ = write!(
+				raw,
+				"{}: {}\r\n",
+				quant_access::auth::HEADER_CLIENT,
+				headers.client
+			);
+			let _ = write!(
+				raw,
+				"{}: {}\r\n",
+				quant_access::auth::HEADER_TIMESTAMP,
+				headers.timestamp
+			);
+			let _ = write!(
+				raw,
+				"{}: {}\r\n",
+				quant_access::auth::HEADER_NONCE,
+				headers.nonce
+			);
+			let _ = write!(
+				raw,
+				"{}: {}\r\n",
+				quant_access::auth::HEADER_SIGNATURE,
+				headers.signature
+			);
+			let _ = write!(
+				raw,
+				"{}: {}\r\n",
+				quant_access::auth::HEADER_PURPOSE,
+				meta.purpose.as_deref().unwrap()
+			);
+			if let Some(etag) = if_none_match {
+				let _ = write!(raw, "If-None-Match: {etag}\r\n");
+			}
+			raw.push_str("\r\n");
+			let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+			stream.write_all(raw.as_bytes()).await.unwrap();
+			let mut buf = Vec::new();
+			stream.read_to_end(&mut buf).await.unwrap();
+			let split = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+			let head = String::from_utf8(buf[..split].to_vec()).unwrap();
+			let body = buf[split + 4..].to_vec();
+			(head, body)
+		}
+	};
+
+	let (head, body) = fetch(None).await;
+	assert!(head.starts_with("HTTP/1.1 200"), "unexpected head: {head}");
+	let expected_etag = format!("\"{}\"", media.hash);
+	let lower = head.to_ascii_lowercase();
+	assert!(lower.contains(&format!("etag: {expected_etag}")), "{head}");
+	assert!(
+		lower.contains("cache-control: private, max-age=31536000, immutable"),
+		"{head}"
+	);
+	assert_eq!(body, payload);
+
+	// Matching If-None-Match returns 304 with empty body and skips decryption.
+	let (head304, body304) = fetch(Some(expected_etag.clone())).await;
+	assert!(
+		head304.starts_with("HTTP/1.1 304"),
+		"unexpected 304 head: {head304}"
+	);
+	assert!(
+		head304
+			.to_ascii_lowercase()
+			.contains(&format!("etag: {expected_etag}")),
+		"{head304}"
+	);
+	assert!(body304.is_empty());
+
+	// Revoking the grant still denies even when If-None-Match matches.
+	owner.revoke(&client_id.to_string()).await.unwrap();
+	let (head_denied, _) = fetch(Some(expected_etag)).await;
+	assert!(
+		head_denied.starts_with("HTTP/1.1 401"),
+		"unexpected revoked head: {head_denied}"
+	);
+	server.abort();
+}

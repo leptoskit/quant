@@ -20,6 +20,16 @@ macro_rules! uuid_id {
 
 			/// The prefix used when this id is shown to people.
 			pub const PREFIX: &'static str = $prefix;
+
+			/// The underlying 16 UUID bytes.
+			pub const fn as_bytes(&self) -> &[u8; 16] {
+				self.0.as_bytes()
+			}
+
+			/// Reconstruct from 16 raw UUID bytes.
+			pub const fn from_bytes(bytes: [u8; 16]) -> Self {
+				Self(Uuid::from_bytes(bytes))
+			}
 		}
 
 		impl Default for $name {

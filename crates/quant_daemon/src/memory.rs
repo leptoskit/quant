@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use axum::Json;
 use axum::extract::State as AxumState;
+use axum::response::Response;
 use jiff::SignedDuration;
 use jiff::Timestamp;
 use quant_access::Denied;
@@ -148,10 +148,7 @@ pub(crate) fn profile_for(state: &State, caller: &Caller) -> ApiResult<(Level, V
 }
 
 /// `GET /v1/memory/profile`
-pub async fn profile(
-	AxumState(state): Shared,
-	request: Signed<()>,
-) -> ApiResult<Json<serde_json::Value>> {
+pub async fn profile(AxumState(state): Shared, request: Signed<()>) -> ApiResult<Response> {
 	let caller = &request.caller;
 	let (level, claims) = profile_for(&state, caller)
 		.map_err(|error| deny(&state, caller, "claims.read", PROFILE, error))?;
@@ -171,7 +168,7 @@ pub async fn profile(
 pub async fn propose(
 	AxumState(state): Shared,
 	request: Signed<ProposeRequest>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Response> {
 	let caller = &request.caller;
 	let body = request.body;
 	let now = Timestamp::now();
@@ -334,7 +331,7 @@ fn searchable(state: &State, caller: &Caller) -> ApiResult<Selector> {
 pub async fn context(
 	AxumState(state): Shared,
 	request: Signed<ContextRequest>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Response> {
 	let caller = &request.caller;
 	let body = request.body;
 	let task = body.task.trim();

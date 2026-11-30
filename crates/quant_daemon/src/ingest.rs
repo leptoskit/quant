@@ -8,7 +8,6 @@ use jiff::Timestamp;
 use quant_access::audit::AuditEvent;
 use quant_access::audit::Outcome;
 use quant_api::IngestRecords;
-use quant_api::IngestSeries;
 use quant_api::Ingested;
 use quant_core::MediaRef;
 use quant_core::StreamId;
@@ -16,6 +15,7 @@ use quant_core::StreamId;
 use crate::authn::Caller;
 use crate::authn::Signed;
 use crate::authn::SignedBytes;
+use crate::authn::SignedSeries;
 use crate::error::ApiResult;
 use crate::error::Error;
 use crate::state::State;
@@ -131,10 +131,7 @@ pub async fn records(
 }
 
 /// `POST /v1/ingest/series`
-pub async fn series(
-	AxumState(state): Shared,
-	request: Signed<IngestSeries>,
-) -> ApiResult<Json<Ingested>> {
+pub async fn series(AxumState(state): Shared, request: SignedSeries) -> ApiResult<Json<Ingested>> {
 	let caller = &request.caller;
 	let body = request.body;
 	if body.batches.len() > MAX_BATCH {

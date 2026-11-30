@@ -70,6 +70,11 @@ impl RelayUrl {
 	pub fn accept(&self, conn: &str) -> String {
 		format!("{}://{}/v1/accept/{conn}", self.scheme, self.authority)
 	}
+
+	/// The URL the daemon keeps pre-warmed standby data sockets on for `rid`.
+	pub fn standby(&self, rid: &str) -> String {
+		format!("{}://{}/v1/standby/{rid}", self.scheme, self.authority)
+	}
 }
 
 fn split_host_port(rest: &str) -> Result<(String, Option<u16>), UrlError> {
@@ -127,6 +132,10 @@ mod tests {
 		assert_eq!(
 			url.accept("conn1"),
 			"wss://relay.example:8443/v1/accept/conn1"
+		);
+		assert_eq!(
+			url.standby("abc"),
+			"wss://relay.example:8443/v1/standby/abc"
 		);
 	}
 }

@@ -9,20 +9,21 @@
 
 mod identity;
 mod pinned;
+mod transport;
 pub use pinned::parse_fingerprint;
 pub mod when;
 
+use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bytes::Bytes;
-use http_body_util::BodyExt;
-use http_body_util::Full;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use hyper::Method;
-use hyper::Request;
 use hyper::StatusCode;
-use hyper_util::rt::TokioIo;
 pub use identity::*;
 use jiff::Timestamp;
 use quant_access::AgentIdentity;
@@ -96,6 +97,8 @@ use quant_core::StreamId;
 use quant_core::StreamSpec;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use transport::TransportPool;
+use transport::WireRequest;
 
 /// Why a client is reading: the purpose, the question a read serves, and
 /// the model running the session. Agents must send a purpose on every
@@ -133,9 +136,6 @@ pub enum Endpoint {
 		address: Option<String>,
 	},
 }
-
-/// How long to wait for the direct address before falling back to the relay.
-const DIRECT_CONNECT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Endpoint {
 	/// Parse `unix:/path`, `tcp://host:port`, `tls://host:port#<hex
@@ -258,132 +258,21 @@ impl ClientError {
 
 type Result<T, E = ClientError> = std::result::Result<T, E>;
 
-async fn send(endpoint: &Endpoint, request: Request<Full<Bytes>>) -> Result<(StatusCode, Bytes)> {
-	send_typed(endpoint, request)
-		.await
-		.map(|(status, _, body)| (status, body))
-}
+/// Minimum request body size before compressing with fast gzip.
+const GZIP_REQUEST_MIN_BYTES: usize = 512;
 
-// Aborting a timed-out upload must also release the detached HTTP driver's
-// request buffers and socket, rather than leaving it alive across retries.
-struct ConnectionTask(tokio::task::JoinHandle<Result<(), hyper::Error>>);
-
-impl Drop for ConnectionTask {
-	fn drop(&mut self) {
-		self.0.abort();
+fn maybe_compress(body: Vec<u8>, compressible: bool) -> (Vec<u8>, bool) {
+	if !compressible || body.len() < GZIP_REQUEST_MIN_BYTES {
+		return (body, false);
 	}
-}
-
-async fn send_typed(
-	endpoint: &Endpoint,
-	request: Request<Full<Bytes>>,
-) -> Result<(StatusCode, Option<String>, Bytes)> {
-	let shown = match endpoint {
-		Endpoint::Unix(path) => path.display().to_string(),
-		Endpoint::Tcp(address) | Endpoint::Tls { address, .. } => address.clone(),
-		Endpoint::Relay { url, .. } => url.clone(),
-	};
-	let unreachable = |source| {
-		ClientError::Unreachable {
-			endpoint: shown.clone(),
-			source,
-		}
-	};
-	macro_rules! exchange {
-		($stream:expr) => {{
-			let (mut sender, connection) =
-				hyper::client::conn::http1::handshake(TokioIo::new($stream))
-					.await
-					.map_err(|e| ClientError::Http(e.to_string()))?;
-			let _connection = ConnectionTask(tokio::spawn(connection));
-			let response = sender
-				.send_request(request)
-				.await
-				.map_err(|e| ClientError::Http(e.to_string()))?;
-			let status = response.status();
-			let content_type = response
-				.headers()
-				.get("content-type")
-				.and_then(|v| v.to_str().ok())
-				.map(ToOwned::to_owned);
-			let body = response
-				.into_body()
-				.collect()
-				.await
-				.map_err(|e| ClientError::Http(e.to_string()))?;
-			Ok((status, content_type, body.to_bytes()))
-		}};
+	let mut encoder = GzEncoder::new(Vec::with_capacity(body.len() / 2), Compression::fast());
+	if encoder.write_all(&body).is_ok()
+		&& let Ok(compressed) = encoder.finish()
+		&& compressed.len() < body.len()
+	{
+		return (compressed, true);
 	}
-	match endpoint {
-		#[cfg(unix)]
-		Endpoint::Unix(path) => {
-			exchange!(
-				tokio::net::UnixStream::connect(path)
-					.await
-					.map_err(unreachable)?
-			)
-		}
-		#[cfg(not(unix))]
-		Endpoint::Unix(_) => {
-			Err(unreachable(std::io::Error::other(
-				"unix sockets are unavailable",
-			)))
-		}
-		Endpoint::Tcp(address) => {
-			exchange!(
-				tokio::net::TcpStream::connect(address)
-					.await
-					.map_err(unreachable)?
-			)
-		}
-		Endpoint::Tls {
-			address,
-			fingerprint,
-		} => {
-			let tcp = tokio::net::TcpStream::connect(address)
-				.await
-				.map_err(unreachable)?;
-			let connector =
-				pinned::connector(*fingerprint).map_err(|e| ClientError::Http(e.to_string()))?;
-			let name = rustls::pki_types::ServerName::try_from("quantd.local").expect("valid name");
-			let tls = connector.connect(name, tcp).await.map_err(unreachable)?;
-			exchange!(tls)
-		}
-		Endpoint::Relay {
-			url,
-			rid,
-			fingerprint,
-			address,
-		} => {
-			// The direct address first, when the link carried one and this
-			// network can reach it, then the relay.
-			if let Some(address) = address
-				&& let Ok(tcp) =
-					tokio::time::timeout(DIRECT_CONNECT, tokio::net::TcpStream::connect(address))
-						.await
-			{
-				let tcp = tcp.map_err(unreachable)?;
-				let connector = pinned::connector(*fingerprint)
-					.map_err(|e| ClientError::Http(e.to_string()))?;
-				let name =
-					rustls::pki_types::ServerName::try_from("quantd.local").expect("valid name");
-				if let Ok(tls) = connector.connect(name, tcp).await {
-					return exchange!(tls);
-				}
-			}
-			let url =
-				quant_relay::RelayUrl::parse(url).map_err(|e| ClientError::Http(e.to_string()))?;
-			let socket = quant_relay::dial::dial(&url.connect(rid))
-				.await
-				.map_err(unreachable)?;
-			let stream = quant_relay::dial::WsStream::new(socket);
-			let connector =
-				pinned::connector(*fingerprint).map_err(|e| ClientError::Http(e.to_string()))?;
-			let name = rustls::pki_types::ServerName::try_from("quantd.local").expect("valid name");
-			let tls = connector.connect(name, stream).await.map_err(unreachable)?;
-			exchange!(tls)
-		}
-	}
+	(body, false)
 }
 
 fn decode<T: DeserializeOwned>(status: StatusCode, body: &[u8]) -> Result<T> {
@@ -402,24 +291,20 @@ fn decode<T: DeserializeOwned>(status: StatusCode, body: &[u8]) -> Result<T> {
 	})
 }
 
-fn builder(method: Method, path: &str) -> hyper::http::request::Builder {
-	Request::builder()
-		.method(method)
-		.uri(path)
-		.header("host", "quantd")
-}
-
-/// A signing client.
+/// A signing client with a shared HTTP/2 + HTTP/1.1 keep-alive connection pool.
 #[derive(Clone, Debug)]
 pub struct Client {
-	endpoint: Endpoint,
+	pool: Arc<TransportPool>,
 	identity: Identity,
 }
 
 impl Client {
 	/// A client for `endpoint` using `identity`.
 	pub fn new(endpoint: Endpoint, identity: Identity) -> Self {
-		Self { endpoint, identity }
+		Self {
+			pool: Arc::new(TransportPool::new(endpoint)),
+			identity,
+		}
 	}
 
 	/// The identity in use.
@@ -429,30 +314,54 @@ impl Client {
 
 	/// The endpoint in use.
 	pub fn endpoint(&self) -> &Endpoint {
-		&self.endpoint
+		self.pool.endpoint()
 	}
 
+	#[allow(clippy::too_many_arguments)]
 	async fn signed_typed(
 		&self,
 		method: Method,
 		path: &str,
 		body: Vec<u8>,
-		content_type: &str,
+		content_type: Option<&str>,
+		accept: Option<&str>,
+		compressible_body: bool,
+		accept_gzip: bool,
 		meta: &RequestMeta,
 	) -> Result<(StatusCode, Option<String>, Bytes)> {
 		let client = self.identity.client.ok_or(ClientError::NotPaired)?;
-		let headers =
-			self.identity
-				.key()
-				.sign(client, method.as_str(), path, &body, Timestamp::now(), meta);
-		let mut request = builder(method, path).header("content-type", content_type);
-		for (name, value) in headers.pairs() {
-			request = request.header(name, value);
+		let (wire_body, gzipped) = maybe_compress(body, compressible_body);
+		let signed = self.identity.key().sign(
+			client,
+			method.as_str(),
+			path,
+			&wire_body,
+			Timestamp::now(),
+			meta,
+		);
+		let mut headers = Vec::with_capacity(12);
+		if let Some(ct) = content_type {
+			headers.push(("content-type".to_owned(), ct.to_owned()));
 		}
-		let request = request
-			.body(Full::new(Bytes::from(body)))
-			.map_err(|e| ClientError::Http(e.to_string()))?;
-		send_typed(&self.endpoint, request).await
+		if gzipped {
+			headers.push(("content-encoding".to_owned(), "gzip".to_owned()));
+		}
+		if accept_gzip {
+			headers.push(("accept-encoding".to_owned(), "gzip".to_owned()));
+		}
+		if let Some(accept) = accept {
+			headers.push(("accept".to_owned(), accept.to_owned()));
+		}
+		for (name, value) in signed.pairs() {
+			headers.push((name.to_owned(), value));
+		}
+		let req = WireRequest {
+			method,
+			path: path.to_owned(),
+			headers,
+			body: Bytes::from(wire_body),
+		};
+		self.pool.send_typed(&req).await
 	}
 
 	async fn signed<B: Serialize, T: DeserializeOwned>(
@@ -462,35 +371,25 @@ impl Client {
 		body: Option<&B>,
 		meta: &RequestMeta,
 	) -> Result<T> {
-		let bytes = match body {
-			Some(body) => serde_json::to_vec(body)?,
-			None => Vec::new(),
+		let (bytes, ct) = match body {
+			Some(body) => (serde_json::to_vec(body)?, Some("application/json")),
+			None => (Vec::new(), None),
 		};
-		let (status, answer) = self
-			.signed_raw(method, path, bytes, "application/json", meta)
+		let (status, _, answer) = self
+			.signed_typed(method, path, bytes, ct, None, ct.is_some(), true, meta)
 			.await?;
 		decode(status, &answer)
 	}
 
-	async fn signed_raw(
-		&self,
-		method: Method,
-		path: &str,
-		body: Vec<u8>,
-		content_type: &str,
-		meta: &RequestMeta,
-	) -> Result<(StatusCode, Bytes)> {
-		self.signed_typed(method, path, body, content_type, meta)
-			.await
-			.map(|(status, _, body)| (status, body))
-	}
-
 	/// Who the vault is.
 	pub async fn hello(&self) -> Result<Hello> {
-		let request = builder(Method::GET, routes::HELLO)
-			.body(Full::new(Bytes::new()))
-			.map_err(|e| ClientError::Http(e.to_string()))?;
-		let (status, body) = send(&self.endpoint, request).await?;
+		let req = WireRequest {
+			method: Method::GET,
+			path: routes::HELLO.to_owned(),
+			headers: vec![("accept-encoding".to_owned(), "gzip".to_owned())],
+			body: Bytes::new(),
+		};
+		let (status, _, body) = self.pool.send_typed(&req).await?;
 		decode(status, &body)
 	}
 
@@ -511,11 +410,16 @@ impl Client {
 			scopes: scopes.to_vec(),
 			agent: agent.cloned(),
 		};
-		let request = builder(Method::POST, routes::PAIR)
-			.header("content-type", "application/json")
-			.body(Full::new(Bytes::from(serde_json::to_vec(&body)?)))
-			.map_err(|e| ClientError::Http(e.to_string()))?;
-		let (status, answer) = send(&self.endpoint, request).await?;
+		let req = WireRequest {
+			method: Method::POST,
+			path: routes::PAIR.to_owned(),
+			headers: vec![
+				("content-type".to_owned(), "application/json".to_owned()),
+				("accept-encoding".to_owned(), "gzip".to_owned()),
+			],
+			body: Bytes::from(serde_json::to_vec(&body)?),
+		};
+		let (status, _, answer) = self.pool.send_typed(&req).await?;
 		let response: PairResponse = decode(status, &answer)?;
 		self.identity.client = Some(response.client);
 		Ok(response)
@@ -584,13 +488,32 @@ impl Client {
 		request: &SeriesRequest,
 		purpose: Option<&Purpose>,
 	) -> Result<Series> {
-		self.signed(
-			Method::POST,
-			routes::SERIES,
-			Some(request),
-			&meta_of(purpose),
-		)
-		.await
+		let bytes = serde_json::to_vec(request)?;
+		let accept = format!(
+			"{}, application/json",
+			quant_api::series_bin::SERIES_BIN_MIME
+		);
+		let (status, content_type, answer) = self
+			.signed_typed(
+				Method::POST,
+				routes::SERIES,
+				bytes,
+				Some("application/json"),
+				Some(&accept),
+				true,
+				true,
+				&meta_of(purpose),
+			)
+			.await?;
+		if status.is_success()
+			&& content_type
+				.as_deref()
+				.is_some_and(|ct| ct.starts_with(quant_api::series_bin::SERIES_BIN_MIME))
+		{
+			return quant_api::series_bin::decode_series_response(&answer)
+				.map_err(ClientError::Http);
+		}
+		decode(status, &answer)
 	}
 
 	/// Time spent per group in an event stream. Agents pass `purpose`.
@@ -616,7 +539,10 @@ impl Client {
 				Method::GET,
 				&path,
 				Vec::new(),
-				"application/json",
+				None,
+				None,
+				false,
+				false,
 				&meta_of(purpose),
 			)
 			.await?;
@@ -640,15 +566,22 @@ impl Client {
 		.await
 	}
 
-	/// Store series.
+	/// Store series using the compact binary series wire format.
 	pub async fn ingest_series(&self, request: &IngestSeries) -> Result<Ingested> {
-		self.signed(
-			Method::POST,
-			routes::INGEST_SERIES,
-			Some(request),
-			&no_purpose(),
-		)
-		.await
+		let bytes = quant_api::series_bin::encode_ingest_series(request);
+		let (status, _, answer) = self
+			.signed_typed(
+				Method::POST,
+				routes::INGEST_SERIES,
+				bytes,
+				Some(quant_api::series_bin::SERIES_BIN_MIME),
+				None,
+				true,
+				true,
+				&no_purpose(),
+			)
+			.await?;
+		decode(status, &answer)
 	}
 
 	/// Upload media for a record on `stream`.
@@ -664,8 +597,17 @@ impl Client {
 			stream,
 			mime.replace('/', "%2F")
 		);
-		let (status, body) = self
-			.signed_raw(Method::POST, &path, bytes, mime, &no_purpose())
+		let (status, _, body) = self
+			.signed_typed(
+				Method::POST,
+				&path,
+				bytes,
+				Some(mime),
+				None,
+				false,
+				true,
+				&no_purpose(),
+			)
 			.await?;
 		decode(status, &body)
 	}
@@ -838,27 +780,31 @@ impl Client {
 			.await
 	}
 
-	/// Open an owner session with the passphrase.
+	/// Open an owner session with the passphrase, reusing this client's
+	/// connection pool.
 	pub async fn unlock(&self, passphrase: &str) -> Result<OwnerSession> {
-		OwnerSession::open(self.endpoint.clone(), passphrase).await
+		OwnerSession::open_with_pool(Arc::clone(&self.pool), passphrase).await
 	}
 
 	/// A challenge for an owner device's key to sign, for
 	/// [`OwnerSession::open_with_device`]. Unauthenticated: a challenge is
 	/// 32 random bytes that mean nothing until a valid signature answers it.
 	pub async fn owner_challenge(&self) -> Result<OwnerChallenge> {
-		let request = builder(Method::GET, routes::OWNER_CHALLENGE)
-			.body(Full::new(Bytes::new()))
-			.map_err(|e| ClientError::Http(e.to_string()))?;
-		let (status, body) = send(&self.endpoint, request).await?;
+		let req = WireRequest {
+			method: Method::GET,
+			path: routes::OWNER_CHALLENGE.to_owned(),
+			headers: vec![("accept-encoding".to_owned(), "gzip".to_owned())],
+			body: Bytes::new(),
+		};
+		let (status, _, body) = self.pool.send_typed(&req).await?;
 		decode(status, &body)
 	}
 }
 
-/// An open owner session.
+/// An open owner session with a pooled connection transport.
 #[derive(Clone, Debug)]
 pub struct OwnerSession {
-	endpoint: Endpoint,
+	pool: Arc<TransportPool>,
 	token: String,
 	/// When it lapses.
 	pub expires_at: Timestamp,
@@ -867,17 +813,26 @@ pub struct OwnerSession {
 impl OwnerSession {
 	/// Open a session at `endpoint` with the passphrase.
 	pub async fn open(endpoint: Endpoint, passphrase: &str) -> Result<Self> {
+		Self::open_with_pool(Arc::new(TransportPool::new(endpoint)), passphrase).await
+	}
+
+	async fn open_with_pool(pool: Arc<TransportPool>, passphrase: &str) -> Result<Self> {
 		let body = serde_json::to_vec(&UnlockRequest {
 			passphrase: passphrase.to_owned(),
 		})?;
-		let request = builder(Method::POST, routes::OWNER_UNLOCK)
-			.header("content-type", "application/json")
-			.body(Full::new(Bytes::from(body)))
-			.map_err(|e| ClientError::Http(e.to_string()))?;
-		let (status, answer) = send(&endpoint, request).await?;
+		let req = WireRequest {
+			method: Method::POST,
+			path: routes::OWNER_UNLOCK.to_owned(),
+			headers: vec![
+				("content-type".to_owned(), "application/json".to_owned()),
+				("accept-encoding".to_owned(), "gzip".to_owned()),
+			],
+			body: Bytes::from(body),
+		};
+		let (status, _, answer) = pool.send_typed(&req).await?;
 		let session: quant_api::OwnerSession = decode(status, &answer)?;
 		Ok(Self {
-			endpoint,
+			pool,
 			token: session.token,
 			expires_at: session.expires_at,
 		})
@@ -893,24 +848,31 @@ impl OwnerSession {
 		device: OwnerDeviceId,
 		signer: impl FnOnce(&[u8]) -> Vec<u8>,
 	) -> Result<Self> {
+		let pool = Arc::new(TransportPool::new(endpoint));
 		let hello: Hello = {
-			let request = builder(Method::GET, routes::HELLO)
-				.body(Full::new(Bytes::new()))
-				.map_err(|e| ClientError::Http(e.to_string()))?;
-			let (status, body) = send(&endpoint, request).await?;
+			let req = WireRequest {
+				method: Method::GET,
+				path: routes::HELLO.to_owned(),
+				headers: vec![("accept-encoding".to_owned(), "gzip".to_owned())],
+				body: Bytes::new(),
+			};
+			let (status, _, body) = pool.send_typed(&req).await?;
 			decode(status, &body)?
 		};
 		let challenge: OwnerChallenge = {
-			let request = builder(Method::GET, routes::OWNER_CHALLENGE)
-				.body(Full::new(Bytes::new()))
-				.map_err(|e| ClientError::Http(e.to_string()))?;
-			let (status, body) = send(&endpoint, request).await?;
+			let req = WireRequest {
+				method: Method::GET,
+				path: routes::OWNER_CHALLENGE.to_owned(),
+				headers: vec![("accept-encoding".to_owned(), "gzip".to_owned())],
+				body: Bytes::new(),
+			};
+			let (status, _, body) = pool.send_typed(&req).await?;
 			decode(status, &body)?
 		};
 		let message = quant_api::owner_unlock_message(&hello.vault_id, &challenge.challenge);
 		let signature = signer(&message);
-		Self::open_with_device_signature(
-			endpoint,
+		Self::open_with_device_signature_pool(
+			pool,
 			device,
 			challenge.challenge,
 			URL_SAFE_NO_PAD.encode(signature),
@@ -926,19 +888,39 @@ impl OwnerSession {
 		challenge: String,
 		signature: String,
 	) -> Result<Self> {
+		Self::open_with_device_signature_pool(
+			Arc::new(TransportPool::new(endpoint)),
+			device,
+			challenge,
+			signature,
+		)
+		.await
+	}
+
+	async fn open_with_device_signature_pool(
+		pool: Arc<TransportPool>,
+		device: OwnerDeviceId,
+		challenge: String,
+		signature: String,
+	) -> Result<Self> {
 		let body = serde_json::to_vec(&DeviceUnlockRequest {
 			device,
 			challenge,
 			signature,
 		})?;
-		let request = builder(Method::POST, routes::OWNER_UNLOCK_DEVICE)
-			.header("content-type", "application/json")
-			.body(Full::new(Bytes::from(body)))
-			.map_err(|e| ClientError::Http(e.to_string()))?;
-		let (status, answer) = send(&endpoint, request).await?;
+		let req = WireRequest {
+			method: Method::POST,
+			path: routes::OWNER_UNLOCK_DEVICE.to_owned(),
+			headers: vec![
+				("content-type".to_owned(), "application/json".to_owned()),
+				("accept-encoding".to_owned(), "gzip".to_owned()),
+			],
+			body: Bytes::from(body),
+		};
+		let (status, _, answer) = pool.send_typed(&req).await?;
 		let session: quant_api::OwnerSession = decode(status, &answer)?;
 		Ok(Self {
-			endpoint,
+			pool,
 			token: session.token,
 			expires_at: session.expires_at,
 		})
@@ -950,16 +932,24 @@ impl OwnerSession {
 		path: &str,
 		body: Option<&B>,
 	) -> Result<T> {
+		let mut headers = vec![
+			(routes::OWNER_HEADER.to_owned(), self.token.clone()),
+			("accept-encoding".to_owned(), "gzip".to_owned()),
+		];
 		let bytes = match body {
-			Some(body) => serde_json::to_vec(body)?,
+			Some(body) => {
+				headers.push(("content-type".to_owned(), "application/json".to_owned()));
+				serde_json::to_vec(body)?
+			}
 			None => Vec::new(),
 		};
-		let request = builder(method, path)
-			.header("content-type", "application/json")
-			.header(routes::OWNER_HEADER, &self.token)
-			.body(Full::new(Bytes::from(bytes)))
-			.map_err(|e| ClientError::Http(e.to_string()))?;
-		let (status, answer) = send(&self.endpoint, request).await?;
+		let req = WireRequest {
+			method,
+			path: path.to_owned(),
+			headers,
+			body: Bytes::from(bytes),
+		};
+		let (status, _, answer) = self.pool.send_typed(&req).await?;
 		decode(status, &answer)
 	}
 

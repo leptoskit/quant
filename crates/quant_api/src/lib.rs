@@ -5,6 +5,8 @@
 //! request signed by a paired client (see [`quant_access::auth`]) or an owner
 //! session from [`routes::OWNER_UNLOCK`].
 
+pub mod series_bin;
+
 use std::collections::BTreeMap;
 
 use jiff::Timestamp;
@@ -295,12 +297,15 @@ pub struct ClientView {
 	/// Where it stands.
 	pub status: ClientStatus,
 	/// What it asked for.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub requested: Vec<String>,
 	/// When it asked.
 	pub created_at: Timestamp,
 	/// When it was last heard from.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub last_seen: Option<Timestamp>,
 	/// Its live grant.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub grant: Option<Grant>,
 }
 
@@ -314,6 +319,7 @@ pub struct Me {
 	/// Where it stands.
 	pub status: ClientStatus,
 	/// Its live grant, once approved.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub grant: Option<Grant>,
 }
 
@@ -334,10 +340,10 @@ pub type StreamFilter = Vec<String>;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OverviewRequest {
 	/// Start; defaults to 24 hours before `to`.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub from: Option<Timestamp>,
 	/// End; defaults to now.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub to: Option<Timestamp>,
 }
 
@@ -384,22 +390,22 @@ pub enum SearchMode {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RecordsRequest {
 	/// Which streams.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub streams: StreamFilter,
 	/// Start; defaults to 24 hours before `to`.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub from: Option<Timestamp>,
 	/// End; defaults to now.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub to: Option<Timestamp>,
 	/// Full-text terms. Required for [`routes::SEARCH`].
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub search: Option<String>,
 	/// Most records to return (default 50, at most 500).
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub limit: Option<usize>,
 	/// Oldest first instead of newest first.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub oldest_first: bool,
 	/// How a search matches. Defaults to hybrid when embeddings exist for
 	/// the vault's current space, keyword otherwise. Ignored for
@@ -447,6 +453,7 @@ pub struct Records {
 	/// The records.
 	pub records: Vec<ServedRecord>,
 	/// Whether more matched than were returned (by limit or rate budget).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub truncated: bool,
 	/// Streams or families asked for that the grant cannot read at record
 	/// level. Summary-only streams are listed here; use durations or series.
@@ -460,20 +467,20 @@ pub struct SeriesRequest {
 	/// The stream, such as `health.heart_rate`.
 	pub stream: String,
 	/// Start; defaults to 24 hours before `to`.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub from: Option<Timestamp>,
 	/// End; defaults to now.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub to: Option<Timestamp>,
 	/// Bucket width in seconds for summaries (default: range / 48, at least
 	/// 60).
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub bucket_seconds: Option<u64>,
 	/// Ask for raw samples instead of buckets. Needs read level.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub raw: bool,
 	/// Most raw rows (default 2000, at most 20000).
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub max_rows: Option<usize>,
 }
 
@@ -518,6 +525,7 @@ pub struct Series {
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub batches: Vec<SeriesBatch>,
 	/// Whether rows were held back.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub truncated: bool,
 	/// Set when raw samples were asked for but only a summary is allowed.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -530,17 +538,17 @@ pub struct DurationsRequest {
 	/// The stream, such as `apps.focus` or `motion.posture`.
 	pub stream: String,
 	/// Start; defaults to 24 hours before `to`.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub from: Option<Timestamp>,
 	/// End; defaults to now.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub to: Option<Timestamp>,
 	/// Attribute to group by; must be one of the stream's `summary_keys`
 	/// unless the grant can read records.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub group_by: Option<String>,
 	/// Bucket width in seconds (default: the whole range).
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub bucket_seconds: Option<u64>,
 }
 
@@ -578,10 +586,10 @@ pub struct IngestRecords {
 	/// The records.
 	pub records: Vec<Record>,
 	/// A name for the sending device, remembered with its id.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub device_name: Option<String>,
 	/// The sending device's platform, such as `android`.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub platform: Option<String>,
 }
 
@@ -591,10 +599,10 @@ pub struct IngestSeries {
 	/// The batches.
 	pub batches: Vec<SeriesBatch>,
 	/// A name for the sending device, remembered with its id.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub device_name: Option<String>,
 	/// The sending device's platform, such as `android`.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub platform: Option<String>,
 }
 
@@ -1369,7 +1377,7 @@ pub struct CompanionAnswer {
 	/// The answer, 1 to 8,000 characters.
 	pub answer: String,
 	/// Records the answer rests on, each readable by the agent's grant.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub citations: Vec<RecordId>,
 }
 

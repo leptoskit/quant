@@ -25,11 +25,14 @@ use quant_api::RelayState;
 use quant_relay::RelayKey;
 use quant_relay::RelayUrl;
 use quant_relay::dial;
+use quant_relay::dial::ControlFrame;
 use quant_relay::dial::WsStream;
+use quant_relay::proto;
 use quant_relay::proto::OpenNotice;
 use quant_store::Store;
 use quant_store::StoreError;
 use serde_json::json;
+use tokio::sync::Notify;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
@@ -51,6 +54,14 @@ const TLS_HANDSHAKE: Duration = Duration::from_secs(10);
 /// each rendezvous id, but a relay that misbehaves must not be able to make
 /// this machine open sockets without end.
 const MAX_CONNECTIONS: usize = 32;
+
+/// Number of pre-warmed standby sockets kept authenticated on the relay so
+/// cold client connections start TLS in 0 daemon-dial RTTs.
+const STANDBY_TARGET: usize = 2;
+
+/// Control socket keepalive interval and maximum wait for a Pong reply.
+const CONTROL_PING_INTERVAL: Duration = Duration::from_secs(30);
+const CONTROL_PONG_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The relay the daemon listens on, from the vault's meta.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,6 +147,8 @@ pub async fn owner_set(
 pub async fn listen(state: Arc<State>, shutdown: impl Future<Output = ()> + Send + 'static) {
 	let mut shutdown = Box::pin(shutdown);
 	let mut backoff = Duration::from_secs(1);
+	let mut cached_acceptor: Option<TlsAcceptor> = None;
+	let app_router = router(Arc::clone(&state));
 	loop {
 		// The acceptor and router are the ones every connection shares.
 		let config = match config(&state.vault.store) {
@@ -146,18 +159,36 @@ pub async fn listen(state: Arc<State>, shutdown: impl Future<Output = ()> + Send
 				return;
 			}
 		};
-		let acceptor = TlsIdentity::load_or_create(&state.vault.store)
-			.map_err(std::io::Error::other)
-			.and_then(|identity| identity.acceptor().map_err(std::io::Error::other));
+		let acceptor = if let Some(existing) = &cached_acceptor {
+			Ok(existing.clone())
+		} else {
+			let built = TlsIdentity::load_or_create(&state.vault.store)
+				.map_err(std::io::Error::other)
+				.and_then(|identity| identity.acceptor().map_err(std::io::Error::other));
+			if let Ok(ref acc) = built {
+				cached_acceptor = Some(acc.clone());
+			}
+			built
+		};
+		let mut established = false;
 		let outcome = match acceptor {
 			Ok(acceptor) => {
 				tokio::select! {
-					outcome = one_connection(Arc::clone(&state), &config, acceptor) => outcome,
+					outcome = one_connection(
+						Arc::clone(&state),
+						&config,
+						acceptor,
+						app_router.clone(),
+						&mut established,
+					) => outcome,
 					() = &mut shutdown => return,
 				}
 			}
 			Err(error) => Err(std::io::Error::other(error)),
 		};
+		if established {
+			backoff = Duration::from_secs(1);
+		}
 		if outcome.is_err() {
 			tracing::debug!(url = %config.url, ?outcome, "relay connection ended");
 		}
@@ -191,12 +222,22 @@ fn valid_conn(conn: &str) -> bool {
 	conn.len() == 36 && conn.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
 
+struct StandbyGuard(Arc<Notify>);
+
+impl Drop for StandbyGuard {
+	fn drop(&mut self) {
+		self.0.notify_waiters();
+	}
+}
+
 async fn one_connection(
 	state: Arc<State>,
 	config: &RelayConfig,
 	acceptor: TlsAcceptor,
+	app_router: Router,
+	established: &mut bool,
 ) -> std::io::Result<()> {
-	let mut socket = dial::dial(&config.url.listen()).await?;
+	let mut socket = dial::dial_control(&config.url.listen()).await?;
 	dial::listen_handshake(
 		&mut socket,
 		&config.url.authority,
@@ -204,17 +245,85 @@ async fn one_connection(
 		config.invite.as_deref(),
 	)
 	.await?;
-	tracing::info!(url = %config.url, rid = %state.relay_key.rid(), "relay listener up");
-	let router = router(Arc::clone(&state));
+	*established = true;
+	let rid = state.relay_key.rid();
+	tracing::info!(url = %config.url, %rid, "relay listener up");
+
 	let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
-	let mut ping = tokio::time::interval(Duration::from_secs(30));
-	ping.reset();
+	let standby_slots = Arc::new(tokio::sync::Semaphore::new(STANDBY_TARGET));
+	let standby_cancel = Arc::new(Notify::new());
+	let (replenish_tx, mut replenish_rx) = tokio::sync::mpsc::channel::<()>(STANDBY_TARGET * 2);
+	// Dropping this guard on exit or shutdown tears down idle standby tasks.
+	let _standby_guard = StandbyGuard(Arc::clone(&standby_cancel));
+
+	// Pre-warm standby data sockets so cold clients skip the daemon dial RTT.
+	for _ in 0..STANDBY_TARGET {
+		spawn_standby(
+			config.url.clone(),
+			rid.clone(),
+			RelayKey::clone(&state.relay_key),
+			acceptor.clone(),
+			app_router.clone(),
+			Arc::clone(&slots),
+			Arc::clone(&standby_slots),
+			Arc::clone(&standby_cancel),
+			replenish_tx.clone(),
+		);
+	}
+
+	let mut awaiting_pong = false;
+	let timer = tokio::time::sleep(CONTROL_PING_INTERVAL);
+	tokio::pin!(timer);
 	loop {
 		tokio::select! {
-			_ = ping.tick() => dial::ping(&mut socket).await?,
-			notice = dial::recv_text::<OpenNotice>(&mut socket) => match notice {
-				Ok(Some(notice)) => {
+			Some(()) = replenish_rx.recv() => {
+				spawn_standby(
+					config.url.clone(),
+					rid.clone(),
+					RelayKey::clone(&state.relay_key),
+					acceptor.clone(),
+					app_router.clone(),
+					Arc::clone(&slots),
+					Arc::clone(&standby_slots),
+					Arc::clone(&standby_cancel),
+					replenish_tx.clone(),
+				);
+			}
+			() = &mut timer => {
+				if awaiting_pong {
+					return Err(std::io::Error::new(
+						std::io::ErrorKind::TimedOut,
+						"relay control socket missed pong",
+					));
+				}
+				dial::ping(&mut socket).await?;
+				awaiting_pong = true;
+				timer.as_mut().reset(tokio::time::Instant::now() + CONTROL_PONG_TIMEOUT);
+			}
+			frame = dial::recv_control::<OpenNotice>(&mut socket) => match frame {
+				Ok(ControlFrame::Alive) => {
+					awaiting_pong = false;
+					timer.as_mut().reset(tokio::time::Instant::now() + CONTROL_PING_INTERVAL);
+				}
+				Ok(ControlFrame::Text(notice)) => {
+					awaiting_pong = false;
+					timer.as_mut().reset(tokio::time::Instant::now() + CONTROL_PING_INTERVAL);
+					if notice.open == proto::STANDBY_OPEN {
+						spawn_standby(
+							config.url.clone(),
+							rid.clone(),
+							RelayKey::clone(&state.relay_key),
+							acceptor.clone(),
+							app_router.clone(),
+							Arc::clone(&slots),
+							Arc::clone(&standby_slots),
+							Arc::clone(&standby_cancel),
+							replenish_tx.clone(),
+						);
+						continue;
+					}
 					let conn = notice.open;
+					let challenge = notice.challenge;
 					// Over the cap, or not an id the relay would make: let the
 					// client's connect time out on the relay instead.
 					let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
@@ -225,11 +334,11 @@ async fn one_connection(
 						continue;
 					}
 					let url = config.url.clone();
-					let router = router.clone();
+					let router = app_router.clone();
 					let acceptor = acceptor.clone();
 					let key = RelayKey::clone(&state.relay_key);
 					tokio::spawn(async move {
-						accept_connection(url, conn, key, acceptor, router).await;
+						accept_connection(url, conn, challenge, key, acceptor, router).await;
 						drop(slot);
 					});
 				}
@@ -242,27 +351,115 @@ async fn one_connection(
 	}
 }
 
+#[expect(
+	clippy::too_many_arguments,
+	reason = "standby task carries owned handles into tokio::spawn"
+)]
+fn spawn_standby(
+	url: RelayUrl,
+	rid: String,
+	key: RelayKey,
+	acceptor: TlsAcceptor,
+	router: Router,
+	slots: Arc<tokio::sync::Semaphore>,
+	standby_slots: Arc<tokio::sync::Semaphore>,
+	cancel: Arc<Notify>,
+	replenish: tokio::sync::mpsc::Sender<()>,
+) {
+	let Ok(standby_permit) = standby_slots.try_acquire_owned() else {
+		return;
+	};
+	tokio::spawn(async move {
+		let mut socket = match dial::dial(&url.standby(&rid)).await {
+			Ok(socket) => socket,
+			Err(error) => {
+				tracing::debug!(%error, "could not open standby relay socket");
+				return;
+			}
+		};
+		if let Err(error) = dial::standby_handshake(&mut socket, &url.authority, &rid, &key).await {
+			tracing::debug!(%error, "relay standby handshake failed");
+			return;
+		}
+		let first = tokio::select! {
+			biased;
+			() = cancel.notified() => {
+				dial::close(&mut socket).await;
+				return;
+			}
+			first = dial::wait_for_first_binary(&mut socket) => match first {
+				Ok(Some(bytes)) => bytes,
+				Ok(None) => {
+					drop(standby_permit);
+					let _ = replenish.try_send(());
+					return;
+				}
+				Err(error) => {
+					tracing::debug!(%error, "relay standby socket ended before activation");
+					return;
+				}
+			}
+		};
+		// The standby socket is now active: release the standby slot and ask
+		// the control loop to replenish immediately, then claim an active slot.
+		drop(standby_permit);
+		let _ = replenish.try_send(());
+		let Ok(slot) = slots.try_acquire_owned() else {
+			dial::close(&mut socket).await;
+			return;
+		};
+		let stream = WsStream::with_initial(socket, first);
+		serve_accepted(stream, "standby", acceptor, router).await;
+		drop(slot);
+	});
+}
+
 /// Open `/v1/accept/<conn>` for a waiting client and serve it exactly as the
-/// TLS listener would.
+/// TLS listener would. Uses 0-RTT header authentication when the relay
+/// pre-issued a challenge inside `OpenNotice`.
 async fn accept_connection(
 	url: RelayUrl,
 	conn: String,
+	challenge: Option<String>,
 	key: RelayKey,
 	acceptor: TlsAcceptor,
 	router: Router,
 ) {
-	let mut socket = match dial::dial(&url.accept(&conn)).await {
-		Ok(socket) => socket,
-		Err(error) => {
-			tracing::debug!(%error, %conn, "could not accept a relay connection");
+	let socket = if let Some(challenge_bytes) =
+		challenge.as_deref().and_then(proto::challenge_bytes)
+	{
+		let signature = key.sign_accept_header(&url.authority, &conn, &challenge_bytes);
+		match dial::dial_with_header(
+			&url.accept(&conn),
+			proto::ACCEPT_SIGNATURE_HEADER,
+			&signature,
+		)
+		.await
+		{
+			Ok(socket) => socket,
+			Err(error) => {
+				tracing::debug!(%error, %conn, "could not 0-RTT accept a relay connection");
+				return;
+			}
+		}
+	} else {
+		let mut socket = match dial::dial(&url.accept(&conn)).await {
+			Ok(socket) => socket,
+			Err(error) => {
+				tracing::debug!(%error, %conn, "could not accept a relay connection");
+				return;
+			}
+		};
+		if let Err(error) = dial::accept_handshake(&mut socket, &url.authority, &conn, &key).await {
+			tracing::debug!(%error, %conn, "relay accept handshake failed");
 			return;
 		}
+		socket
 	};
-	if let Err(error) = dial::accept_handshake(&mut socket, &url.authority, &conn, &key).await {
-		tracing::debug!(%error, %conn, "relay accept handshake failed");
-		return;
-	}
-	let stream = WsStream::new(socket);
+	serve_accepted(WsStream::new(socket), &conn, acceptor, router).await;
+}
+
+async fn serve_accepted(stream: WsStream, conn: &str, acceptor: TlsAcceptor, router: Router) {
 	let tls = match tokio::time::timeout(TLS_HANDSHAKE, acceptor.accept(stream)).await {
 		Ok(Ok(tls)) => tls,
 		Ok(Err(error)) => {
@@ -286,7 +483,13 @@ where
 	S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
 	let service = TowerToHyperService::new(router);
-	Builder::new(TokioExecutor::new())
+	let mut builder = Builder::new(TokioExecutor::new());
+	builder
+		.http2()
+		.initial_stream_window_size(Some(2 * 1024 * 1024))
+		.initial_connection_window_size(Some(4 * 1024 * 1024))
+		.max_frame_size(Some(65_536));
+	builder
 		.serve_connection_with_upgrades(TokioIo::new(stream), service)
 		.await
 		.map_err(std::io::Error::other)
