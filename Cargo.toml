@@ -77,7 +77,7 @@ quant_capture_macos = { path = "crates/quant_capture_macos" }
 anyhow = "1"
 axum = "0.8"
 base64 = "0.22"
-blake3 = "1"
+blake3 = "1.8.8"
 block2 = "0.6"
 bytes = "1"
 cpal = "0.18"
@@ -158,3 +158,5 @@ strip = "none"
 
 [patch.crates-io]
 leptoskit = { git = "https://github.com/leptoskit/leptoskit", rev = "079db770dcbb47974e5db910e32aa2af74b312bb" }
+# The upstream arm64_32 watchOS support is newer than crates.io's 0.17.14.
+ring = { git = "https://github.com/briansmith/ring", rev = "e26dd862c9c2d08c6ed5ac9208be0e70c37de0c1" }

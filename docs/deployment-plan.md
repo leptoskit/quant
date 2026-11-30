@@ -136,6 +136,7 @@ Use the repository's `rust-toolchain.toml`, not an unrelated system toolchain.
 Build from a clean checkout without local SDK overrides. Run independent
 platform builds in separate jobs; use bounded build concurrency rather than
 building every SDK/platform feature together on the owner's machine.
+The workspace's Git pin of `ring` uses Perl to generate assembly at build time.
 
 ### Required evidence
 
@@ -472,8 +473,14 @@ reconnect, or sustained resource growth beyond the measured release budget.
 Do not deploy unreleased web or mobile targets. Only `web` is marked
 `unavailable` in `leptoskit.toml`; `android`, `ios`, `wearos`, `watchos`,
 `harmonyos` and `harmonyos-watch` remain selectable for development.
-See the [watchOS host notes](../platforms/watchos/README.md) for the current
-build blockers.
+See the [watchOS host notes](../platforms/watchos/README.md) for the packaging commands and simulator verification.
+
+Record the locked `ring` revision, BLAKE3 version and Rust build phase result
+for the `arm64_32` device archive. Check the archive's architecture and Mach-O
+deployment minimum and rerun the pinned vault TLS, authenticated relay and
+companion sync regressions when changing those dependencies. The full Xcode
+app build and device checks are also required for release.
+
 A first release of each platform requires:
 
 | Platform | Required implementation and acceptance |
@@ -482,7 +489,7 @@ A first release of each platform requires:
 | Android | Native host, collector and encrypted bounded spool; permission/foreground lifecycle; continuous-audio chunking with silent chunks suppressed; location, motion, steps, thermal/usage integrations as actually supported; app-usage access through the platform's explicit settings flow. Administrative privileges must never stand in for specific consent or unsupported capture capabilities. |
 | iOS | Native host and permitted background collection, explicit consent and visible capture state, encrypted bounded spool, interruption/restart handling, and evidence of what continues when backgrounded/locked. Document unsupported data sources instead of promising Android-equivalent capture. |
 | Wear OS (`wearos`) | Wear OS 3+ device verification (Pixel Watch and Samsung Galaxy Watch), Health Services / optional Samsung Health Sensor SDK permission flows, Tile/Complication updates, companion sync fallback, and real-device battery/thermal measurements. |
-| watchOS (`watchos`) | A signed watchOS 10 app containing the guest resources and WidgetKit extension, an SDK watch renderer, an encrypted spool, Apple Watch hardware verification, `HealthKit` workout/passive delivery, `WatchConnectivity` companion sync, complication timelines, and real-device battery/thermal measurements. |
+| watchOS (`watchos`) | A signed watchOS 10 app containing the guest resources and WidgetKit extension, verified interactions through the guest presenter, an encrypted spool, Apple Watch hardware verification, `HealthKit` workout/passive delivery, `WatchConnectivity` companion sync, complication timelines, and real-device battery/thermal measurements. |
 | HarmonyOS (`harmonyos`, `harmonyos-watch`) | Qualified SDK/host/toolchain, Huawei Watch Sensor/Health/WearEngine hardware verification, signing and device tests. Keep its experimental status explicit until those pass. |
 
 For Android and iOS, require emulator/simulator regression tests and real-device

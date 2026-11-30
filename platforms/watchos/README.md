@@ -10,7 +10,8 @@ group. It shows an empty state until the watch runtime publishes a reading.
 ## Prepare and inspect the host
 
 Use Xcode with the watchOS SDK, the repository's Rust toolchain, the pinned
-Leptoskit CLI, and `jq`. Run from the repository root.
+Leptoskit CLI, Perl (for `ring`'s Git-source build), and `jq`. Run from the
+repository root.
 
 ```sh
 leptoskit --app-target watchos native prepare watchos --release
@@ -19,9 +20,8 @@ xcodebuild -project platforms/watchos/WatchHost.xcodeproj -list
 ```
 
 The current CLI generates `bundle/app.wasm`, `bundle/runtime.json`,
-`capabilities.json`, both registrants, and Apple metadata before its Rust
-build fails. Once those files exist, `prepare-xcode.sh` can stage them for
-Xcode. It stages Swift packages from the locked Cargo SDK checkout and applies
+`capabilities.json`, both registrants, and Apple metadata. The
+`prepare-xcode.sh` script stages those files for Xcode. It stages Swift packages from the locked Cargo SDK checkout and applies
 `sdk-watchos.patch` to the staged copy. The patch excludes phone and desktop
 media and drawing APIs from the watch build, adds watchOS availability and
 location lifecycle checks, and lets the HealthKit callback encode samples
@@ -52,12 +52,22 @@ destination.
   unverified. The CLI also passes its app-specific xcconfig to all targets,
   including the extension. Use the Xcode command above for the packaging
   check.
-- The Rust archive has two device dependency blockers. Vendored OpenSSL
-  cannot configure for watchOS, so the encrypted watch spool needs its own
-  watch-compatible SQLCipher integration. The TLS dependency `ring` also
-  assumes 64-bit pointers for AArch64 and fails to compile for `arm64_32`.
-- The presenter handles the text, buttons, and containers used by Quant's
-  wrist screen. The complication still needs a producer for its shared readings.
+- The encrypted watch spool uses SQLCipher with Apple CommonCrypto.
+- The workspace pins `ring` at the [upstream change enabling AArch64 ILP32
+  builds](https://github.com/briansmith/ring/pull/2804). Quant's pinned vault
+  TLS and WebPKI relay TLS both use it. Leptoskit's required
+  `leptoskit_bridge_ffi/app` feature also enables `leptoskit_codepush/http`
+  and its Rustls-backed `ureq`, even with CodePush disabled in Quant. The SDK
+  has no separate switch for CodePush HTTP. Replace the Git pin once a
+  crates.io release includes the fix and passes the watch build and transport
+  checks.
+- BLAKE3 1.8.8 supplies `constant_time_eq` 0.6.2, which
+  [fixes the NEON comparison on AArch64 ILP32](https://github.com/cesarb/constant_time_eq/commit/487a6761f434c7e6a77720f111cdb30b56b4114d).
+- The arm64 simulator release app embeds the guest and WidgetKit extension.
+  Both executables declare watchOS Simulator 10.0. Check the package on a
+  supported runtime before claiming operating-system compatibility.
+- The presenter supports the controls used by Quant's wrist screen. The
+  complication also needs a producer for its shared readings.
 
 The extension can be built independently. A release candidate needs a linked
 app with the extension embedded under `PlugIns` and the guest, capability
