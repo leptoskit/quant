@@ -530,27 +530,35 @@ aliases. Inside the build, the served paths use real directories and regular
 files with a single link. On macOS, ACL grants may allow read and search
 access. Restart the gateway to load a new build.
 
-To verify web and landing isolation, build and start the landing server on
-a separate loopback port. It uses `dist/landing` by default.
+To verify web and landing isolation, build both targets and start the landing
+server on a separate loopback port.
 
 ```sh
 leptoskit --app-target landing build --release
-LEPTOS_SITE_ADDR=127.0.0.1:4202 target/release/landing
+leptoskit --app-target web build --release
+LEPTOS_ENV=PROD LEPTOS_SITE_ADDR=127.0.0.1:4202 LEPTOS_OUTPUT_NAME=landing_app \
+  LEPTOS_SITE_ROOT="$PWD/dist/landing" target/release/landing
 ```
 
-In another terminal, run the Chromium checks. The test starts its own
-gateway and daemon with a disposable vault.
+In another terminal with Node.js 24, check that landing is ready and run the
+owner console test in Chromium and WebKit. Each run starts the gateway and a
+real daemon with a disposable vault.
 
 ```sh
+curl --fail --show-error --silent http://127.0.0.1:4202/readyz
 npm ci
-npx playwright install chromium --only-shell
+npx playwright install --with-deps chromium webkit --only-shell
 QUANT_LANDING_URL=http://127.0.0.1:4202 \
+  cargo test --locked -p quant_web_server --test browser -- --ignored --nocapture
+QUANT_LANDING_URL=http://127.0.0.1:4202 QUANT_WEB_BROWSER=webkit \
   cargo test --locked -p quant_web_server --test browser -- --ignored --nocapture
 ```
 
 The test compares on-screen status with the fixture daemon and exercises
 throttling, offline recovery, expiry, logout revocation, reload, and route
-isolation. It writes screenshots to `test-results/`.
+isolation. Chromium writes screenshots to `test-results/` and WebKit writes
+them to `test-results/webkit/`. The landing CI job uploads both directories
+and the landing server log in the `landing-browser-results` artifact.
 
 #### Owner API
 

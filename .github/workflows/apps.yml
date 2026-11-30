@@ -197,7 +197,7 @@ jobs:
         if: matrix.target == 'landing'
         run: |
           npm ci
-          npx playwright install --with-deps chromium --only-shell
+          npx playwright install --with-deps chromium webkit --only-shell
       - name: Landing and owner browser regression checks
         if: matrix.target == 'landing'
         env:
@@ -205,6 +205,7 @@ jobs:
           LEPTOS_SITE_ADDR: 127.0.0.1:4202
           LEPTOS_OUTPUT_NAME: landing_app
           LEPTOS_SITE_ROOT: ${{ github.workspace }}/dist/landing
+          QUANT_LANDING_URL: http://127.0.0.1:4202
         run: |
           set -euo pipefail
           mkdir -p test-results
@@ -220,7 +221,8 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:4202/readyz > /dev/null
           npm run test:browser
-          QUANT_LANDING_URL=http://127.0.0.1:4202 cargo test --locked -p quant_web_server --test browser -- --ignored --nocapture
+          cargo test --locked -p quant_web_server --test browser -- --ignored --nocapture
+          QUANT_WEB_BROWSER=webkit cargo test --locked -p quant_web_server --test browser -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         if: always() && matrix.target == 'landing'
         with:
