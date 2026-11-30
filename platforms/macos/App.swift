@@ -14,6 +14,8 @@ private func quantDesktopStop()
 @main
 @MainActor
 final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    fileprivate static let isPreview = Bundle.main.bundleIdentifier == "dev.leptoskit.quant.preview"
+    fileprivate static let windowTitle = isPreview ? "Quant Preview" : "Quant"
     private var window: NSWindow?
     private var controller: LeptosKitMacViewController?
     private var terminating = false
@@ -23,14 +25,18 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     static func main() {
         let app = NSApplication.shared
         let delegate = MacApp()
-        // No Dock icon or app menu, as LSUIElement in Info.plist also says.
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(isPreview ? .regular : .accessory)
         app.delegate = delegate
         app.run()
         withExtendedLifetime(delegate) {}
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if Self.isPreview {
+            openQuant(nil)
+            Snapshots.startIfAsked(self)
+            return
+        }
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let cache = caches.appendingPathComponent(Bundle.main.bundleIdentifier ?? "Quant")
@@ -68,7 +74,7 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: true
         )
-        window.title = "Quant"
+        window.title = Self.windowTitle
         window.contentMinSize = Self.minimumWindowSize
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -89,6 +95,7 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Closing hides the window. Its guest stays loaded: freeing it would not
     /// give the memory back, and reopening is then instant.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if Self.isPreview { return true }
         sender.orderOut(nil)
         return false
     }
@@ -98,7 +105,9 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        Self.isPreview
+    }
 
     /// Quitting closes the window's guest, then the core, which ends the owner
     /// session.
@@ -110,7 +119,7 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             do { try await controller?.closeAndWait() } catch {
                 NSLog("quant: closing: %@", error.localizedDescription)
             }
-            quantDesktopStop()
+            if !Self.isPreview { quantDesktopStop() }
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -125,6 +134,9 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let appItem = NSMenuItem()
         let app = NSMenu()
         app.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        if Self.isPreview {
+            app.addItem(withTitle: "Quit Quant Preview", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        }
         appItem.submenu = app
         menu.addItem(appItem)
 
@@ -171,10 +183,14 @@ enum Snapshots {
         self.directory = directory
         let delay = Double(environment["QUANT_SNAPSHOT_DELAY"] ?? "") ?? 4
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            if MacApp.isPreview {
+                run(steps())
+                return
+            }
             openMenu()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 app.openQuant(nil)
-                run(steps(), app: app)
+                run(steps())
             }
         }
     }
@@ -198,11 +214,11 @@ enum Snapshots {
         }
     }
 
-    private static func run(_ steps: [() -> Void], app: MacApp) {
+    private static func run(_ steps: [() -> Void]) {
         guard let step = steps.first else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             step()
-            run(Array(steps.dropFirst()), app: app)
+            run(Array(steps.dropFirst()))
         }
     }
 
@@ -211,7 +227,7 @@ enum Snapshots {
     }
 
     private static func windowViews() -> [NSView] {
-        NSApp.windows.filter { $0.title == "Quant" }.compactMap(\.contentView).flatMap(views)
+        NSApp.windows.filter { $0.title == MacApp.windowTitle }.compactMap(\.contentView).flatMap(views)
     }
 
     private static func press(_ title: String) {
@@ -275,7 +291,7 @@ enum Snapshots {
     static func capture(_ name: String, view: NSView? = nil) {
         guard let directory else { return }
         guard let view = view ?? NSApp.keyWindow?.contentView ?? NSApp.windows.first(where: {
-            $0.isVisible && $0.title == "Quant"
+            $0.isVisible && $0.title == MacApp.windowTitle
         })?.contentView else {
             NSLog("quant snapshot: nothing to draw for %@", name)
             return

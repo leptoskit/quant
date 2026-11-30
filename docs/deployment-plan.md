@@ -15,7 +15,7 @@ resources and release artifacts remain destinations of this one application.
 | `landing` | SSR server and browser bundle; `deploy/landing/` | Staging, then public website. No vault credentials or database. |
 | `relay` | Relay server image; `deploy/relay/` | Staging, then an invite-gated pilot on one persistent instance. |
 | `desktop` | Signed macOS app plus the `quant` CLI/daemon | Local install, owner pilot, then signed public distribution after packaging gates pass. |
-| `desktop-preview` | Local UI with explicitly labelled, synthetic sample data | Design review and screenshots only; never distribute as the product. |
+| `desktop-preview` | Quant Preview macOS app (`dev.leptoskit.quant.preview`) with labelled synthetic data and no vault service or Touch ID plugin | Local design review and screenshots only. See the [preview guide](ui-preview.md). |
 | `web` | Product browser frontend | Blocked by `targets.web.unavailable`; authenticated transport is unfinished. |
 | `android` | Debug APK of the phone app (collector incl. Health Connect, BLE, watch sync; optional Vault/Ask companion) | Development builds on the owner's own phone only ([guide](phone.md)). No release until the Android gates in section 10 pass. |
 | `ios` | Unsigned device build of the phone app (collector incl. HealthKit, BLE, WatchConnectivity; optional Vault/Ask companion) | Development builds in the simulator or on the owner's own iPhone only ([guide](phone.md)). No release until the iOS gates in section 10 pass. |
@@ -215,8 +215,10 @@ The landing container has no persistent data mount. Keep `.dockerignore`
 exclusions for vaults, databases, local environments and build artifacts.
 
 The macOS artifact comes from `.leptoskit/macos/App.app`; the CLI/daemon comes
-from the candidate's native Cargo build. Copy them into a versioned packaging
-directory before signing. Preserve the final signed package and its checksums;
+from the candidate's native Cargo build. The preview build uses the same output
+path. Before staging the desktop artifact, verify that `Contents/Info.plist`
+has the bundle identifier `dev.leptoskit.quant`. Copy the app and CLI into a
+versioned packaging directory before signing. Preserve the final signed package and its checksums;
 the build directory is not a distribution channel.
 
 ## 6. Deploy and verify the landing site

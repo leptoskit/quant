@@ -111,11 +111,10 @@ features = ["ui-preview"]
 assets = "assets/app"
 
 [targets.desktop-preview.native]
-mode = "menu-bar"
-package_id = "dev.leptoskit.quant"
+package_id = "dev.leptoskit.quant.preview"
 viewport_width = 620.0
 viewport_height = 780.0
-plugins = ["quant", "device-keys"]
+plugins = []
 missing-plugins = "error"
 
 [targets.landing.serve]
