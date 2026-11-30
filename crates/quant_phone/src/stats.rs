@@ -90,23 +90,103 @@ pub async fn summary(
 	let bucket_seconds = bucket_width(&overview);
 	let mut detail_budget = MAX_STATS_DETAILS;
 	let mut details_truncated = false;
-	let mut streams = Vec::with_capacity(seeds.len());
-	for seed in seeds {
-		let detail = detail_for(
-			client,
-			&seed,
-			&overview,
-			bucket_seconds,
-			&mut detail_budget,
-			now,
-			tz,
-		)
-		.await?;
-		if matches!(&detail, StatsDetail::Bounded) {
-			details_truncated = true;
+	let mut details: Vec<Option<StatsDetail>> = vec![None; seeds.len()];
+	let mut fetches: tokio::task::JoinSet<(usize, Result<StatsDetail, ClientError>)> =
+		tokio::task::JoinSet::new();
+
+	// Resolve empty/counted/bounded streams immediately and launch budgeted
+	// series/durations RPCs concurrently over the pooled HTTP/2 client.
+	for (index, seed) in seeds.iter().enumerate() {
+		match seed.spec.kind {
+			StreamKind::Series => {
+				if seed.count == 0 {
+					details[index] = Some(empty_numeric_page(&seed.spec, 0).0);
+				} else if detail_budget == 0 {
+					details_truncated = true;
+					details[index] = Some(StatsDetail::Bounded);
+				} else {
+					detail_budget -= 1;
+					let client = client.clone();
+					let spec = seed.spec.clone();
+					let from = overview.from;
+					let to = overview.to;
+					let tz = tz.clone();
+					fetches.spawn(async move {
+						let res = client
+							.series(
+								&SeriesRequest {
+									stream: spec.id.to_string(),
+									from: Some(from),
+									to: Some(to),
+									bucket_seconds: Some(bucket_seconds),
+									raw: false,
+									max_rows: None,
+								},
+								None,
+							)
+							.await
+							.map(|series| {
+								numeric_detail_page(&spec, &series.buckets, 0, now, &tz).0
+							});
+						(index, res)
+					});
+				}
+			}
+			StreamKind::Event => {
+				let Some(group_by) = seed.spec.summary_keys.first() else {
+					details[index] = Some(StatsDetail::Counted);
+					continue;
+				};
+				if seed.count == 0 {
+					details[index] = Some(StatsDetail::Durations {
+						group_by: group_by.clone(),
+						groups: Vec::new(),
+						truncated: false,
+					});
+				} else if detail_budget == 0 {
+					details_truncated = true;
+					details[index] = Some(StatsDetail::Bounded);
+				} else {
+					detail_budget -= 1;
+					let client = client.clone();
+					let stream = seed.spec.id.to_string();
+					let group_by = group_by.clone();
+					let from = overview.from;
+					let to = overview.to;
+					fetches.spawn(async move {
+						let res = client
+							.durations(
+								&DurationsRequest {
+									stream,
+									from: Some(from),
+									to: Some(to),
+									group_by: Some(group_by.clone()),
+									bucket_seconds: None,
+								},
+								None,
+							)
+							.await
+							.map(|durations| {
+								durations_detail_page(&group_by, &durations.items, 0).0
+							});
+						(index, res)
+					});
+				}
+			}
 		}
-		streams.push(build_stream(&seed, detail, now, tz));
 	}
+
+	while let Some(joined) = fetches.join_next().await {
+		let (index, result) =
+			joined.map_err(|err| ClientError::Http(format!("stats detail task failed: {err}")))?;
+		details[index] = Some(result?);
+	}
+
+	let streams = seeds
+		.iter()
+		.zip(details)
+		.map(|(seed, detail)| build_stream(seed, detail.unwrap_or(StatsDetail::Bounded), now, tz))
+		.collect();
 
 	Ok(VaultStats {
 		window,
@@ -188,22 +268,18 @@ pub async fn stream_detail(
 	let from = now
 		.checked_sub(SignedDuration::from_millis(window.span_ms()))
 		.unwrap_or(Timestamp::MIN);
-	let catalog = client.streams().await?;
+	let overview_req = OverviewRequest {
+		from: Some(from),
+		to: Some(now),
+	};
+	let (catalog, overview) =
+		tokio::try_join!(client.streams(), client.overview(&overview_req, None))?;
 	let Some(access) = catalog
 		.into_iter()
 		.find(|access| access.spec.id.as_str() == stream_id)
 	else {
 		return Ok(None);
 	};
-	let overview = client
-		.overview(
-			&OverviewRequest {
-				from: Some(from),
-				to: Some(now),
-			},
-			None,
-		)
-		.await?;
 	let item = overview
 		.streams
 		.iter()
@@ -335,16 +411,12 @@ async fn load_catalog(
 	let from = now
 		.checked_sub(SignedDuration::from_millis(window.span_ms()))
 		.unwrap_or(Timestamp::MIN);
-	let catalog = client.streams().await?;
-	let overview = client
-		.overview(
-			&OverviewRequest {
-				from: Some(from),
-				to: Some(now),
-			},
-			None,
-		)
-		.await?;
+	let overview_req = OverviewRequest {
+		from: Some(from),
+		to: Some(now),
+	};
+	let (catalog, overview) =
+		tokio::try_join!(client.streams(), client.overview(&overview_req, None))?;
 
 	let mut counts: BTreeMap<String, OverviewItem> = overview
 		.streams
@@ -430,71 +502,6 @@ fn catalog_detail(seed: &Seed) -> StatsDetail {
 			} else {
 				StatsDetail::Bounded
 			}
-		}
-	}
-}
-
-async fn detail_for(
-	client: &Client,
-	seed: &Seed,
-	overview: &quant_api::Overview,
-	bucket_seconds: u64,
-	detail_budget: &mut usize,
-	now: Timestamp,
-	tz: &TimeZone,
-) -> Result<StatsDetail, ClientError> {
-	match seed.spec.kind {
-		StreamKind::Series => {
-			if seed.count == 0 {
-				return Ok(empty_numeric_page(&seed.spec, 0).0);
-			}
-			if *detail_budget == 0 {
-				return Ok(StatsDetail::Bounded);
-			}
-			*detail_budget -= 1;
-			let series = client
-				.series(
-					&SeriesRequest {
-						stream: seed.spec.id.to_string(),
-						from: Some(overview.from),
-						to: Some(overview.to),
-						bucket_seconds: Some(bucket_seconds),
-						raw: false,
-						max_rows: None,
-					},
-					None,
-				)
-				.await?;
-			Ok(numeric_detail_page(&seed.spec, &series.buckets, 0, now, tz).0)
-		}
-		StreamKind::Event => {
-			let Some(group_by) = seed.spec.summary_keys.first() else {
-				return Ok(StatsDetail::Counted);
-			};
-			if seed.count == 0 {
-				return Ok(StatsDetail::Durations {
-					group_by: group_by.clone(),
-					groups: Vec::new(),
-					truncated: false,
-				});
-			}
-			if *detail_budget == 0 {
-				return Ok(StatsDetail::Bounded);
-			}
-			*detail_budget -= 1;
-			let durations = client
-				.durations(
-					&DurationsRequest {
-						stream: seed.spec.id.to_string(),
-						from: Some(overview.from),
-						to: Some(overview.to),
-						group_by: Some(group_by.clone()),
-						bucket_seconds: None,
-					},
-					None,
-				)
-				.await?;
-			Ok(durations_detail_page(group_by, &durations.items, 0).0)
 		}
 	}
 }

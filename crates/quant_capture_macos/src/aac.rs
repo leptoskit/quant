@@ -359,11 +359,29 @@ pub fn decode(bytes: &[u8], skip_frames: u64, take_frames: u64) -> Result<(Vec<f
 	}
 }
 
-/// A chunk's duration in milliseconds, read from the file itself.
+/// A chunk's duration in milliseconds, read from the file header without
+/// decoding PCM frames.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn duration_ms(bytes: &[u8]) -> Result<u64, String> {
-	let (samples, rate) = decode(bytes, 0, u64::MAX)?;
-	Ok(samples.len() as u64 * 1000 / u64::from(rate.max(1)))
+	#[cfg(target_os = "macos")]
+	{
+		let temp = tempfile::Builder::new()
+			.prefix("quant-rewind-len-")
+			.suffix(".m4a")
+			.tempfile()
+			.map_err(|error| format!("could not stage the chunk: {error}"))?;
+		std::fs::write(temp.path(), bytes)
+			.map_err(|error| format!("could not stage the chunk: {error}"))?;
+		let reader = apple::open_reader(temp.path())?;
+		let frames = reader.remaining();
+		let rate = reader.sample_rate();
+		Ok(frames * 1000 / u64::from(rate.max(1)))
+	}
+	#[cfg(not(target_os = "macos"))]
+	{
+		let (samples, rate) = decode(bytes, 0, u64::MAX)?;
+		Ok(samples.len() as u64 * 1000 / u64::from(rate.max(1)))
+	}
 }
 
 /// Re-encode chunks into one joined file, trimming each edge as asked.

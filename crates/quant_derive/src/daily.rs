@@ -71,26 +71,21 @@ fn hm(seconds: f64) -> String {
 	}
 }
 
-/// The resting heart rate estimate for `range`: the mean of the lowest
-/// tenth of minute averages, if any heart rate was captured.
-pub(crate) fn resting_heart_rate(
-	store: &Store,
-	range: TimeRange,
-) -> Result<Option<f64>, StoreError> {
-	let minutes = store.series_summary(
-		&stream("health.heart_rate"),
-		range,
-		SignedDuration::from_mins(1),
-	)?;
+/// The resting heart rate estimate from minute-bucketed summaries: the mean of
+/// the lowest tenth of minute averages, if any heart rate was captured.
+pub(crate) fn resting_heart_rate_from_minutes(
+	minutes: &[quant_store::SeriesBucket],
+) -> Option<f64> {
 	let mut means: Vec<f64> = minutes
 		.iter()
 		.filter_map(|b| b.channels.get("bpm")?.mean())
 		.collect();
+	if means.is_empty() {
+		return None;
+	}
 	means.sort_by(f64::total_cmp);
-	Ok((!means.is_empty()).then(|| {
-		let lowest = &means[..means.len().div_ceil(10)];
-		lowest.iter().sum::<f64>() / lowest.len() as f64
-	}))
+	let lowest = &means[..means.len().div_ceil(10)];
+	Some(lowest.iter().sum::<f64>() / lowest.len() as f64)
 }
 
 /// Whether a `health.sleep` stage represents actual sleep time. Excludes
@@ -137,14 +132,26 @@ pub fn summarize(store: &Store, date: Date, tz: &TimeZone) -> Result<Record, Sto
 		range,
 		SignedDuration::from_mins(1),
 	)?;
-	let heart = resting_heart_rate(store, range)?.map(|resting| {
-		let min = minutes.iter().filter_map(|b| b.channels.get("bpm")).map(|s| s.min).fold(f64::INFINITY, f64::min);
-		let max = minutes.iter().filter_map(|b| b.channels.get("bpm")).map(|s| s.max).fold(f64::NEG_INFINITY, f64::max);
-		let (sum, count) = minutes
-			.iter()
-			.filter_map(|b| b.channels.get("bpm"))
-			.fold((0.0, 0u64), |(sum, count), s| (sum + s.sum, count + s.count));
-		json!({ "min": min, "max": max, "mean": sum / count.max(1) as f64, "resting_estimate": resting, "minutes": minutes.iter().filter(|b| b.channels.contains_key("bpm")).count() })
+	let heart = resting_heart_rate_from_minutes(&minutes).map(|resting| {
+		let mut min = f64::INFINITY;
+		let mut max = f64::NEG_INFINITY;
+		let mut sum = 0.0;
+		let mut count = 0u64;
+		let mut bpm_minutes = 0usize;
+		for stat in minutes.iter().filter_map(|b| b.channels.get("bpm")) {
+			min = min.min(stat.min);
+			max = max.max(stat.max);
+			sum += stat.sum;
+			count += stat.count;
+			bpm_minutes += 1;
+		}
+		json!({
+			"min": min,
+			"max": max,
+			"mean": sum / count.max(1) as f64,
+			"resting_estimate": resting,
+			"minutes": bpm_minutes,
+		})
 	});
 
 	let frames = store

@@ -17,11 +17,13 @@
 
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use jiff::Timestamp;
 use quant_core::DeviceId;
 use quant_core::Record;
+use quant_core::StreamId;
 use rusqlite::Connection;
 use rusqlite::OpenFlags;
 use rusqlite::types::Value as SqlValue;
@@ -30,12 +32,13 @@ use serde::Serialize;
 use tokio::sync::mpsc;
 
 use crate::BATCH;
+use crate::CHANNEL_CAPACITY;
 use crate::ImportError;
 use crate::ImportReport;
 use crate::Importer;
 use crate::Item;
 use crate::clean;
-use crate::derived_id;
+use crate::derived_id_i64;
 use crate::device_for;
 use crate::exclusions;
 use crate::hostname;
@@ -45,6 +48,17 @@ use crate::watermark::SourceState;
 
 /// How many frame gaps the median interval is sampled from.
 const MEDIAN_SAMPLE: usize = 4_096;
+
+/// Frames per OCR `WHERE frame_id IN (…)` lookup, safely below SQLite's
+/// bound-parameter ceiling.
+const OCR_CHUNK: usize = 500;
+
+static APPS_FOCUS: LazyLock<StreamId> =
+	LazyLock::new(|| "apps.focus".parse().expect("a built-in stream id"));
+static SCREEN_FRAME: LazyLock<StreamId> =
+	LazyLock::new(|| "screen.frame".parse().expect("a built-in stream id"));
+static AUDIO_TRANSCRIPT: LazyLock<StreamId> =
+	LazyLock::new(|| "audio.transcript".parse().expect("a built-in stream id"));
 
 /// Options for one Screenpipe import.
 #[derive(Clone, Debug)]
@@ -187,7 +201,7 @@ impl Importer {
 			}
 		};
 
-		let (sender, receiver) = mpsc::unbounded_channel();
+		let (sender, receiver) = mpsc::channel(CHANNEL_CAPACITY);
 		let close_tail = !options.follow;
 		let until = options.until;
 		let reading = tokio::task::spawn_blocking(move || {
@@ -410,7 +424,7 @@ struct Frame {
 
 /// Records gathered for one device until a batch is full.
 struct Batch<'a> {
-	sender: &'a mpsc::UnboundedSender<Item>,
+	sender: &'a mpsc::Sender<Item>,
 	label: String,
 	records: Vec<Record>,
 }
@@ -428,12 +442,11 @@ impl Batch<'_> {
 		if self.records.is_empty() {
 			return Ok(());
 		}
-		// Unbounded sends never block, so the reading thread can keep
-		// streaming while the vault accepts what came before.
+		let records = std::mem::replace(&mut self.records, Vec::with_capacity(BATCH));
 		self.sender
-			.send(Item {
+			.blocking_send(Item {
 				label: self.label.clone(),
-				records: std::mem::take(&mut self.records),
+				records,
 			})
 			.map_err(|_| ImportError::Other("the import was cancelled".into()))
 	}
@@ -450,13 +463,14 @@ fn span_record(span: &OpenSpan, end: Timestamp, device: DeviceId) -> Option<Reco
 	let private =
 		excluded.excludes_name(Some(&span.app)) || excluded.excludes_title(Some(&span.window));
 	let mut record = Record {
-		id: derived_id(
+		id: derived_id_i64(
 			"screenpipe",
-			&format!("frame-span:{}", span.first_id),
+			"frame-span:",
+			span.first_id,
 			span.start,
 			"apps.focus",
 		),
-		stream: "apps.focus".parse().expect("a built-in stream id"),
+		stream: APPS_FOCUS.clone(),
 		device,
 		start: span.start,
 		end: Some(end),
@@ -491,13 +505,14 @@ fn ocr_record(frame: &Frame, text: &str, device: DeviceId) -> Option<Record> {
 		return None;
 	}
 	let mut record = Record {
-		id: derived_id(
+		id: derived_id_i64(
 			"screenpipe",
-			&format!("frame-text:{}", frame.id),
+			"frame-text:",
+			frame.id,
 			frame.at,
 			"screen.frame",
 		),
-		stream: "screen.frame".parse().expect("a built-in stream id"),
+		stream: SCREEN_FRAME.clone(),
 		device,
 		start: frame.at,
 		end: None,
@@ -534,8 +549,8 @@ fn audio_record(
 		return None;
 	}
 	let mut record = Record {
-		id: derived_id("screenpipe", &format!("audio:{id}"), at, "audio.transcript"),
-		stream: "audio.transcript".parse().expect("a built-in stream id"),
+		id: derived_id_i64("screenpipe", "audio:", id, at, "audio.transcript"),
+		stream: AUDIO_TRANSCRIPT.clone(),
 		device,
 		start: at,
 		end: None,
@@ -572,7 +587,7 @@ pub(crate) fn produce(
 	audio_start: StartBound,
 	resume: (Option<OpenSpan>, Option<(String, String, String)>),
 	close_tail: bool,
-	sender: &mpsc::UnboundedSender<Item>,
+	sender: &mpsc::Sender<Item>,
 ) -> Result<ScreenpipePass, ImportError> {
 	let conn = open_readonly(db)?;
 	let frames = find_table(&conn, &["frames"])
@@ -608,7 +623,7 @@ pub(crate) fn produce(
 	let mut batch = Batch {
 		sender,
 		label,
-		records: Vec::new(),
+		records: Vec::with_capacity(BATCH),
 	};
 
 	// The median frame interval, sampled from the start of the window: the
@@ -620,7 +635,7 @@ pub(crate) fn produce(
 		 LIMIT {}",
 		MEDIAN_SAMPLE + 1
 	);
-	let mut gaps: Vec<f64> = Vec::new();
+	let mut gaps: Vec<f64> = Vec::with_capacity(MEDIAN_SAMPLE);
 	{
 		let mut statement = conn.prepare(&sample_sql)?;
 		let mut rows = statement.query(rusqlite::params_from_iter(params.iter()))?;
@@ -677,7 +692,11 @@ pub(crate) fn produce(
 	{
 		let mut statement = conn.prepare(&frames_sql)?;
 		let mut rows = statement.query(rusqlite::params_from_iter(params.iter()))?;
-		let mut ocr_chunk: Vec<Frame> = Vec::new();
+		let mut ocr_chunk: Vec<Frame> = if ocr.is_some() {
+			Vec::with_capacity(OCR_CHUNK)
+		} else {
+			Vec::new()
+		};
 		while let Some(row) = rows.next()? {
 			let id: i64 = row.get(0)?;
 			let Some(at) = parse_ts(row.get::<_, SqlValue>(1)?) else {
@@ -745,7 +764,7 @@ pub(crate) fn produce(
 					window,
 					url,
 				});
-				if ocr_chunk.len() >= BATCH {
+				if ocr_chunk.len() >= OCR_CHUNK {
 					emit_ocr(
 						&conn,
 						ocr,
@@ -790,22 +809,26 @@ pub(crate) fn produce(
 			None
 		};
 		if let Some(text_column) = text_column {
+			let has_id = audio_has("id");
+			let has_device = audio_has("device");
+			let has_input = audio_has("is_input_device");
+			let has_speaker = audio_has("speaker_id");
 			let audio_ts = detect_ts_kind(&conn, audio_table, ts_column);
 			let mut params = Vec::new();
 			let audio_where = where_clause(ts_column, audio_start, until, audio_ts, &mut params);
-			let mut columns: Vec<&str> = Vec::new();
-			if audio_has("id") {
+			let mut columns: Vec<&str> = Vec::with_capacity(6);
+			if has_id {
 				columns.push("id");
 			}
 			columns.push(ts_column);
 			columns.push(text_column);
-			if audio_has("device") {
+			if has_device {
 				columns.push("device");
 			}
-			if audio_has("is_input_device") {
+			if has_input {
 				columns.push("is_input_device");
 			}
-			if audio_has("speaker_id") {
+			if has_speaker {
 				columns.push("speaker_id");
 			}
 			let audio_sql = format!(
@@ -820,7 +843,7 @@ pub(crate) fn produce(
 			let mut rows = statement.query(rusqlite::params_from_iter(params.iter()))?;
 			while let Some(row) = rows.next()? {
 				let mut column = 0;
-				let id = if audio_has("id") {
+				let id = if has_id {
 					let id = row.get::<_, Option<i64>>(0)?.unwrap_or_default();
 					column += 1;
 					id
@@ -833,13 +856,13 @@ pub(crate) fn produce(
 				column += 1;
 				let transcription: String =
 					row.get::<_, Option<String>>(column)?.unwrap_or_default();
-				let device_name = if audio_has("device") {
+				let device_name = if has_device {
 					column += 1;
 					row.get::<_, Option<String>>(column).unwrap_or_default()
 				} else {
 					None
 				};
-				let input = if audio_has("is_input_device") {
+				let input = if has_input {
 					column += 1;
 					match row.get::<_, SqlValue>(column)? {
 						SqlValue::Integer(n) => Some(n != 0),
@@ -850,7 +873,7 @@ pub(crate) fn produce(
 				} else {
 					None
 				};
-				let speaker = if audio_has("speaker_id") {
+				let speaker = if has_speaker {
 					column += 1;
 					row.get::<_, Option<i64>>(column).unwrap_or_default()
 				} else {
@@ -900,33 +923,43 @@ fn emit_ocr(
 		return Ok(());
 	}
 	let ids = chunk.iter().map(|frame| SqlValue::Integer(frame.id));
-	let placeholders = vec!["?"; chunk.len()].join(", ");
-	let sql = format!(
-		"SELECT \"frame_id\", \"text\" FROM \"{ocr}\" WHERE \"frame_id\" IN ({placeholders})"
-	);
-	let mut texts: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
+	let mut sql = String::with_capacity(64 + ocr.len() + chunk.len() * 3);
+	sql.push_str("SELECT \"frame_id\", \"text\" FROM \"");
+	sql.push_str(ocr);
+	sql.push_str("\" WHERE \"frame_id\" IN (");
+	for i in 0..chunk.len() {
+		if i > 0 {
+			sql.push_str(", ");
+		}
+		sql.push('?');
+	}
+	sql.push(')');
+	let mut texts: std::collections::HashMap<i64, String> =
+		std::collections::HashMap::with_capacity(chunk.len());
 	{
-		let mut statement = conn.prepare(&sql)?;
+		let mut statement = conn.prepare_cached(&sql)?;
 		let mut rows = statement.query(rusqlite::params_from_iter(ids))?;
 		while let Some(row) = rows.next()? {
 			let frame_id: i64 = row.get::<_, Option<i64>>(0)?.unwrap_or_default();
 			let text: String = row.get::<_, Option<String>>(1)?.unwrap_or_default();
-			texts.entry(frame_id).or_default().push(text);
+			texts
+				.entry(frame_id)
+				.and_modify(|existing| {
+					existing.push('\n');
+					existing.push_str(&text);
+				})
+				.or_insert(text);
 		}
 	}
-	for frame in chunk.iter() {
-		let text = texts
-			.get(&frame.id)
-			.map(|parts| parts.join("\n"))
-			.unwrap_or_default();
+	for frame in chunk.drain(..) {
+		let text = texts.remove(&frame.id).unwrap_or_default();
 		let repeats = last_text.as_ref().is_some_and(|(app, window, previous)| {
 			*app == frame.app && *window == frame.window && *previous == text
 		});
-		if !repeats && let Some(record) = ocr_record(frame, &text, device) {
+		if !repeats && let Some(record) = ocr_record(&frame, &text, device) {
 			batch.push(record)?;
 		}
-		*last_text = Some((frame.app.clone(), frame.window.clone(), text));
+		*last_text = Some((frame.app, frame.window, text));
 	}
-	chunk.clear();
 	Ok(())
 }

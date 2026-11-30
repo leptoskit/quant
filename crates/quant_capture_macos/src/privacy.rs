@@ -59,9 +59,24 @@ impl Exclusions {
 
 	/// Whether the app with this bundle id is excluded.
 	pub fn excludes_app(&self, bundle_id: Option<&str>) -> bool {
+		if self.bundle_ids.is_empty() {
+			return false;
+		}
 		let Some(bundle_id) = bundle_id else {
 			return false;
 		};
+		if bundle_id.is_ascii() {
+			return self.bundle_ids.iter().any(|pattern| {
+				match pattern {
+					BundlePattern::Exact(exact) => bundle_id.eq_ignore_ascii_case(exact),
+					BundlePattern::Prefix(prefix) => {
+						bundle_id.len() >= prefix.len()
+							&& bundle_id.as_bytes()[..prefix.len()]
+								.eq_ignore_ascii_case(prefix.as_bytes())
+					}
+				}
+			});
+		}
 		let bundle_id = bundle_id.to_lowercase();
 		self.bundle_ids.iter().any(|pattern| {
 			match pattern {
@@ -73,9 +88,19 @@ impl Exclusions {
 
 	/// Whether a window with this title is excluded.
 	pub fn excludes_title(&self, title: Option<&str>) -> bool {
+		if self.title_patterns.is_empty() {
+			return false;
+		}
 		let Some(title) = title else {
 			return false;
 		};
+		if title.is_ascii() {
+			let hay = title.as_bytes();
+			return self
+				.title_patterns
+				.iter()
+				.any(|pattern| pattern.is_ascii() && contains_ascii_ci(hay, pattern.as_bytes()));
+		}
 		let title = title.to_lowercase();
 		self.title_patterns
 			.iter()
@@ -86,9 +111,19 @@ impl Exclusions {
 	/// matches when it contains one of the configured names, so "1Password 7"
 	/// matches `1password`.
 	pub fn excludes_name(&self, app_name: Option<&str>) -> bool {
+		if self.app_names.is_empty() {
+			return false;
+		}
 		let Some(app_name) = app_name else {
 			return false;
 		};
+		if app_name.is_ascii() {
+			let hay = app_name.as_bytes();
+			return self
+				.app_names
+				.iter()
+				.any(|name| name.is_ascii() && contains_ascii_ci(hay, name.as_bytes()));
+		}
 		let app_name = app_name.to_lowercase();
 		self.app_names
 			.iter()
@@ -99,6 +134,27 @@ impl Exclusions {
 	pub fn excludes(&self, bundle_id: Option<&str>, title: Option<&str>) -> bool {
 		self.excludes_app(bundle_id) || self.excludes_title(title)
 	}
+}
+
+#[inline]
+fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
+	let n = needle_lower.len();
+	if n == 0 || haystack.len() < n {
+		return false;
+	}
+	let first = needle_lower[0];
+	let first_upper = first.to_ascii_uppercase();
+	let limit = haystack.len() - n;
+	let mut i = 0;
+	while i <= limit {
+		let b = haystack[i];
+		if (b == first || b == first_upper) && haystack[i..i + n].eq_ignore_ascii_case(needle_lower)
+		{
+			return true;
+		}
+		i += 1;
+	}
+	false
 }
 
 #[cfg(test)]

@@ -24,10 +24,11 @@ use crate::words;
 /// List approved agents this companion may address.
 pub async fn agents(client: &Client) -> Result<Vec<CompanionAgentRow>, ClientError> {
 	let mut agents = client.companion_agents().await?;
-	agents.sort_by(|left, right| {
+	agents.sort_unstable_by(|left, right| {
 		left.name
-			.to_ascii_lowercase()
-			.cmp(&right.name.to_ascii_lowercase())
+			.bytes()
+			.map(|b| b.to_ascii_lowercase())
+			.cmp(right.name.bytes().map(|b| b.to_ascii_lowercase()))
 			.then_with(|| left.id.cmp(&right.id))
 	});
 	Ok(agents.into_iter().map(shape_agent).collect())

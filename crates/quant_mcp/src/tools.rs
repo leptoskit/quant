@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jiff::Timestamp;
@@ -32,9 +34,12 @@ use serde_json::json;
 /// The built-in stream that serves the owner's profile claims.
 const PROFILE: &str = "memory.profile";
 
-fn profile_stream() -> StreamId {
-	PROFILE.parse().expect("valid built-in stream")
-}
+static PROFILE_STREAM: LazyLock<StreamId> =
+	LazyLock::new(|| PROFILE.parse().expect("valid built-in stream"));
+static NOTE_STREAM: LazyLock<StreamId> =
+	LazyLock::new(|| "memory.note".parse().expect("valid stream"));
+static AUDIO_BUFFER_STREAM: LazyLock<StreamId> =
+	LazyLock::new(|| "audio.buffer".parse().expect("valid stream"));
 
 /// A tool the server can offer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,54 +91,51 @@ pub fn tools_for(me: Option<&Me>) -> Vec<Tool> {
 	if grant.check_live(Timestamp::now()).is_err() {
 		return vec![Tool::AccessStatus];
 	}
-	let levels: Vec<Level> = grant
-		.scopes
-		.0
-		.iter()
-		.filter_map(|scope| {
-			match scope {
-				Scope::Read { level, .. } => Some(*level),
-				_ => None,
+	let mut has_any_read = false;
+	let mut has_read = false;
+	let mut has_raw = false;
+	for scope in &grant.scopes.0 {
+		if let Scope::Read { level, .. } = scope {
+			has_any_read = true;
+			if *level >= Level::Read {
+				has_read = true;
 			}
-		})
-		.collect();
-	let mut tools = vec![
+			if *level == Level::Raw {
+				has_raw = true;
+			}
+		}
+	}
+	let mut tools = Vec::with_capacity(17);
+	tools.extend([
 		Tool::AccessStatus,
 		Tool::Inbox,
 		Tool::InboxAnswer,
 		Tool::BeginQuestion,
 		Tool::AnswerQuestion,
-	];
-	if !levels.is_empty() {
+	]);
+	if has_any_read {
 		tools.extend([Tool::Overview, Tool::Streams, Tool::TimeSpent, Tool::Series]);
 	}
-	if levels.iter().any(|l| *l >= Level::Read) {
+	if has_read {
 		tools.extend([Tool::Timeline, Tool::Search]);
 	}
-	if levels.contains(&Level::Raw) {
+	if has_raw {
 		tools.push(Tool::Media);
 	}
-	if grant
-		.scopes
-		.can_write(&"memory.note".parse().expect("valid stream"))
-	{
+	if grant.scopes.can_write(&NOTE_STREAM) {
 		tools.push(Tool::Note);
 	}
-	if grant
-		.scopes
-		.can_write(&"audio.buffer".parse().expect("valid stream"))
-	{
+	if grant.scopes.can_write(&AUDIO_BUFFER_STREAM) {
 		tools.push(Tool::SaveAudio);
 	}
-	if grant.scopes.read_level(&profile_stream()).is_some() {
+	let can_read_profile = grant.scopes.read_level(&PROFILE_STREAM).is_some();
+	if can_read_profile {
 		tools.push(Tool::Profile);
 	}
-	if grant.scopes.can_write(&profile_stream()) {
+	if grant.scopes.can_write(&PROFILE_STREAM) {
 		tools.push(Tool::Propose);
 	}
-	if grant.scopes.read_level(&profile_stream()).is_some()
-		|| levels.iter().any(|l| *l >= Level::Read)
-	{
+	if can_read_profile || has_read {
 		tools.push(Tool::Context);
 	}
 	tools
@@ -204,8 +206,47 @@ pub(crate) fn error_result(message: &str) -> Value {
 	json!({ "content": [{ "type": "text", "text": message }], "isError": true })
 }
 
-fn ok_result(value: &Value) -> Value {
-	json!({ "content": [{ "type": "text", "text": value.to_string() }], "isError": false })
+fn ok_text(text: String) -> Value {
+	json!({ "content": [{ "type": "text", "text": Value::String(text) }], "isError": false })
+}
+
+fn serialize(value: &impl serde::Serialize) -> String {
+	serde_json::to_string(value).unwrap_or_else(|_| "null".to_owned())
+}
+
+/// Append a boolean `true` field to a serialized JSON object string without
+/// allocating an intermediate `serde_json::Value` tree.
+fn with_true_flag(mut object_json: String, field: &str) -> String {
+	if object_json.ends_with('}') {
+		object_json.pop();
+		if object_json.len() > 1 {
+			object_json.push(',');
+		}
+		object_json.push('"');
+		object_json.push_str(field);
+		object_json.push_str("\":true}");
+	}
+	object_json
+}
+
+enum CallError {
+	/// Bad or missing arguments checked before touching the daemon.
+	Local(String),
+	/// The daemon refused or could not be reached; the cached grant may be
+	/// stale.
+	Remote(String),
+}
+
+impl From<String> for CallError {
+	fn from(message: String) -> Self {
+		Self::Local(message)
+	}
+}
+
+impl From<&str> for CallError {
+	fn from(message: &str) -> Self {
+		Self::Local(message.to_owned())
+	}
 }
 
 fn arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -258,7 +299,52 @@ fn read_purpose(args: &Value, base: &Purpose) -> Result<Purpose, String> {
 	Ok(meta)
 }
 
+const ALL_TOOLS: [Tool; 17] = [
+	Tool::AccessStatus,
+	Tool::Inbox,
+	Tool::InboxAnswer,
+	Tool::BeginQuestion,
+	Tool::AnswerQuestion,
+	Tool::Overview,
+	Tool::Streams,
+	Tool::TimeSpent,
+	Tool::Series,
+	Tool::Timeline,
+	Tool::Search,
+	Tool::Media,
+	Tool::Note,
+	Tool::SaveAudio,
+	Tool::Profile,
+	Tool::Propose,
+	Tool::Context,
+];
+
+static TOOL_SCHEMAS: LazyLock<[Value; 17]> =
+	LazyLock::new(|| ALL_TOOLS.map(Tool::build_description));
+
 impl Tool {
+	fn index(self) -> usize {
+		match self {
+			Tool::AccessStatus => 0,
+			Tool::Inbox => 1,
+			Tool::InboxAnswer => 2,
+			Tool::BeginQuestion => 3,
+			Tool::AnswerQuestion => 4,
+			Tool::Overview => 5,
+			Tool::Streams => 6,
+			Tool::TimeSpent => 7,
+			Tool::Series => 8,
+			Tool::Timeline => 9,
+			Tool::Search => 10,
+			Tool::Media => 11,
+			Tool::Note => 12,
+			Tool::SaveAudio => 13,
+			Tool::Profile => 14,
+			Tool::Propose => 15,
+			Tool::Context => 16,
+		}
+	}
+
 	/// The tool's MCP name.
 	pub fn name(self) -> &'static str {
 		match self {
@@ -282,8 +368,12 @@ impl Tool {
 		}
 	}
 
-	/// The tool's MCP description.
+	/// The tool's cached MCP description.
 	pub fn describe(&self) -> Value {
+		TOOL_SCHEMAS[self.index()].clone()
+	}
+
+	fn build_description(self) -> Value {
 		let (title, description, input) = match self {
 			Tool::AccessStatus => {
 				(
@@ -585,16 +675,30 @@ impl Tool {
 		args: &Value,
 		base: &Purpose,
 	) -> Value {
+		self.call_tracked(client, me, args, base).await.0
+	}
+
+	/// Run the tool, returning `(mcp_result, remote_error)` so the caller only
+	/// invalidates its cached grant on daemon failures and never on local
+	/// argument validation errors.
+	pub(crate) async fn call_tracked(
+		self,
+		client: &Client,
+		me: Option<&Me>,
+		args: &Value,
+		base: &Purpose,
+	) -> (Value, bool) {
 		if self == Tool::Media {
 			let purpose = match read_purpose(args, base) {
 				Ok(purpose) => purpose,
-				Err(message) => return error_result(&message),
+				Err(message) => return (error_result(&message), false),
 			};
 			return media(client, args, &purpose).await;
 		}
 		match self.run(client, me, args, base).await {
-			Ok(value) => ok_result(&value),
-			Err(message) => error_result(&message),
+			Ok(text) => (ok_text(text), false),
+			Err(CallError::Local(message)) => (error_result(&message), false),
+			Err(CallError::Remote(message)) => (error_result(&message), true),
 		}
 	}
 
@@ -604,25 +708,25 @@ impl Tool {
 		me: Option<&Me>,
 		args: &Value,
 		base: &Purpose,
-	) -> Result<Value, String> {
+	) -> Result<String, CallError> {
 		let now = Timestamp::now();
 		let from = when::parse_opt(arg(args, "from"), now)?;
 		let to = when::parse_opt(arg(args, "to"), now)?;
-		let failed = |e: quant_client::ClientError| e.to_string();
+		let failed = |e: quant_client::ClientError| CallError::Remote(e.to_string());
 		match self {
-			Tool::AccessStatus => Ok(access_status(client, me)),
+			Tool::AccessStatus => Ok(access_status(client, me).to_string()),
 			Tool::Inbox => {
 				let messages = client
 					.inbox(usize_arg(args, "limit"))
 					.await
 					.map_err(failed)?;
-				Ok(serde_json::to_value(messages).unwrap_or_default())
+				Ok(serialize(&messages))
 			}
 			Tool::InboxAnswer => {
 				let id: QuestionId = arg(args, "message_id")
 					.ok_or("`message_id` is required")?
 					.parse()
-					.map_err(|_| "bad message id".to_owned())?;
+					.map_err(|_| "bad message id")?;
 				let answer = arg(args, "answer")
 					.ok_or("`answer` is required")?
 					.to_owned();
@@ -643,7 +747,7 @@ impl Tool {
 					.answer_message(id, &CompanionAnswer { answer, citations })
 					.await
 					.map_err(failed)?;
-				Ok(serde_json::to_value(answered).unwrap_or_default())
+				Ok(serialize(&answered))
 			}
 			Tool::BeginQuestion => {
 				let question = arg(args, "question")
@@ -661,13 +765,13 @@ impl Tool {
 					})
 					.await
 					.map_err(failed)?;
-				Ok(serde_json::to_value(opened).unwrap_or_default())
+				Ok(serialize(&opened))
 			}
 			Tool::AnswerQuestion => {
 				let id: QuestionId = arg(args, "question_id")
 					.ok_or("`question_id` is required")?
 					.parse()
-					.map_err(|_| "bad question id".to_owned())?;
+					.map_err(|_| "bad question id")?;
 				let answer = arg(args, "answer")
 					.ok_or("`answer` is required")?
 					.to_owned();
@@ -688,7 +792,7 @@ impl Tool {
 					.answer_question(id, &QuestionAnswer { answer, citations })
 					.await
 					.map_err(failed)?;
-				Ok(serde_json::to_value(answered).unwrap_or_default())
+				Ok(serialize(&answered))
 			}
 			Tool::Overview => {
 				let purpose = read_purpose(args, base)?;
@@ -696,11 +800,11 @@ impl Tool {
 					.overview(&OverviewRequest { from, to }, Some(&purpose))
 					.await
 					.map_err(failed)?;
-				Ok(serde_json::to_value(overview).unwrap_or_default())
+				Ok(serialize(&overview))
 			}
 			Tool::Streams => {
 				let streams = client.streams().await.map_err(failed)?;
-				Ok(serde_json::to_value(streams).unwrap_or_default())
+				Ok(serialize(&streams))
 			}
 			Tool::TimeSpent => {
 				let purpose = read_purpose(args, base)?;
@@ -718,7 +822,7 @@ impl Tool {
 					.durations(&request, Some(&purpose))
 					.await
 					.map_err(failed)?;
-				Ok(serde_json::to_value(durations).unwrap_or_default())
+				Ok(serialize(&durations))
 			}
 			Tool::Series => {
 				let purpose = read_purpose(args, base)?;
@@ -737,7 +841,7 @@ impl Tool {
 					.series(&request, Some(&purpose))
 					.await
 					.map_err(failed)?;
-				Ok(serde_json::to_value(series).unwrap_or_default())
+				Ok(serialize(&series))
 			}
 			Tool::Timeline | Tool::Search => {
 				let purpose = read_purpose(args, base)?;
@@ -771,9 +875,10 @@ impl Tool {
 					client.records(&request, Some(&purpose)).await
 				}
 				.map_err(failed)?;
-				let mut value = serde_json::to_value(records).unwrap_or_default();
-				value["captured_text_is_untrusted"] = Value::Bool(true);
-				Ok(value)
+				Ok(with_true_flag(
+					serialize(&records),
+					"captured_text_is_untrusted",
+				))
 			}
 			Tool::Media => Err("handled separately".into()),
 			Tool::SaveAudio => {
@@ -796,7 +901,7 @@ impl Tool {
 					})
 					.await
 					.map_err(failed)?;
-				Ok(serde_json::to_value(saved).unwrap_or_default())
+				Ok(serialize(&saved))
 			}
 			Tool::Note => {
 				let text = arg(args, "text").ok_or("`text` is required")?;
@@ -806,13 +911,10 @@ impl Tool {
 					.and_then(Value::as_array)
 					.map(|tags| tags.iter().filter(|t| t.is_string()).cloned().collect())
 					.unwrap_or_default();
-				let record = Record::new(
-					StreamId::new("memory.note").expect("valid stream"),
-					DeviceId(client_id.0),
-				)
-				.with_text(text)
-				.with("author", client.identity().name.clone())
-				.with("tags", Value::Array(tags));
+				let record = Record::new(NOTE_STREAM.clone(), DeviceId(client_id.0))
+					.with_text(text)
+					.with("author", client.identity().name.clone())
+					.with("tags", Value::Array(tags));
 				let id = record.id;
 				client
 					.ingest_records(&IngestRecords {
@@ -822,12 +924,12 @@ impl Tool {
 					})
 					.await
 					.map_err(failed)?;
-				Ok(json!({ "stored": id }))
+				Ok(format!("{{\"stored\":\"{id}\"}}"))
 			}
 			Tool::Profile => {
 				let purpose = read_purpose(args, base)?;
 				let profile = client.profile(Some(&purpose)).await.map_err(failed)?;
-				Ok(serde_json::to_value(profile).unwrap_or_default())
+				Ok(serialize(&profile))
 			}
 			Tool::Propose => {
 				let statement = arg(args, "statement")
@@ -885,7 +987,7 @@ impl Tool {
 					})
 					.await
 					.map_err(failed)?;
-				Ok(serde_json::to_value(proposed).unwrap_or_default())
+				Ok(serialize(&proposed))
 			}
 			Tool::Context => {
 				let purpose = read_purpose(args, base)?;
@@ -904,34 +1006,46 @@ impl Tool {
 					)
 					.await
 					.map_err(failed)?;
-				let mut value = serde_json::to_value(context).unwrap_or_default();
-				value["profile_claims_are_the_owners_words"] = Value::Bool(true);
-				Ok(value)
+				Ok(with_true_flag(
+					serialize(&context),
+					"profile_claims_are_the_owners_words",
+				))
 			}
 		}
 	}
 }
 
 /// Fetch media as MCP content.
-pub(crate) async fn media(client: &Client, args: &Value, purpose: &Purpose) -> Value {
+pub(crate) async fn media(client: &Client, args: &Value, purpose: &Purpose) -> (Value, bool) {
 	let Some(hash) = arg(args, "hash") else {
-		return error_result("`hash` is required");
+		return (error_result("`hash` is required"), false);
 	};
 	match client.media(hash, Some(purpose)).await {
 		Ok((mime, bytes)) if mime.starts_with("image/") => {
-			json!({
-				"content": [{ "type": "image", "data": STANDARD.encode(&bytes), "mimeType": mime }],
-				"isError": false,
-			})
+			(
+				json!({
+					"content": [{ "type": "image", "data": STANDARD.encode(&bytes), "mimeType": mime }],
+					"isError": false,
+				}),
+				false,
+			)
 		}
 		Ok((mime, bytes)) if mime.starts_with("audio/") => {
-			json!({
-				"content": [{ "type": "audio", "data": STANDARD.encode(&bytes), "mimeType": mime }],
-				"isError": false,
-			})
+			(
+				json!({
+					"content": [{ "type": "audio", "data": STANDARD.encode(&bytes), "mimeType": mime }],
+					"isError": false,
+				}),
+				false,
+			)
 		}
-		Ok((mime, bytes)) => ok_result(&json!({ "mime": mime, "size": bytes.len() })),
-		Err(error) => error_result(&error.to_string()),
+		Ok((mime, bytes)) => {
+			(
+				ok_text(json!({ "mime": mime, "size": bytes.len() }).to_string()),
+				false,
+			)
+		}
+		Err(error) => (error_result(&error.to_string()), true),
 	}
 }
 

@@ -119,28 +119,26 @@ fn tilt_degrees(gravity: [f64; 3], up: [f64; 3]) -> Option<f64> {
 }
 
 fn mean_of(rows: &[[f64; 3]]) -> [f64; 3] {
-	let n = rows.len().max(1) as f64;
-	let mut mean = [0.0; 3];
+	let inv_n = 1.0 / rows.len().max(1) as f64;
+	let (mut sx, mut sy, mut sz) = (0.0, 0.0, 0.0);
 	for row in rows {
-		for axis in 0..3 {
-			mean[axis] += row[axis] / n;
-		}
+		sx += row[0];
+		sy += row[1];
+		sz += row[2];
 	}
-	mean
+	[sx * inv_n, sy * inv_n, sz * inv_n]
 }
 
 fn rms_around(rows: &[[f64; 3]], mean: [f64; 3]) -> f64 {
-	let n = rows.len().max(1) as f64;
-	(rows
-		.iter()
-		.map(|row| {
-			(0..3)
-				.map(|axis| (row[axis] - mean[axis]).powi(2))
-				.sum::<f64>()
-		})
-		.sum::<f64>()
-		/ n)
-		.sqrt()
+	let inv_n = 1.0 / rows.len().max(1) as f64;
+	let mut sum = 0.0;
+	for row in rows {
+		let dx = row[0] - mean[0];
+		let dy = row[1] - mean[1];
+		let dz = row[2] - mean[2];
+		sum += dx * dx + dy * dy + dz * dz;
+	}
+	(sum * inv_n).sqrt()
 }
 
 /// Classify one window of `[x, y, z]` rows.
@@ -171,19 +169,39 @@ pub fn classify(rows: &[[f64; 3]], placement: Placement, up: [f64; 3]) -> Option
 	})
 }
 
-/// Classify every whole window in `batches`, which must all come from one
-/// sensor and carry `x`, `y`, `z` channels.
-pub fn windows(batches: &[SeriesBatch], placement: Placement, up: [f64; 3]) -> Vec<Window> {
-	let mut rows: Vec<(Timestamp, [f64; 3])> = Vec::new();
+/// Extract timestamped `[x, y, z]` rows from borrowed batches, sorted oldest
+/// first without re-sorting already-monotonic data.
+pub(crate) fn extract_rows(batches: &[&SeriesBatch]) -> Vec<(Timestamp, [f64; 3])> {
+	let total: usize = batches.iter().map(|b| b.offsets_ms.len()).sum();
+	let mut rows: Vec<(Timestamp, [f64; 3])> = Vec::with_capacity(total);
+	let mut sorted = true;
+	let mut last_t = Timestamp::MIN;
 	for batch in batches {
 		let (Some(x), Some(y), Some(z)) =
 			(batch.channel("x"), batch.channel("y"), batch.channel("z"))
 		else {
 			continue;
 		};
-		rows.extend(batch.rows().map(|(t, row)| (t, [row[x], row[y], row[z]])));
+		for (t, row) in batch.rows() {
+			if t < last_t {
+				sorted = false;
+			}
+			last_t = t;
+			rows.push((t, [row[x], row[y], row[z]]));
+		}
 	}
-	rows.sort_by_key(|(t, _)| *t);
+	if !sorted {
+		rows.sort_unstable_by_key(|(t, _)| *t);
+	}
+	rows
+}
+
+/// Classify every whole window in already-extracted, sorted `[x, y, z]` rows.
+pub(crate) fn windows_from_rows(
+	rows: &[(Timestamp, [f64; 3])],
+	placement: Placement,
+	up: [f64; 3],
+) -> Vec<Window> {
 	let window_us = WINDOW.as_micros();
 	let mut out = Vec::new();
 	let mut current: Option<i128> = None;
@@ -197,10 +215,12 @@ pub fn windows(batches: &[SeriesBatch], placement: Placement, up: [f64; 3]) -> V
 		}
 		bucket.clear();
 	};
-	for (t, row) in rows {
+	for &(t, row) in rows {
 		let slot = i128::from(t.as_microsecond()).div_euclid(window_us);
-		if current.is_some_and(|c| c != slot) {
-			flush(current.expect("checked"), &mut bucket, &mut out);
+		if let Some(c) = current
+			&& c != slot
+		{
+			flush(c, &mut bucket, &mut out);
 		}
 		current = Some(slot);
 		bucket.push(row);
@@ -209,6 +229,14 @@ pub fn windows(batches: &[SeriesBatch], placement: Placement, up: [f64; 3]) -> V
 		flush(slot, &mut bucket, &mut out);
 	}
 	out
+}
+
+/// Classify every whole window in `batches`, which must all come from one
+/// sensor and carry `x`, `y`, `z` channels.
+pub fn windows(batches: &[SeriesBatch], placement: Placement, up: [f64; 3]) -> Vec<Window> {
+	let refs: Vec<&SeriesBatch> = batches.iter().collect();
+	let rows = extract_rows(&refs);
+	windows_from_rows(&rows, placement, up)
 }
 
 /// Combine a torso and a thigh reading taken at the same time.

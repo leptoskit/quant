@@ -301,14 +301,40 @@ pub fn spawn(
 	Ok((sender, thread))
 }
 
+/// Minimum interval between debounced `phone.json` writes caused solely by
+/// frequent pedometer boot-counter ticks. Flushed immediately on any other
+/// save, tick, or worker exit.
+const BOOT_STEPS_SAVE_INTERVAL: Duration = Duration::from_secs(30);
+
 async fn run(config: Config, shared: Arc<Shared>, mut jobs: mpsc::UnboundedReceiver<Request>) {
 	let mut worker = Worker::new(config, shared);
 	worker.publish();
 	worker.check_link().await;
 	worker.publish();
 	while let Some(request) = jobs.recv().await {
-		worker.handle(request).await;
+		let is_reading = matches!(request.job, Job::Reading(_));
+		worker.handle_without_publish(request).await;
+		if is_reading {
+			// Coalesce bursts of already-queued plugin readings before
+			// rebuilding and publishing the UI snapshot once.
+			let mut coalesced = 0usize;
+			while coalesced < 64 {
+				match jobs.try_recv() {
+					Ok(next) => {
+						let keep_going = matches!(next.job, Job::Reading(_));
+						worker.handle_without_publish(next).await;
+						coalesced += 1;
+						if !keep_going {
+							break;
+						}
+					}
+					Err(_) => break,
+				}
+			}
+		}
+		worker.publish();
 	}
+	worker.flush_deferred_save();
 }
 
 /// When something may be tried again after failing.
@@ -352,6 +378,9 @@ struct Worker {
 	config: Config,
 	shared: Arc<Shared>,
 	saved: Saved,
+	vault_label: Option<String>,
+	pending_boot_steps_save: bool,
+	last_boot_steps_save: Option<Instant>,
 	client: Option<Client>,
 	link: Link,
 	link_checked: Option<Instant>,
@@ -399,6 +428,11 @@ impl Worker {
 				)
 			}
 		};
+		let vault_label = saved
+			.link
+			.as_deref()
+			.and_then(|link| endpoint(link).ok())
+			.map(|ep| words::vault(&ep));
 		// An identity from an earlier launch makes the companion state unknown,
 		// not ready: the grant is checked only when the screen asks. Nothing
 		// here talks to the vault or touches the collector.
@@ -429,6 +463,9 @@ impl Worker {
 			config,
 			shared,
 			saved,
+			vault_label,
+			pending_boot_steps_save: false,
+			last_boot_steps_save: None,
 			client: None,
 			link_checked: None,
 			link_pause: Pause::default(),
@@ -460,7 +497,7 @@ impl Worker {
 		worker
 	}
 
-	async fn handle(&mut self, request: Request) {
+	async fn handle_without_publish(&mut self, request: Request) {
 		let Request { job, ticket } = request;
 		let reply = match job {
 			Job::Reading(frame) => {
@@ -482,7 +519,6 @@ impl Worker {
 				}
 			}
 		};
-		self.publish();
 		self.shared.finish(ticket, reply);
 	}
 
@@ -615,7 +651,7 @@ impl Worker {
 	/// Accept a pairing link and ask the vault to pair.
 	async fn pair(&mut self, link: &str) -> Result<(), String> {
 		let link = link.trim();
-		endpoint(link)?;
+		let parsed = endpoint(link)?;
 		if self.saved.link.as_deref() != Some(link) || self.link == Link::Revoked {
 			// Another vault or a revoked grant needs a fresh client identity.
 			self.forget_identity()?;
@@ -631,6 +667,7 @@ impl Worker {
 				self.bump_vault_generation();
 			}
 			self.saved.link = Some(link.to_owned());
+			self.vault_label = Some(words::vault(&parsed));
 			self.save()?;
 		}
 		self.link = Link::Connecting;
@@ -646,6 +683,7 @@ impl Worker {
 		self.forget_identity()?;
 		let companion = self.clear_companion();
 		self.saved.link = None;
+		self.vault_label = None;
 		self.save()?;
 		self.link = Link::Unpaired;
 		self.link_checked = None;
@@ -1585,10 +1623,21 @@ impl Worker {
 		}
 	}
 
-	fn save(&self) -> Result<(), String> {
+	fn save(&mut self) -> Result<(), String> {
 		self.saved
 			.save(&self.config.saved())
-			.map_err(|error| format!("This phone's settings could not be saved: {error}"))
+			.map_err(|error| format!("This phone's settings could not be saved: {error}"))?;
+		self.pending_boot_steps_save = false;
+		self.last_boot_steps_save = Some(Instant::now());
+		Ok(())
+	}
+
+	fn flush_deferred_save(&mut self) {
+		if self.pending_boot_steps_save
+			&& let Err(problem) = self.save()
+		{
+			self.say(problem, true);
+		}
 	}
 
 	/// The next stretch of app usage to read, when one is due.
@@ -1635,10 +1684,14 @@ impl Worker {
 	/// Queue one reading. A problem is shown on its source; it never stops
 	/// the others.
 	async fn reading(&mut self, frame: &[u8]) {
-		// Handle companion watch-sync envelopes at top level so PairLink can
+		// Decode once at top level so local readings don't decode the frame
+		// twice. Handle companion watch-sync envelopes here so PairLink can
 		// trigger async pairing and ReadingFrame can ferry an inner frame
 		// under the watch's own DeviceId without mutating phone state.
-		if let Some(Reading::WatchSync(inner)) = Reading::decode(frame) {
+		let Some(decoded) = Reading::decode(frame) else {
+			return;
+		};
+		if let Reading::WatchSync(inner) = decoded {
 			if let Ok(envelope) = serde_json::from_slice::<CompanionEnvelope>(inner) {
 				match &envelope {
 					CompanionEnvelope::PairLink { link } => {
@@ -1686,7 +1739,7 @@ impl Worker {
 			self.reading_from_watch(watch_device, inner);
 			return;
 		}
-		let _ = self.reading_local(frame);
+		let _ = self.reading_local(decoded);
 	}
 
 	/// Queue one ferried reading from a companion watch under `watch_device`.
@@ -1782,10 +1835,7 @@ impl Worker {
 		}
 	}
 
-	fn reading_local(&mut self, frame: &[u8]) -> u64 {
-		let Some(reading) = Reading::decode(frame) else {
-			return 0;
-		};
+	fn reading_local(&mut self, reading: Reading<'_>) -> u64 {
 		if !self.saved.collecting {
 			return 0;
 		}
@@ -1912,27 +1962,36 @@ impl Worker {
 						self.ble_devices.push(dev);
 					}
 				}
-				let mut dirty = boot_steps_dirty;
+				let mut immediate_save = false;
 				if let Some(until_ms) = usage_until
 					&& until_ms <= now.as_millisecond()
 					&& self.saved.usage_until_ms.is_none_or(|seen| until_ms > seen)
 				{
 					self.saved.usage_until_ms = Some(until_ms);
-					dirty = true;
+					immediate_save = true;
 				}
 				match health_token_update {
 					HealthTokenUpdate::Unchanged => {}
 					HealthTokenUpdate::Clear => {
 						self.saved.health_token = None;
-						dirty = true;
+						immediate_save = true;
 					}
 					HealthTokenUpdate::Set(token) => {
 						self.saved.health_token = Some(token);
 						self.saved.health_until_ms = Some(now.as_millisecond());
-						dirty = true;
+						immediate_save = true;
 					}
 				}
-				if dirty && let Err(problem) = self.save() {
+				if boot_steps_dirty {
+					self.pending_boot_steps_save = true;
+					if self
+						.last_boot_steps_save
+						.is_none_or(|at| at.elapsed() >= BOOT_STEPS_SAVE_INTERVAL)
+					{
+						immediate_save = true;
+					}
+				}
+				if immediate_save && let Err(problem) = self.save() {
 					self.say(problem, true);
 				}
 			}
@@ -1943,6 +2002,7 @@ impl Worker {
 
 	/// Look at the vault if that is due, then deliver what is waiting.
 	async fn tick(&mut self, now: bool) {
+		self.flush_deferred_save();
 		if now {
 			self.link_pause.clear();
 			self.upload_pause.clear();
@@ -2162,12 +2222,7 @@ impl Worker {
 			version: 0,
 			headline: words::headline(&self.link, &self.storage, self.saved.collecting, waiting),
 			link: self.link.clone(),
-			vault: self
-				.saved
-				.link
-				.as_deref()
-				.and_then(|link| endpoint(link).ok())
-				.map(|endpoint| words::vault(&endpoint)),
+			vault: self.vault_label.clone(),
 			approve,
 			storage: self.storage.clone(),
 			collecting: self.saved.collecting,

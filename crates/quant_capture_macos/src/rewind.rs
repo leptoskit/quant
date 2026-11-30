@@ -42,12 +42,11 @@ impl Track {
 pub fn peak_dbfs(samples: &[i16]) -> f32 {
 	let peak = samples
 		.iter()
-		.map(|&s| f32::from(s.unsigned_abs()))
-		.fold(0.0_f32, f32::max);
-	if peak <= 0.0 {
+		.fold(0u16, |acc, &s| acc.max(s.unsigned_abs()));
+	if peak == 0 {
 		return -120.0;
 	}
-	20.0 * (peak / f32::from(i16::MAX)).log10()
+	20.0 * (f32::from(peak) / f32::from(i16::MAX)).log10()
 }
 
 /// One track's open chunk: when it started and what the audio in it was like.

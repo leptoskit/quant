@@ -20,8 +20,9 @@ pub(crate) fn encode_wav(samples: &[i16], sample_rate: u32) -> Vec<u8> {
 	wav.extend_from_slice(&BITS.to_le_bytes());
 	wav.extend_from_slice(b"data");
 	wav.extend_from_slice(&data_len.to_le_bytes());
-	for sample in samples {
-		wav.extend_from_slice(&sample.to_le_bytes());
+	wav.resize(44 + samples.len() * 2, 0);
+	for (dst, &sample) in wav[44..].as_chunks_mut::<2>().0.iter_mut().zip(samples) {
+		*dst = sample.to_le_bytes();
 	}
 	wav
 }

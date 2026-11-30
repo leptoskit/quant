@@ -151,13 +151,23 @@ pub async fn extract_daily(
 	}
 
 	let records = source_records(store, now, tz)?;
+	let mut specs = quant_core::builtin_streams();
+	specs.extend(store.custom_streams()?);
+	let mut chat_client = client::ModelClient::new(&endpoint);
+	let mut embed_client = match &config.embed {
+		Some(embed) => {
+			let ep = ModelEndpoint::parse(&embed.endpoint).map_err(StoreError::Invalid)?;
+			Some(client::ModelClient::new(&ep))
+		}
+		None => None,
+	};
 	for batch in split_batches(records) {
 		if report.stored >= extract.claims_per_run || calls_left == 0 {
 			break;
 		}
 		let prompt = build_prompt(&batch);
 		report.calls += 1;
-		let Ok(content) = client::chat(&endpoint, &extract.model, &prompt).await else {
+		let Ok(content) = chat_client.chat(&extract.model, &prompt).await else {
 			report.unavailable += 1;
 			break;
 		};
@@ -168,18 +178,35 @@ pub async fn extract_daily(
 		)?;
 		let before = report.stored;
 		if let Ok(response) = parse_response(&content) {
+			// Normalise each record's text once per batch instead of once per
+			// proposed claim quote.
+			let normalized_texts: HashMap<RecordId, String> = batch
+				.iter()
+				.map(|record| {
+					(
+						record.id,
+						ground::normalize(record.text.as_deref().unwrap_or_default()),
+					)
+				})
+				.collect();
+			let mut pending_embeds: Vec<(i64, String)> = Vec::new();
 			for claim in response.claims {
 				if report.stored >= extract.claims_per_run {
 					break;
 				}
-				match store_claim(store, &batch, claim, tz)? {
+				match store_claim(store, &batch, &normalized_texts, &specs, claim, tz)? {
 					StoreOutcome::Stored { rowid, statement } => {
 						report.stored += 1;
-						embed_claim(store, config, rowid, &statement).await?;
+						pending_embeds.push((rowid, statement));
 					}
 					StoreOutcome::Corroborated => report.stored += 1,
 					StoreOutcome::Dropped => report.dropped += 1,
 				}
+			}
+			if !pending_embeds.is_empty()
+				&& let Some(http) = embed_client.as_mut()
+			{
+				embed_claims(store, config, http, &pending_embeds).await?;
 			}
 		}
 		if report.stored > before {
@@ -221,20 +248,24 @@ pub async fn extract_daily(
 /// The records one extraction day reads: the day's daily summary and
 /// episodes, and the last day of notes and saved transcripts.
 fn source_records(store: &Store, now: Timestamp, tz: &TimeZone) -> Result<Vec<Record>, StoreError> {
+	static SOURCE_STREAMS: std::sync::LazyLock<Vec<StreamId>> = std::sync::LazyLock::new(|| {
+		[
+			"memory.daily",
+			"memory.episode",
+			"memory.note",
+			"audio.transcript",
+		]
+		.into_iter()
+		.map(|name| StreamId::new(name).expect("built-in stream"))
+		.collect()
+	});
 	let day = day_range(now.to_zoned(tz.clone()).date(), tz)?;
-	let streams = [
-		"memory.daily",
-		"memory.episode",
-		"memory.note",
-		"audio.transcript",
-	]
-	.map(|name| StreamId::new(name).expect("built-in stream"));
 	let range = TimeRange::new(now - SignedDuration::from_hours(24), day.end)
 		.map_err(|error| StoreError::Invalid(error.to_string()))?;
 	let mut records = store.records(
 		&RecordQuery::new(
 			Selector {
-				streams: streams.to_vec(),
+				streams: SOURCE_STREAMS.clone(),
 				..Selector::default()
 			},
 			range,
@@ -345,6 +376,8 @@ fn stream_classes(specs: &[quant_core::StreamSpec], stream: &StreamId) -> Vec<Cl
 fn store_claim(
 	store: &Store,
 	batch: &[Record],
+	normalized_texts: &HashMap<RecordId, String>,
+	specs: &[quant_core::StreamSpec],
 	mut model: ModelClaim,
 	tz: &TimeZone,
 ) -> Result<StoreOutcome, StoreError> {
@@ -390,19 +423,15 @@ fn store_claim(
 	if model.evidence.is_empty() {
 		return Ok(StoreOutcome::Dropped);
 	}
-	let texts: HashMap<RecordId, &str> = batch
-		.iter()
-		.map(|record| (record.id, record.text.as_deref().unwrap_or_default()))
-		.collect();
-	let mut evidence: Vec<RecordId> = Vec::new();
+	let mut evidence: Vec<RecordId> = Vec::with_capacity(model.evidence.len());
 	for piece in &model.evidence {
 		let Ok(id) = piece.record.parse::<RecordId>() else {
 			return Ok(StoreOutcome::Dropped);
 		};
-		let Some(text) = texts.get(&id) else {
+		let Some(text) = normalized_texts.get(&id) else {
 			return Ok(StoreOutcome::Dropped);
 		};
-		if !ground::quote_grounded(text, &piece.quote) {
+		if !ground::quote_grounded_normalized(text, &piece.quote) {
 			return Ok(StoreOutcome::Dropped);
 		}
 		if !evidence.contains(&id) {
@@ -413,10 +442,8 @@ fn store_claim(
 	// A claim carries at least the classes of the records it rests on, so a
 	// model that forgets to tag a heart-rate fact as health cannot hand it
 	// to a grant that denies health.
-	let mut specs = quant_core::builtin_streams();
-	specs.extend(store.custom_streams()?);
 	for record in batch.iter().filter(|record| evidence.contains(&record.id)) {
-		for class in stream_classes(&specs, &record.stream) {
+		for class in stream_classes(specs, &record.stream) {
 			if !classes.contains(&class) {
 				classes.push(class);
 			}
@@ -564,14 +591,13 @@ fn store_new(store: &Store, observed: ObservedClaim) -> Result<StoreOutcome, Sto
 	Ok(StoreOutcome::Stored { rowid, statement })
 }
 
-/// Embed a stored claim's statement for claim similarity, when an
-/// embedding endpoint is configured. A failure here leaves the claim
-/// stored but unembedded; it is simply missing from similarity results.
-async fn embed_claim(
+/// Embed a batch of stored claim statements in one `/v1/embeddings` call.
+/// A failure here leaves claims stored but unembedded.
+async fn embed_claims(
 	store: &Store,
 	config: &LearnConfig,
-	rowid: i64,
-	statement: &str,
+	http: &mut client::ModelClient,
+	items: &[(i64, String)],
 ) -> Result<(), StoreError> {
 	let Some(embed) = &config.embed else {
 		return Ok(());
@@ -579,18 +605,18 @@ async fn embed_claim(
 	let Some(space) = config.space() else {
 		return Ok(());
 	};
-	let endpoint = ModelEndpoint::parse(&embed.endpoint).map_err(StoreError::Invalid)?;
-	let Ok(mut vectors) = client::embed(&endpoint, &embed.model, &[statement]).await else {
+	let texts: Vec<&str> = items.iter().map(|(_, s)| s.as_str()).collect();
+	let Ok(vectors) = http.embed(&embed.model, &texts).await else {
 		return Ok(());
 	};
-	let Some(mut vector) = vectors.pop() else {
-		return Ok(());
-	};
-	if vector.len() != embed.dims {
-		return Ok(());
+	for ((rowid, _), mut vector) in items.iter().zip(vectors) {
+		if vector.len() != embed.dims {
+			continue;
+		}
+		quant_store::l2_normalize(&mut vector);
+		store.set_claim_embedding(&space, *rowid, &quant_store::vector_to_bytes(&vector))?;
 	}
-	quant_store::l2_normalize(&mut vector);
-	store.set_claim_embedding(&space, rowid, &quant_store::vector_to_bytes(&vector))
+	Ok(())
 }
 
 #[cfg(test)]

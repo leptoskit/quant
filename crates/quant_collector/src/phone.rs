@@ -119,6 +119,7 @@ impl Spool {
 
 		// Batches name their channels, so a run of fixes without altitude
 		// leaves the column out rather than sending a placeholder value.
+		let mut batches: Vec<SeriesBatch> = Vec::new();
 		let mut run: Vec<(i64, Fix)> = Vec::new();
 		for (at, fix) in fixes {
 			let breaks = run.first().is_some_and(|(first, head)| {
@@ -127,12 +128,19 @@ impl Spool {
 					|| run.len() >= MAX_FIX_ROWS
 			});
 			if breaks {
-				report.stored += self.fix_batch(device, &run)?;
+				if let Some(batch) = build_fix_batch(device, &run)? {
+					report.stored += run.len();
+					batches.push(batch);
+				}
 				run.clear();
 			}
 			run.push((at, fix));
 		}
-		report.stored += self.fix_batch(device, &run)?;
+		if let Some(batch) = build_fix_batch(device, &run)? {
+			report.stored += run.len();
+			batches.push(batch);
+		}
+		self.insert_series_batches(&batches)?;
 
 		if report.dropped > 0 {
 			self.status(
@@ -145,35 +153,6 @@ impl Spool {
 			);
 		}
 		Ok(report)
-	}
-
-	fn fix_batch(&self, device: DeviceId, run: &[(i64, Fix)]) -> Result<usize, SinkError> {
-		let Some((first, head)) = run.first() else {
-			return Ok(0);
-		};
-		let altitude = head.altitude_m.is_some();
-		let mut channels = vec!["lat".to_owned(), "lon".to_owned(), "accuracy".to_owned()];
-		if altitude {
-			channels.push("altitude".into());
-		}
-		let mut offsets_ms = Vec::with_capacity(run.len());
-		let mut values = Vec::with_capacity(run.len() * channels.len());
-		for (at, fix) in run {
-			offsets_ms.push(u32::try_from(at - first).map_err(SinkError::from_display)?);
-			values.extend([fix.latitude, fix.longitude, fix.accuracy_m]);
-			if let Some(metres) = fix.altitude_m {
-				values.push(metres);
-			}
-		}
-		self.series(SeriesBatch {
-			stream: stream("location.fix"),
-			device,
-			start: timestamp(*first)?,
-			channels,
-			offsets_ms,
-			values,
-		})?;
-		Ok(run.len())
 	}
 
 	/// Queue foreground sessions from the app usage plugin as `apps.focus`
@@ -189,7 +168,8 @@ impl Spool {
 		device: DeviceId,
 		sessions: &[UsageSession],
 	) -> Result<usize, SinkError> {
-		let mut stored = 0;
+		let focus_stream = stream("apps.focus");
+		let mut records = Vec::with_capacity(sessions.len());
 		for session in sessions {
 			if session.package.is_empty() || session.end_ms <= session.start_ms {
 				continue;
@@ -200,7 +180,7 @@ impl Spool {
 			} else {
 				label
 			};
-			let mut record = Record::new(stream("apps.focus"), device)
+			let mut record = Record::new(focus_stream.clone(), device)
 				.starting(timestamp(session.start_ms)?)
 				.ending(timestamp(session.end_ms)?)
 				.with("app", app)
@@ -215,10 +195,9 @@ impl Spool {
 					&session.end_ms.to_le_bytes(),
 				],
 			);
-			self.record(record)?;
-			stored += 1;
+			records.push(record);
 		}
-		Ok(stored)
+		self.insert_records_batch(&records)
 	}
 
 	/// Queue screen, lock and power transitions from the app usage plugin
@@ -231,12 +210,13 @@ impl Spool {
 		device: DeviceId,
 		events: &[UsageEvent],
 	) -> Result<usize, SinkError> {
-		let mut stored = 0;
+		let state_stream = stream("device.state");
+		let mut records = Vec::with_capacity(events.len());
 		for event in events {
 			let Some(state) = device_state(event.kind) else {
 				continue;
 			};
-			let mut record = Record::new(stream("device.state"), device)
+			let mut record = Record::new(state_stream.clone(), device)
 				.starting(timestamp(event.timestamp_ms)?)
 				.with("state", state)
 				.with("source", SOURCE);
@@ -245,11 +225,38 @@ impl Spool {
 				device,
 				&[state.as_bytes(), &event.timestamp_ms.to_le_bytes()],
 			);
-			self.record(record)?;
-			stored += 1;
+			records.push(record);
 		}
-		Ok(stored)
+		self.insert_records_batch(&records)
 	}
+}
+
+fn build_fix_batch(device: DeviceId, run: &[(i64, Fix)]) -> Result<Option<SeriesBatch>, SinkError> {
+	let Some((first, head)) = run.first() else {
+		return Ok(None);
+	};
+	let altitude = head.altitude_m.is_some();
+	let mut channels = vec!["lat".to_owned(), "lon".to_owned(), "accuracy".to_owned()];
+	if altitude {
+		channels.push("altitude".into());
+	}
+	let mut offsets_ms = Vec::with_capacity(run.len());
+	let mut values = Vec::with_capacity(run.len() * channels.len());
+	for (at, fix) in run {
+		offsets_ms.push(u32::try_from(at - first).map_err(SinkError::from_display)?);
+		values.extend([fix.latitude, fix.longitude, fix.accuracy_m]);
+		if let Some(metres) = fix.altitude_m {
+			values.push(metres);
+		}
+	}
+	Ok(Some(SeriesBatch {
+		stream: stream("location.fix"),
+		device,
+		start: timestamp(*first)?,
+		channels,
+		offsets_ms,
+		values,
+	}))
 }
 
 fn device_state(kind: EventKind) -> Option<&'static str> {

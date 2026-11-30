@@ -170,31 +170,42 @@ fn turn(
 	from_encoder: &mpsc::Receiver<FromEncoder>,
 	control: &mpsc::Receiver<Command>,
 ) -> Turn {
-	// The microphone, if any.
-	match listening.mic.as_ref() {
-		Some(mic) => {
-			if let Some(message) = mic.recv(POLL) {
-				match message {
-					MicMessage::Samples { interleaved, .. } => {
-						let (channels, rate) = (mic.info.channels, mic.info.rate);
-						state.feed(Track::Mic, &interleaved, channels, rate);
-					}
-					MicMessage::Error(error) => {
-						tracing::warn!(%error, "microphone stream error");
-					}
+	// The microphone, if any — block up to POLL for the first message, then
+	// drain everything already queued without sleeping.
+	let mut waited = false;
+	if let Some(mic) = listening.mic.as_ref() {
+		let mut next = mic.recv(POLL);
+		waited = true;
+		while let Some(message) = next {
+			match message {
+				MicMessage::Samples { interleaved, .. } => {
+					let (channels, rate) = (mic.info.channels, mic.info.rate);
+					state.feed(Track::Mic, &interleaved, channels, rate);
+				}
+				MicMessage::Error(error) => {
+					tracing::warn!(%error, "microphone stream error");
 				}
 			}
+			next = mic.recv(Duration::ZERO);
 		}
-		None => std::thread::sleep(POLL),
 	}
-	// System audio, if any.
-	match listening.system.as_ref() {
-		Some(system) => {
-			if let Ok(message) = system.receiver.recv_timeout(POLL) {
-				state.feed(Track::System, &message.samples, 1, message.rate);
-			}
+	// System audio, if any — only wait for POLL if mic didn't already wait,
+	// then drain all queued buffers immediately.
+	if let Some(system) = listening.system.as_ref() {
+		let first = if waited {
+			system.receiver.try_recv().ok()
+		} else {
+			waited = true;
+			system.receiver.recv_timeout(POLL).ok()
+		};
+		let mut next = first;
+		while let Some(message) = next {
+			state.feed(Track::System, &message.samples, 1, message.rate);
+			next = system.receiver.try_recv().ok();
 		}
-		None => std::thread::sleep(POLL),
+	}
+	if !waited {
+		std::thread::sleep(POLL);
 	}
 	// Answers from the encoder thread.
 	while let Ok(message) = from_encoder.try_recv() {

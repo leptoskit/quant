@@ -5,31 +5,52 @@ use unicode_normalization::UnicodeNormalization;
 /// Normalise text for grounding comparisons: NFKC, case folding, and every
 /// run of whitespace collapsed to single spaces.
 pub fn normalize(text: &str) -> String {
-	let mut out = String::new();
+	if text.is_ascii() {
+		let mut out = Vec::with_capacity(text.len());
+		let mut in_space = true;
+		for &b in text.as_bytes() {
+			if b.is_ascii_whitespace() {
+				if !in_space {
+					out.push(b' ');
+					in_space = true;
+				}
+			} else {
+				out.push(b.to_ascii_lowercase());
+				in_space = false;
+			}
+		}
+		if out.last() == Some(&b' ') {
+			out.pop();
+		}
+		// Every pushed byte is ASCII, so UTF-8 is guaranteed.
+		return String::from_utf8(out).unwrap_or_default();
+	}
+	let mut out = String::with_capacity(text.len());
+	let mut in_space = true;
 	for c in text.nfkc().flat_map(char::to_lowercase) {
 		if c.is_whitespace() {
-			if !out.ends_with(' ') {
+			if !in_space {
 				out.push(' ');
+				in_space = true;
 			}
 		} else {
 			out.push(c);
+			in_space = false;
 		}
 	}
-	out.trim().to_owned()
+	if out.ends_with(' ') {
+		out.pop();
+	}
+	out
 }
 
-/// Whether `quote` appears in `text` after [`normalize`], as whole words:
-/// neither side may touch a letter or digit, and the quote must contain at
-/// least one of its own. Both sides are normalised before comparing, so a
-/// quote survives case, accent, and whitespace differences but never a
-/// changed word.
-pub fn quote_grounded(text: &str, quote: &str) -> bool {
-	let text = normalize(text);
+/// Match `quote` against an already-[`normalize`]d haystack `normalized_text`.
+pub(crate) fn quote_grounded_normalized(normalized_text: &str, quote: &str) -> bool {
 	let needle = normalize(quote);
 	if !needle.chars().any(char::is_alphanumeric) {
 		return false;
 	}
-	let mut rest = text.as_str();
+	let mut rest = normalized_text;
 	while let Some(found) = rest.find(needle.as_str()) {
 		let end = found + needle.len();
 		let before = rest[..found]
@@ -46,6 +67,16 @@ pub fn quote_grounded(text: &str, quote: &str) -> bool {
 		rest = &rest[end..];
 	}
 	false
+}
+
+/// Whether `quote` appears in `text` after [`normalize`], as whole words:
+/// neither side may touch a letter or digit, and the quote must contain at
+/// least one of its own. Both sides are normalised before comparing, so a
+/// quote survives case, accent, and whitespace differences but never a
+/// changed word.
+pub fn quote_grounded(text: &str, quote: &str) -> bool {
+	let text = normalize(text);
+	quote_grounded_normalized(&text, quote)
 }
 
 #[cfg(test)]

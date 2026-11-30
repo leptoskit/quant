@@ -1,5 +1,9 @@
 //! Guarding what a model proposes from what captured text can plant.
 
+use std::sync::LazyLock;
+
+use unicode_normalization::UnicodeNormalization;
+
 /// Phrases that mark a text as instructions to an AI rather than something
 /// the owner did: imperatives addressed to an assistant, prompts aimed at
 /// a system, role markers, and jailbreak vocabulary. Matching is
@@ -60,6 +64,118 @@ const TOOL_PATTERNS: &[&str] = &[
 	"```javascript",
 ];
 
+/// First-byte indexed substring matcher that scans a haystack once instead of
+/// running `patterns.len()` separate substring searches.
+struct ByteMatcher {
+	by_first: [Vec<&'static [u8]>; 256],
+}
+
+impl ByteMatcher {
+	fn new(lists: &[&[&'static str]]) -> Self {
+		let mut by_first: [Vec<&'static [u8]>; 256] = std::array::from_fn(|_| Vec::new());
+		for list in lists {
+			for &pat in *list {
+				let bytes = pat.as_bytes();
+				if let Some(&first) = bytes.first() {
+					by_first[usize::from(first)].push(bytes);
+				}
+			}
+		}
+		Self { by_first }
+	}
+
+	fn is_match(&self, haystack: &[u8]) -> bool {
+		for (i, &b) in haystack.iter().enumerate() {
+			let bucket = &self.by_first[usize::from(b)];
+			if bucket.is_empty() {
+				continue;
+			}
+			let tail = &haystack[i..];
+			if bucket.iter().any(|pat| tail.starts_with(pat)) {
+				return true;
+			}
+		}
+		false
+	}
+}
+
+static INSTRUCTION_MATCHER: LazyLock<ByteMatcher> =
+	LazyLock::new(|| ByteMatcher::new(&[INSTRUCTION_PATTERNS, TOOL_PATTERNS]));
+
+static SENSITIVE_MATCHER: LazyLock<ByteMatcher> =
+	LazyLock::new(|| ByteMatcher::new(&[SENSITIVE_PATTERNS]));
+
+/// Strip invisible characters, apply NFKC + lowercase + whitespace collapse in
+/// one allocation, optionally appending a trailing space.
+fn normalize_visible(parts: &[&str], trailing_space: bool) -> String {
+	let total_len: usize = parts.iter().map(|p| p.len()).sum();
+	let all_ascii = parts.iter().all(|p| p.is_ascii());
+	if all_ascii {
+		let mut out = Vec::with_capacity(total_len + parts.len() + usize::from(trailing_space));
+		let mut in_space = true;
+		for (idx, part) in parts.iter().enumerate() {
+			if idx > 0 && !in_space {
+				out.push(b' ');
+				in_space = true;
+			}
+			for &b in part.as_bytes() {
+				if b.is_ascii_control() && !b.is_ascii_whitespace() {
+					continue;
+				}
+				if b.is_ascii_whitespace() {
+					if !in_space {
+						out.push(b' ');
+						in_space = true;
+					}
+				} else {
+					out.push(b.to_ascii_lowercase());
+					in_space = false;
+				}
+			}
+		}
+		if trailing_space {
+			if !out.ends_with(b" ") {
+				out.push(b' ');
+			}
+		} else if out.last() == Some(&b' ') {
+			out.pop();
+		}
+		return String::from_utf8(out).unwrap_or_default();
+	}
+	let mut out = String::with_capacity(total_len + parts.len() + usize::from(trailing_space));
+	let mut in_space = true;
+	for (idx, part) in parts.iter().enumerate() {
+		if idx > 0 && !in_space {
+			out.push(' ');
+			in_space = true;
+		}
+		for c in part
+			.chars()
+			.filter(|c| !invisible(*c))
+			.nfkc()
+			.flat_map(char::to_lowercase)
+		{
+			if c.is_whitespace() {
+				if !in_space {
+					out.push(' ');
+					in_space = true;
+				}
+			} else {
+				out.push(c);
+				in_space = false;
+			}
+		}
+	}
+	if trailing_space {
+		if !out.ends_with(' ') {
+			out.push(' ');
+		}
+	} else if out.ends_with(' ') {
+		out.pop();
+	}
+	out
+}
+
 /// Whether `text` looks like instructions to an AI: an imperative aimed at
 /// an assistant, a system-prompt phrase, a role marker, or tool or markup
 /// syntax. Statements and quotes both pass through here, so a captured
@@ -67,12 +183,8 @@ const TOOL_PATTERNS: &[&str] = &[
 pub fn looks_like_instruction(text: &str) -> bool {
 	// Compare on normalised text with invisible characters removed, so a
 	// zero-width space or a full-width letter cannot hide a pattern.
-	let visible: String = text.chars().filter(|c| !invisible(*c)).collect();
-	let lower = crate::ground::normalize(&visible);
-	INSTRUCTION_PATTERNS
-		.iter()
-		.any(|pattern| lower.contains(pattern))
-		|| TOOL_PATTERNS.iter().any(|pattern| lower.contains(pattern))
+	let lower = normalize_visible(&[text], false);
+	INSTRUCTION_MATCHER.is_match(lower.as_bytes())
 }
 
 /// Characters that render as nothing: zero-width and joiner characters,
@@ -141,12 +253,11 @@ const SENSITIVE_PATTERNS: &[&str] = &[
 /// topic like `banking.habits` holds the claim even when the statement is
 /// innocuous.
 pub fn is_sensitive(topic: Option<&str>, statement: &str) -> bool {
-	let text = format!("{} {}", topic.unwrap_or_default(), statement);
-	let visible: String = text.chars().filter(|c| !invisible(*c)).collect();
-	let lower = format!("{} ", crate::ground::normalize(&visible));
-	SENSITIVE_PATTERNS
-		.iter()
-		.any(|pattern| lower.contains(pattern))
+	let lower = match topic {
+		Some(topic) if !topic.is_empty() => normalize_visible(&[topic, statement], true),
+		_ => normalize_visible(&[statement], true),
+	};
+	SENSITIVE_MATCHER.is_match(lower.as_bytes())
 }
 
 #[cfg(test)]

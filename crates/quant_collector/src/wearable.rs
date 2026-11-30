@@ -175,6 +175,8 @@ impl Spool {
 		samples: &[health::Sample],
 	) -> Result<HealthReport, SinkError> {
 		let mut report = HealthReport::default();
+		let mut records: Vec<Record> = Vec::new();
+		let mut batches: Vec<SeriesBatch> = Vec::new();
 		let mut hr_points: Vec<(i64, f64)> = Vec::new();
 		let mut rhr_points: Vec<(i64, f64)> = Vec::new();
 		let mut hrv_rmssd_points: Vec<(i64, f64)> = Vec::new();
@@ -270,28 +272,26 @@ impl Spool {
 				}
 				health::Value::Sleep { stages } => {
 					if stages.is_empty() {
-						self.queue_sleep_stage(
+						records.push(build_sleep_stage(
 							device,
 							sample.start_ms,
 							sample.end_ms,
 							health::Stage::Asleep,
 							&sample.source,
-						)?;
-						report.stored += 1;
+						)?);
 					} else {
 						for st in stages {
 							if st.start_ms <= 0 || st.end_ms < st.start_ms {
 								report.skipped += 1;
 								continue;
 							}
-							self.queue_sleep_stage(
+							records.push(build_sleep_stage(
 								device,
 								st.start_ms,
 								st.end_ms,
 								st.stage,
 								&sample.source,
-							)?;
-							report.stored += 1;
+							)?);
 						}
 					}
 				}
@@ -321,35 +321,75 @@ impl Spool {
 							&platform_code.to_le_bytes(),
 						],
 					);
-					self.record(record)?;
-					report.stored += 1;
+					records.push(record);
 				}
 			}
 		}
 
-		report.stored += self.queue_scalar_series(device, "health.heart_rate", "bpm", hr_points)?;
+		report.stored += self.insert_records_batch(&records)?;
 		report.stored +=
-			self.queue_scalar_series(device, "health.resting_heart_rate", "bpm", rhr_points)?;
+			collect_scalar_series(device, "health.heart_rate", "bpm", hr_points, &mut batches)?;
+		report.stored += collect_scalar_series(
+			device,
+			"health.resting_heart_rate",
+			"bpm",
+			rhr_points,
+			&mut batches,
+		)?;
+		report.stored += collect_scalar_series(
+			device,
+			"health.hrv",
+			"rmssd",
+			hrv_rmssd_points,
+			&mut batches,
+		)?;
+		report.stored += collect_scalar_series(
+			device,
+			"health.hrv_sdnn",
+			"sdnn",
+			hrv_sdnn_points,
+			&mut batches,
+		)?;
 		report.stored +=
-			self.queue_scalar_series(device, "health.hrv", "rmssd", hrv_rmssd_points)?;
+			collect_scalar_series(device, "health.steps", "steps", step_points, &mut batches)?;
 		report.stored +=
-			self.queue_scalar_series(device, "health.hrv_sdnn", "sdnn", hrv_sdnn_points)?;
-		report.stored += self.queue_scalar_series(device, "health.steps", "steps", step_points)?;
-		report.stored += self.queue_scalar_series(device, "health.spo2", "percent", spo2_points)?;
-		report.stored += self.queue_scalar_series(
+			collect_scalar_series(device, "health.spo2", "percent", spo2_points, &mut batches)?;
+		report.stored += collect_scalar_series(
 			device,
 			"health.respiratory_rate",
 			"breaths_per_min",
 			resp_points,
+			&mut batches,
 		)?;
-		report.stored +=
-			self.queue_scalar_series(device, "health.skin_temperature", "celsius", temp_points)?;
-		report.stored +=
-			self.queue_scalar_series(device, "health.active_calories", "kcal", cal_points)?;
-		report.stored +=
-			self.queue_scalar_series(device, "health.distance", "meters", dist_points)?;
-		report.stored +=
-			self.queue_scalar_series(device, "health.floors", "floors", floor_points)?;
+		report.stored += collect_scalar_series(
+			device,
+			"health.skin_temperature",
+			"celsius",
+			temp_points,
+			&mut batches,
+		)?;
+		report.stored += collect_scalar_series(
+			device,
+			"health.active_calories",
+			"kcal",
+			cal_points,
+			&mut batches,
+		)?;
+		report.stored += collect_scalar_series(
+			device,
+			"health.distance",
+			"meters",
+			dist_points,
+			&mut batches,
+		)?;
+		report.stored += collect_scalar_series(
+			device,
+			"health.floors",
+			"floors",
+			floor_points,
+			&mut batches,
+		)?;
+		self.insert_series_batches(&batches)?;
 
 		Ok(report)
 	}
@@ -366,6 +406,8 @@ impl Spool {
 			dropped: batch.dropped,
 			..WearableReport::default()
 		};
+		let mut records: Vec<Record> = Vec::new();
+		let mut batches: Vec<SeriesBatch> = Vec::new();
 		let mut hr_points: Vec<(i64, f64)> = Vec::new();
 		let mut hrv_points: Vec<(i64, f64)> = Vec::new();
 		let mut spo2_points: Vec<(i64, f64)> = Vec::new();
@@ -461,8 +503,7 @@ impl Spool {
 							device,
 							&[state.as_bytes(), &time_ms.to_le_bytes()],
 						);
-						self.record(record)?;
-						report.stored += 1;
+						records.push(record);
 					}
 				}
 				wearable::Reading::Stress { time_ms, score } => {
@@ -494,8 +535,7 @@ impl Spool {
 						}
 						record.id =
 							record_id("health.body_composition", device, &[&time_ms.to_le_bytes()]);
-						self.record(record)?;
-						report.stored += 1;
+						records.push(record);
 					}
 				}
 				wearable::Reading::Ecg {
@@ -520,27 +560,57 @@ impl Spool {
 							device,
 							&[class_name.as_bytes(), &time_ms.to_le_bytes()],
 						);
-						self.record(record)?;
-						report.stored += 1;
+						records.push(record);
 					}
 				}
 			}
 		}
 
-		report.stored += self.queue_scalar_series(device, "health.heart_rate", "bpm", hr_points)?;
-		report.stored += self.queue_scalar_series(device, "health.hrv", "rmssd", hrv_points)?;
-		report.stored += self.queue_scalar_series(device, "health.spo2", "percent", spo2_points)?;
+		report.stored += self.insert_records_batch(&records)?;
 		report.stored +=
-			self.queue_scalar_series(device, "health.skin_temperature", "celsius", temp_points)?;
-		report.stored += self.queue_scalar_series(device, "health.steps", "steps", step_points)?;
+			collect_scalar_series(device, "health.heart_rate", "bpm", hr_points, &mut batches)?;
 		report.stored +=
-			self.queue_scalar_series(device, "health.floors", "floors", floor_points)?;
+			collect_scalar_series(device, "health.hrv", "rmssd", hrv_points, &mut batches)?;
 		report.stored +=
-			self.queue_scalar_series(device, "health.active_calories", "kcal", cal_points)?;
+			collect_scalar_series(device, "health.spo2", "percent", spo2_points, &mut batches)?;
+		report.stored += collect_scalar_series(
+			device,
+			"health.skin_temperature",
+			"celsius",
+			temp_points,
+			&mut batches,
+		)?;
 		report.stored +=
-			self.queue_scalar_series(device, "health.distance", "meters", dist_points)?;
-		report.stored +=
-			self.queue_scalar_series(device, "health.stress", "score", stress_points)?;
+			collect_scalar_series(device, "health.steps", "steps", step_points, &mut batches)?;
+		report.stored += collect_scalar_series(
+			device,
+			"health.floors",
+			"floors",
+			floor_points,
+			&mut batches,
+		)?;
+		report.stored += collect_scalar_series(
+			device,
+			"health.active_calories",
+			"kcal",
+			cal_points,
+			&mut batches,
+		)?;
+		report.stored += collect_scalar_series(
+			device,
+			"health.distance",
+			"meters",
+			dist_points,
+			&mut batches,
+		)?;
+		report.stored += collect_scalar_series(
+			device,
+			"health.stress",
+			"score",
+			stress_points,
+			&mut batches,
+		)?;
+		self.insert_series_batches(&batches)?;
 
 		if report.dropped > 0 {
 			self.status(
@@ -588,7 +658,7 @@ impl Spool {
 		if steps == 0 {
 			return Ok(0);
 		}
-		self.queue_scalar_series(device, "health.steps", "steps", vec![(at_ms, steps as f64)])
+		self.pedometer_delta_steps(device, timestamp(at_ms)?, steps)
 	}
 
 	/// Queue an already-differenced step delta into `health.steps`.
@@ -601,12 +671,16 @@ impl Spool {
 		if steps == 0 {
 			return Ok(0);
 		}
-		self.queue_scalar_series(
+		let mut batches = Vec::with_capacity(1);
+		let stored = collect_scalar_series(
 			device,
 			"health.steps",
 			"steps",
 			vec![(at.as_millisecond(), steps as f64)],
-		)
+			&mut batches,
+		)?;
+		self.insert_series_batches(&batches)?;
+		Ok(stored)
 	}
 
 	/// Queue one `leptoskit_sensor` motion or barometer batch into
@@ -651,6 +725,7 @@ impl Spool {
 			dropped: batch.dropped,
 			..BleReport::default()
 		};
+		let mut batches: Vec<SeriesBatch> = Vec::new();
 		let mut hr_points: Vec<(i64, f64)> = Vec::new();
 		let mut hrv_points: Vec<(i64, f64)> = Vec::new();
 		let mut spo2_points: Vec<(i64, f64)> = Vec::new();
@@ -664,8 +739,8 @@ impl Spool {
 				report.skipped += 1;
 				continue;
 			}
-			let uuid = notif.characteristic_uuid.to_ascii_lowercase();
-			if matches_uuid(&uuid, gatt::CHAR_HEART_RATE_MEASUREMENT, "2a37") {
+			let uuid = notif.characteristic_uuid.as_str();
+			if matches_uuid(uuid, gatt::CHAR_HEART_RATE_MEASUREMENT, "2a37") {
 				match gatt::HeartRateMeasurement::decode(&notif.value) {
 					Ok(hr) if hr.bpm > 0 => {
 						hr_points.push((notif.time_ms, f64::from(hr.bpm)));
@@ -676,8 +751,8 @@ impl Spool {
 					}
 					_ => report.skipped += 1,
 				}
-			} else if matches_uuid(&uuid, gatt::CHAR_PLX_SPOT_CHECK, "2a5e")
-				|| matches_uuid(&uuid, gatt::CHAR_PLX_CONTINUOUS, "2a5f")
+			} else if matches_uuid(uuid, gatt::CHAR_PLX_SPOT_CHECK, "2a5e")
+				|| matches_uuid(uuid, gatt::CHAR_PLX_CONTINUOUS, "2a5f")
 			{
 				match gatt::PulseOximeterMeasurement::decode(&notif.value) {
 					Ok(plx) => {
@@ -694,17 +769,17 @@ impl Spool {
 					}
 					Err(_) => report.skipped += 1,
 				}
-			} else if matches_uuid(&uuid, gatt::CHAR_TEMPERATURE_MEASUREMENT, "2a1c") {
+			} else if matches_uuid(uuid, gatt::CHAR_TEMPERATURE_MEASUREMENT, "2a1c") {
 				match gatt::TemperatureMeasurement::decode(&notif.value) {
 					Ok(temp) => temp_points.push((notif.time_ms, temp.celsius)),
 					Err(_) => report.skipped += 1,
 				}
-			} else if matches_uuid(&uuid, gatt::CHAR_BATTERY_LEVEL, "2a19") {
+			} else if matches_uuid(uuid, gatt::CHAR_BATTERY_LEVEL, "2a19") {
 				match gatt::decode_battery_level(&notif.value) {
 					Ok(level) => ble_batt_points.push((notif.time_ms, f64::from(level))),
 					Err(_) => report.skipped += 1,
 				}
-			} else if matches_uuid(&uuid, gatt::CHAR_RSC_MEASUREMENT, "2a53") {
+			} else if matches_uuid(uuid, gatt::CHAR_RSC_MEASUREMENT, "2a53") {
 				match gatt::RunningSpeedCadence::decode(&notif.value) {
 					Ok(rsc) if rsc.speed_mps.is_finite() => {
 						rsc_points
@@ -712,7 +787,7 @@ impl Spool {
 					}
 					_ => report.skipped += 1,
 				}
-			} else if matches_uuid(&uuid, gatt::CHAR_CYCLING_POWER_MEASUREMENT, "2a63") {
+			} else if matches_uuid(uuid, gatt::CHAR_CYCLING_POWER_MEASUREMENT, "2a63") {
 				match gatt::CyclingPower::decode(&notif.value) {
 					Ok(cp) => power_points.push((notif.time_ms, f64::from(cp.watts))),
 					Err(_) => report.skipped += 1,
@@ -722,50 +797,43 @@ impl Spool {
 			}
 		}
 
-		report.stored += self.queue_scalar_series(device, "health.heart_rate", "bpm", hr_points)?;
-		report.stored += self.queue_scalar_series(device, "health.hrv", "rmssd", hrv_points)?;
-		report.stored += self.queue_scalar_series(device, "health.spo2", "percent", spo2_points)?;
 		report.stored +=
-			self.queue_scalar_series(device, "health.skin_temperature", "celsius", temp_points)?;
+			collect_scalar_series(device, "health.heart_rate", "bpm", hr_points, &mut batches)?;
 		report.stored +=
-			self.queue_scalar_series(device, "sensor.ble.battery", "level", ble_batt_points)?;
-		report.stored += self.queue_pair_series(
+			collect_scalar_series(device, "health.hrv", "rmssd", hrv_points, &mut batches)?;
+		report.stored +=
+			collect_scalar_series(device, "health.spo2", "percent", spo2_points, &mut batches)?;
+		report.stored += collect_scalar_series(
+			device,
+			"health.skin_temperature",
+			"celsius",
+			temp_points,
+			&mut batches,
+		)?;
+		report.stored += collect_scalar_series(
+			device,
+			"sensor.ble.battery",
+			"level",
+			ble_batt_points,
+			&mut batches,
+		)?;
+		report.stored += collect_pair_series(
 			device,
 			"sensor.ble.running_cadence",
 			["speed_mps", "cadence_spm"],
 			rsc_points,
+			&mut batches,
 		)?;
-		report.stored +=
-			self.queue_scalar_series(device, "sensor.ble.cycling_power", "watts", power_points)?;
+		report.stored += collect_scalar_series(
+			device,
+			"sensor.ble.cycling_power",
+			"watts",
+			power_points,
+			&mut batches,
+		)?;
+		self.insert_series_batches(&batches)?;
 
 		Ok(report)
-	}
-
-	fn queue_sleep_stage(
-		&self,
-		device: DeviceId,
-		start_ms: i64,
-		end_ms: i64,
-		stage: health::Stage,
-		source: &health::Source,
-	) -> Result<(), SinkError> {
-		let stage_name = sleep_stage_str(stage);
-		let mut record = Record::new(stream("health.sleep"), device)
-			.starting(timestamp(start_ms)?)
-			.ending(timestamp(end_ms)?)
-			.with("stage", stage_name)
-			.with("source", "health_store");
-		record = attach_health_source(record, source);
-		record.id = record_id(
-			"health.sleep",
-			device,
-			&[
-				stage_name.as_bytes(),
-				&start_ms.to_le_bytes(),
-				&end_ms.to_le_bytes(),
-			],
-		);
-		self.record(record)
 	}
 
 	fn queue_vector_series(
@@ -785,6 +853,8 @@ impl Spool {
 			return Ok(0);
 		};
 		let origin = first.timestamp;
+		let target_stream = stream(stream_name);
+		let mut batches = Vec::with_capacity(valid.len().div_ceil(MAX_VECTOR_ROWS));
 		let mut stored = 0;
 		for chunk in valid.chunks(MAX_VECTOR_ROWS) {
 			let chunk_base = chunk[0].timestamp;
@@ -804,16 +874,17 @@ impl Spool {
 				offsets_ms.push(offset);
 				values.extend([sample.x, sample.y, sample.z]);
 			}
-			self.series(SeriesBatch {
-				stream: stream(stream_name),
+			batches.push(SeriesBatch {
+				stream: target_stream.clone(),
 				device,
 				start: chunk_start,
 				channels: vec!["x".into(), "y".into(), "z".into()],
 				offsets_ms,
 				values,
-			})?;
+			});
 			stored += chunk.len();
 		}
+		self.insert_series_batches(&batches)?;
 		Ok(stored)
 	}
 
@@ -831,6 +902,8 @@ impl Spool {
 			return Ok(0);
 		};
 		let origin = first.timestamp;
+		let target_stream = stream("motion.barometer");
+		let mut batches = Vec::with_capacity(valid.len().div_ceil(MAX_VECTOR_ROWS));
 		let mut stored = 0;
 		for chunk in valid.chunks(MAX_VECTOR_ROWS) {
 			let chunk_base = chunk[0].timestamp;
@@ -850,126 +923,163 @@ impl Spool {
 				offsets_ms.push(offset);
 				values.push(sample.hectopascals);
 			}
-			self.series(SeriesBatch {
-				stream: stream("motion.barometer"),
+			batches.push(SeriesBatch {
+				stream: target_stream.clone(),
 				device,
 				start: chunk_start,
 				channels: vec!["hpa".into()],
 				offsets_ms,
 				values,
-			})?;
+			});
 			stored += chunk.len();
 		}
+		self.insert_series_batches(&batches)?;
 		Ok(stored)
 	}
+}
 
-	fn queue_pair_series(
-		&self,
-		device: DeviceId,
-		stream_name: &str,
-		channels: [&str; 2],
-		mut points: Vec<(i64, [f64; 2])>,
-	) -> Result<usize, SinkError> {
-		if points.is_empty() {
-			return Ok(0);
-		}
-		points.sort_by_key(|(at, _)| *at);
-		let mut stored = 0;
-		let mut run: Vec<(i64, [f64; 2])> = Vec::new();
-		for (at, pair) in points {
-			let breaks = run.first().is_some_and(|(first, _)| {
-				at - first > MAX_BATCH_SPAN_MS || run.len() >= MAX_PAIR_ROWS
-			});
-			if breaks {
-				stored += self.flush_pair_run(device, stream_name, channels, &run)?;
-				run.clear();
+fn build_sleep_stage(
+	device: DeviceId,
+	start_ms: i64,
+	end_ms: i64,
+	stage: health::Stage,
+	source: &health::Source,
+) -> Result<Record, SinkError> {
+	let stage_name = sleep_stage_str(stage);
+	let mut record = Record::new(stream("health.sleep"), device)
+		.starting(timestamp(start_ms)?)
+		.ending(timestamp(end_ms)?)
+		.with("stage", stage_name)
+		.with("source", "health_store");
+	record = attach_health_source(record, source);
+	record.id = record_id(
+		"health.sleep",
+		device,
+		&[
+			stage_name.as_bytes(),
+			&start_ms.to_le_bytes(),
+			&end_ms.to_le_bytes(),
+		],
+	);
+	Ok(record)
+}
+
+fn collect_pair_series(
+	device: DeviceId,
+	stream_name: &str,
+	channels: [&str; 2],
+	mut points: Vec<(i64, [f64; 2])>,
+	out: &mut Vec<SeriesBatch>,
+) -> Result<usize, SinkError> {
+	if points.is_empty() {
+		return Ok(0);
+	}
+	points.sort_unstable_by_key(|(at, _)| *at);
+	let target_stream = stream(stream_name);
+	let mut stored = 0;
+	let mut run: Vec<(i64, [f64; 2])> = Vec::new();
+	for (at, pair) in points {
+		let breaks = run
+			.first()
+			.is_some_and(|(first, _)| at - first > MAX_BATCH_SPAN_MS || run.len() >= MAX_PAIR_ROWS);
+		if breaks {
+			if let Some(batch) = build_pair_batch(device, &target_stream, channels, &run)? {
+				stored += run.len();
+				out.push(batch);
 			}
-			run.push((at, pair));
+			run.clear();
 		}
-		stored += self.flush_pair_run(device, stream_name, channels, &run)?;
-		Ok(stored)
+		run.push((at, pair));
 	}
-
-	fn flush_pair_run(
-		&self,
-		device: DeviceId,
-		stream_name: &str,
-		channels: [&str; 2],
-		run: &[(i64, [f64; 2])],
-	) -> Result<usize, SinkError> {
-		let Some((first, _)) = run.first() else {
-			return Ok(0);
-		};
-		let mut offsets_ms = Vec::with_capacity(run.len());
-		let mut values = Vec::with_capacity(run.len() * 2);
-		for (at, pair) in run {
-			offsets_ms.push(u32::try_from(at - first).map_err(SinkError::from_display)?);
-			values.extend_from_slice(pair);
-		}
-		self.series(SeriesBatch {
-			stream: stream(stream_name),
-			device,
-			start: timestamp(*first)?,
-			channels: vec![channels[0].to_owned(), channels[1].to_owned()],
-			offsets_ms,
-			values,
-		})?;
-		Ok(run.len())
+	if let Some(batch) = build_pair_batch(device, &target_stream, channels, &run)? {
+		stored += run.len();
+		out.push(batch);
 	}
+	Ok(stored)
+}
 
-	fn queue_scalar_series(
-		&self,
-		device: DeviceId,
-		stream_name: &str,
-		channel: &str,
-		mut points: Vec<(i64, f64)>,
-	) -> Result<usize, SinkError> {
-		if points.is_empty() {
-			return Ok(0);
-		}
-		points.sort_by_key(|(at, _)| *at);
-		let mut stored = 0;
-		let mut run: Vec<(i64, f64)> = Vec::new();
-		for (at, value) in points {
-			let breaks = run.first().is_some_and(|(first, _)| {
-				at - first > MAX_BATCH_SPAN_MS || run.len() >= MAX_SERIES_ROWS
-			});
-			if breaks {
-				stored += self.flush_scalar_run(device, stream_name, channel, &run)?;
-				run.clear();
+fn build_pair_batch(
+	device: DeviceId,
+	target_stream: &StreamId,
+	channels: [&str; 2],
+	run: &[(i64, [f64; 2])],
+) -> Result<Option<SeriesBatch>, SinkError> {
+	let Some((first, _)) = run.first() else {
+		return Ok(None);
+	};
+	let mut offsets_ms = Vec::with_capacity(run.len());
+	let mut values = Vec::with_capacity(run.len() * 2);
+	for (at, pair) in run {
+		offsets_ms.push(u32::try_from(at - first).map_err(SinkError::from_display)?);
+		values.extend_from_slice(pair);
+	}
+	Ok(Some(SeriesBatch {
+		stream: target_stream.clone(),
+		device,
+		start: timestamp(*first)?,
+		channels: vec![channels[0].to_owned(), channels[1].to_owned()],
+		offsets_ms,
+		values,
+	}))
+}
+
+fn collect_scalar_series(
+	device: DeviceId,
+	stream_name: &str,
+	channel: &str,
+	mut points: Vec<(i64, f64)>,
+	out: &mut Vec<SeriesBatch>,
+) -> Result<usize, SinkError> {
+	if points.is_empty() {
+		return Ok(0);
+	}
+	points.sort_unstable_by_key(|(at, _)| *at);
+	let target_stream = stream(stream_name);
+	let mut stored = 0;
+	let mut run: Vec<(i64, f64)> = Vec::new();
+	for (at, value) in points {
+		let breaks = run.first().is_some_and(|(first, _)| {
+			at - first > MAX_BATCH_SPAN_MS || run.len() >= MAX_SERIES_ROWS
+		});
+		if breaks {
+			if let Some(batch) = build_scalar_batch(device, &target_stream, channel, &run)? {
+				stored += run.len();
+				out.push(batch);
 			}
-			run.push((at, value));
+			run.clear();
 		}
-		stored += self.flush_scalar_run(device, stream_name, channel, &run)?;
-		Ok(stored)
+		run.push((at, value));
 	}
+	if let Some(batch) = build_scalar_batch(device, &target_stream, channel, &run)? {
+		stored += run.len();
+		out.push(batch);
+	}
+	Ok(stored)
+}
 
-	fn flush_scalar_run(
-		&self,
-		device: DeviceId,
-		stream_name: &str,
-		channel: &str,
-		run: &[(i64, f64)],
-	) -> Result<usize, SinkError> {
-		let Some((first, _)) = run.first() else {
-			return Ok(0);
-		};
-		let mut offsets_ms = Vec::with_capacity(run.len());
-		let mut values = Vec::with_capacity(run.len());
-		for (at, value) in run {
-			offsets_ms.push(u32::try_from(at - first).map_err(SinkError::from_display)?);
-			values.push(*value);
-		}
-		self.series(SeriesBatch {
-			stream: stream(stream_name),
-			device,
-			start: timestamp(*first)?,
-			channels: vec![channel.to_owned()],
-			offsets_ms,
-			values,
-		})?;
-		Ok(run.len())
+fn build_scalar_batch(
+	device: DeviceId,
+	target_stream: &StreamId,
+	channel: &str,
+	run: &[(i64, f64)],
+) -> Result<Option<SeriesBatch>, SinkError> {
+	let Some((first, _)) = run.first() else {
+		return Ok(None);
+	};
+	let mut offsets_ms = Vec::with_capacity(run.len());
+	let mut values = Vec::with_capacity(run.len());
+	for (at, value) in run {
+		offsets_ms.push(u32::try_from(at - first).map_err(SinkError::from_display)?);
+		values.push(*value);
 	}
+	Ok(Some(SeriesBatch {
+		stream: target_stream.clone(),
+		device,
+		start: timestamp(*first)?,
+		channels: vec![channel.to_owned()],
+		offsets_ms,
+		values,
+	}))
 }
 
 fn attach_health_source(mut record: Record, source: &health::Source) -> Record {
@@ -1038,5 +1148,10 @@ fn rmssd_from_rr(rr_intervals_ms: &[f32]) -> Option<f64> {
 }
 
 fn matches_uuid(uuid: &str, canonical: &str, short_hex: &str) -> bool {
-	uuid == canonical || uuid == short_hex || uuid == format!("0x{short_hex}")
+	uuid.eq_ignore_ascii_case(canonical)
+		|| uuid.eq_ignore_ascii_case(short_hex)
+		|| uuid
+			.strip_prefix("0x")
+			.or_else(|| uuid.strip_prefix("0X"))
+			.is_some_and(|rest| rest.eq_ignore_ascii_case(short_hex))
 }
