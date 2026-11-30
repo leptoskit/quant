@@ -73,11 +73,10 @@ pub enum StoreError {
 	#[error("invalid: {0}")]
 	Invalid(String),
 	/// The vault was written by a newer build. Opening it here would read or
-	/// write state this build does not understand, so it is refused untouched.
+	/// write state this build does not understand.
 	#[error(
 		"vault schema version {found} is newer than version {supported} supported by this build; \
-		 update Quant to open this vault, or restore the pre-upgrade vault copy from backup (the \
-		 vault was not modified)"
+		 update Quant to open this vault, or restore the verified pre-upgrade backup"
 	)]
 	SchemaTooNew {
 		/// The version in the database header.
@@ -88,8 +87,8 @@ pub enum StoreError {
 	/// The database header carries a schema version that cannot be valid, so
 	/// the vault may be damaged. It is refused rather than replayed from zero.
 	#[error(
-		"vault schema version {found} is not valid; the vault header may be corrupt, so restore a \
-		 verified backup rather than editing it (the vault was not modified)"
+		"vault schema version {found} is invalid; the vault header may be corrupt. Restore a \
+		 verified backup"
 	)]
 	SchemaInvalid {
 		/// The version in the database header.

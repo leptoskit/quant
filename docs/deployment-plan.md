@@ -445,23 +445,17 @@ Migrations run on relay startup and vault open. Do not apply down migrations
 automatically or assume an old image can open newer state. Where restore loses
 newer data, retain the post-failure copy and record that loss/reconciliation.
 
-The current vault schema is 10 (`PRAGMA user_version = 10`). Migrations 1 to 9
-create and extend the tables, including `companion_messages` and
-`companion_citations` at 9; migration 10 adds indexes only. Vault open reads
-`user_version` immediately after the key check and refuses any version this
-build does not apply, before WAL configuration, migrations or rows can write to
-the file. A pre-10 binary therefore cannot open a schema-10 vault: it fails with
-an actionable error and leaves `vault.json`, `quant.db` and `media/` as they
-were, rather than skipping migrations or running against newer state. A negative
-or other invalid `user_version` is refused the same way instead of being
-replayed as zero, because that header damage needs recovery, not migration.
+The current vault schema is 10 (`PRAGMA user_version = 10`). Migration 9
+added `companion_messages` and `companion_citations`. Migration 10 added
+indexes. This build reads the schema version after the key check and rejects
+negative versions and versions above 10 before configuring WAL or applying
+migrations. Binaries built before this guard may silently open newer state.
 
-Rolling the daemon back across any schema increase, including 10 to a pre-10
-binary, therefore requires stopping all writers cleanly and restoring the
-verified pre-upgrade vault backup (`vault.json`, `quant.db`, sealed `media/`,
-and any WAL/journal files) before starting the older daemon; retain the
-post-upgrade vault copy if any post-upgrade records, messages or claims need
-reconciliation.
+Before rolling back across a schema increase, stop all writers cleanly and
+retain a copy of the post-upgrade vault for reconciliation. Restore the
+verified pre-upgrade backup (`vault.json`, `quant.db`, sealed `media/` and
+any WAL or journal files) before starting the older daemon. This applies even
+when the upgrade only added indexes.
 
 ### Observation and handover
 
