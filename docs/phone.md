@@ -29,8 +29,11 @@ the iOS simulator.
 
 > **Status.** The Android app builds in CI and its Rust side is tested against
 > a live daemon. The iPhone app's Xcode project builds in CI for a device,
-> unsigned, and has not yet run in a simulator or on an iPhone. Neither has
-> been through the device, battery and thermal measurements the
+> unsigned, and has a simulator UI test. The test covers a
+> fresh unpaired phone, warm and cold `quant://link` review cards, and the
+> Collect, Vault, and Ask opt-in screens reached through a synthetic
+> unreachable address. This does not approve or enroll a phone. Neither app has been
+> through the device, battery and thermal measurements the
 > [deployment plan](deployment-plan.md#10-gates-for-future-product-web-and-mobile-releases)
 > requires before a release. Treat both as development builds.
 
@@ -174,6 +177,38 @@ Other commands, as for Android:
 | `status`, `stop`, `uninstall` | What is installed and running; stops the app; removes it and everything it stored. |
 
 `scripts/ios-device.sh help` lists them all.
+
+### Test the iPhone app in a simulator
+
+`platforms/ios/AppUITests.swift` is an XCTest UI test through the normal app.
+A fresh install must start unpaired with no Collect, Vault, Ask, or permission
+controls. A warm and a cold `quant://link` must each show a review card and
+connect nothing. Accepting a synthetic link to an address that refuses
+connections reaches the out-of-reach screen, where Collect stays available, Vault
+and Ask show their opt-in requests rather than data, and returning to Collect
+keeps its recording controls. The test needs no vault, no owner data, and no
+manual device control.
+
+Use a dedicated empty iPhone simulator. The generated project's test identity
+keeps its container separate from the normal app; do not remove the normal app
+or erase a shared simulator to run this test:
+
+```sh
+rustup target add aarch64-apple-ios-sim
+leptoskit --app-target ios native build ios-simulator
+xcrun simctl list devices available
+UDID=...
+sed -i '' 's/dev\.leptoskit\.quant/dev.leptoskit.quant.uitest/g' .leptoskit/ios/Host.xcodeproj/project.pbxproj
+/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier dev.leptoskit.quant.uitest' .leptoskit/ios/Info.plist
+xcodebuild -project .leptoskit/ios/Host.xcodeproj -scheme App \
+  -destination "id=$UDID" ONLY_ACTIVE_ARCH=YES \
+  CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test
+```
+
+CI is configured to run the same test in the `application-targets` workflow. It builds the
+simulator app, chooses the newest available iPhone simulator on the runner
+rather than naming a model or UDID, and keeps the `.xcresult` bundle as an
+artifact.
 
 ## Pair it with your vault
 
@@ -454,9 +489,12 @@ quant series device.battery --from -6h
 - **App usage is only lock and unlock**, buffered while Quant runs. Screen
   Time data reaches only report extensions, which cannot send it back to the
   app.
-- **Nothing has run in the simulator or on an iPhone.** CI builds the app for
-  a device, unsigned. None of the Swift has been exercised, and the UI test in
-  `platforms/ios/AppUITests.swift` has not run.
+- **Simulator coverage is limited.** CI builds the app for a device,
+  unsigned, and is configured to run `platforms/ios/AppUITests.swift`: fresh
+  unpaired, warm and cold link review, and the Collect, Vault, and Ask opt-in
+  screens through a synthetic unreachable link. No physical iPhone, system
+  permission prompt, background or locked run, or Swift path outside that test
+  has been exercised.
 - **Distribution is not set up.** A TestFlight or App Store build needs the
   signing described in the Leptoskit
   [iOS guide](https://leptoskit.dev/docs/platforms/ios.html), privacy
