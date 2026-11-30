@@ -257,7 +257,7 @@ From the repository root:
 
 ```sh
 leptoskit targets
-leptoskit --app-target desktop build --release
+scripts/build-macos.sh desktop --release
 leptoskit --app-target landing dev
 leptoskit --app-target relay build --release
 scripts/android-device.sh          # build the phone app and run it on a USB phone

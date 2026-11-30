@@ -31,7 +31,7 @@ The window has five sections: **Status** (the daemon's version, each capture sou
 | `quant_service`        | Native Rust: the worker thread with the signed `quant_client` and the owner session, the menu-bar item (`leptoskit_plugin_tray`), and the window's service. |
 | `quant_app`            | The window, a leptoskit Wasm guest written with builder calls. It only talks to `quant_service`.                                                            |
 | `quant_model`          | What the window and the service say to each other.                                                                                                          |
-| `platforms/macos/`     | The app-owned AppKit host. The SDK generates the bundle plist from the selected target.                                                                     |
+| `platforms/macos/`     | The shared AppKit host and the build hook that generates each target's Info.plist before signing.                                                          |
 | `assets/tray/icon.png` | The menu-bar icon: the Quant mark as a black-on-transparent template image, 36 × 36 pixels (18 points at 2×), drawn from `assets/brand/mono.svg`.         |
 
 The desktop host launches as an AppKit accessory and starts the resident core in `quant_service`, which owns the status item and the daemon worker thread. The window's guest is created the first time the window opens and reaches the core through a leptoskit app service (`rust-service-factory`), so an app that stays in the menu bar never loads it.
@@ -42,7 +42,7 @@ You need a Mac with Xcode, the toolchain in the repository's `rust-toolchain.tom
 
 ```sh
 cargo install --git https://github.com/leptoskit/leptoskit --rev <the rev in Cargo.toml> leptoskit_cli
-leptoskit --app-target desktop build --platform macos            # or --release
+scripts/build-macos.sh desktop                                  # or add --release
 open .leptoskit/macos/App.app
 ```
 
@@ -50,7 +50,7 @@ Keep Leptoskit on the latest `main` commit. From the repository root, run
 `python3 scripts/update-leptoskit.py` before using new SDK features. It updates
 the root SDK pins, deployment CLIs and the single lockfile together,
 then checks workspace packages (excluding the generated macOS host, which needs
-`leptoskit --app-target desktop build` with the matching CLI). Commit those changes together after the app tests
+`scripts/build-macos.sh desktop` with the matching CLI). Commit those changes together after the app tests
 pass. Install the desktop CLI from the updated revision with the command above.
 
 To build against a local checkout instead, point `LEPTOSKIT_SDK` at it and run the script, which writes a Cargo `[patch]` to `.cargo/config.toml` (ignored by git); `--off` removes it:

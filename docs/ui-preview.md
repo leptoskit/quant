@@ -10,7 +10,7 @@ Touch ID plugin.
 Use the CLI matching the root SDK pin.
 
 ```sh
-leptoskit --app-target desktop-preview build
+scripts/build-macos.sh desktop-preview
 open .leptoskit/macos/App.app
 ```
 
@@ -29,7 +29,7 @@ Captures are PNGs of the native interface. Use `QUANT_SNAPSHOT_APPEARANCE=dark`
 to capture the dark palette. These settings affect this app process only.
 
 The preview and desktop targets currently write to the same generated macOS
-bundle path. Rebuild with `leptoskit --app-target desktop build --release`
+bundle path. Rebuild with `scripts/build-macos.sh desktop --release`
 before packaging, then verify that `Contents/Info.plist` gives the bundle
 identifier `dev.leptoskit.quant`.
 Never publish an artifact built with `ui-preview` enabled. See the

@@ -129,6 +129,9 @@ jobs:
       - name: Add the iOS Rust target
         if: matrix.target == 'ios'
         run: rustup target add aarch64-apple-ios
+      - name: Add the macOS bundle metadata generator
+        if: matrix.target == 'desktop'
+        run: echo "$GITHUB_WORKSPACE/platforms/macos" >> "$GITHUB_PATH"
       - name: Build
         run: leptoskit --app-target ${{ matrix.target }} ${{ matrix.build }}
       - name: Build the quant CLI and daemon

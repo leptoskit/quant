@@ -164,7 +164,9 @@ job is not mandatory. Record which checks ran and where. An authorized
 is not a passing check, and a documentation-only change does not need a full
 native rebuild.
 
-The shipping-target commands are:
+Run the shipping-target commands below. On macOS, add the repository's build
+hook to `PATH` with `export PATH="$PWD/platforms/macos:$PATH"` before invoking
+Leptoskit directly.
 
 ```sh
 leptoskit --app-target landing lint --no-clippy --deny-warnings
@@ -216,10 +218,17 @@ exclusions for vaults, databases, local environments and build artifacts.
 
 The macOS artifact comes from `.leptoskit/macos/App.app`; the CLI/daemon comes
 from the candidate's native Cargo build. The preview build uses the same output
-path. Before staging the desktop artifact, verify that `Contents/Info.plist`
-has the bundle identifier `dev.leptoskit.quant`. Copy the app and CLI into a
-versioned packaging directory before signing. Preserve the final signed package and its checksums;
-the build directory is not a distribution channel.
+path. The desktop build helper puts the repository's metadata hook on `PATH`
+and selects the named SDK target. The SDK runs the hook before signing and
+seals the generated plist in the bundle.
+
+Run `scripts/check-macos-bundles.sh --release` to build and verify both signed
+variants and their native registrations. It leaves the product app in the
+output path. Before staging the desktop artifact, verify that
+`Contents/Info.plist` gives it the identifier `dev.leptoskit.quant`, the name
+and display name `Quant`, and the Boolean `LSUIElement=true`. Copy the app and
+CLI into a versioned packaging directory before signing. Preserve the final
+signed package and its checksums. The build directory is for local builds.
 
 ## 6. Deploy and verify the landing site
 
