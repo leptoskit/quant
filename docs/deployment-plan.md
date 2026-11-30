@@ -513,31 +513,35 @@ cargo run --locked -p quant_web_server
 ```
 
 Use the same `--vault` argument on both commands for a custom vault. The
-gateway connects over the vault's private Unix socket and listens at
+gateway connects over the vault's private Unix socket. Its socket directory
+must be owned by the current user, deny access to group and other users, and
+have a real directory as the final path component. The gateway listens at
 `http://127.0.0.1:7718` by default. `--port` changes both the port and the
 accepted origin. Keep this HTTP listener on the trusted owner's machine,
 without reverse proxies or port forwarding.
 
 Serve the future guest and its assets on this listener. Use relative URLs
-with `credentials: "same-origin"` and `X-Quant-Web: 1` on every API request.
+with `credentials: "omit"` and `X-Quant-Web: 1` on every API request.
 The browser supplies the exact `Origin` on both POST requests. Keep the
 passphrase in the login form and request body, then clear it after submission.
+Keep the session handle only in page memory. Clear it on successful logout or
+a `401` from status or logout. Keep credentials out of browser storage, URLs,
+cookies, and logs.
 
 | Route | Request and response |
 | --- | --- |
-| `POST /api/owner/login` | Send `{"passphrase":"…"}` in the request body with `Content-Type: application/json`. Success returns `204` and sets a session cookie. `401` means the passphrase was refused and `429` means the daemon is throttling unlock attempts. |
-| `GET /api/owner/status` | Returns JSON with `expires_at` and the daemon's `status` object. Prompt for a new login on `401`. |
-| `POST /api/owner/logout` | Returns `204`, clears the cookie, and revokes access at the gateway. The gateway also closes the daemon session when the daemon responds. |
+| `POST /api/owner/login` | Send `{"passphrase":"…"}` with `Content-Type: application/json`. Success returns `200` with `{"session":"…"}`, an opaque random handle. `401` means the passphrase was refused and `429` means the daemon is throttling unlock attempts. |
+| `GET /api/owner/status` | Send `Authorization: Bearer <session>`. Returns JSON with `expires_at` and the daemon's `status` object. Prompt for a new login on `401`. |
+| `POST /api/owner/logout` | Send `Authorization: Bearer <session>`. Returns `204` and revokes access at the gateway. The gateway also closes the daemon session when the daemon responds. Missing or invalid authorization returns `401`. |
 
-The gateway holds a single owner session in memory. A fresh login replaces
-it, and either process restarting invalidates browser access. The cookie
-is host-only, scoped to `/api/owner`, `HttpOnly`, `SameSite=Strict`, and carries
-an opaque handle. The daemon's 15-minute expiry applies even if the browser
-restores a session cookie. Responses use `Cache-Control: no-store`.
+The gateway holds a single owner session in memory and keeps the daemon
+credential server-side. A fresh login replaces the session, and either
+process restarting invalidates browser access. The daemon's 15-minute expiry
+applies. Responses use `Cache-Control: no-store`.
 
 Run `cargo test --locked -p quant_web_server` to exercise the listener with a
 synthetic vault. Guest integration and browser verification are still release
-gates. Any future network listener needs HTTPS and a `Secure` cookie.
+gates. Any future network listener needs HTTPS.
 
 ### Phone, Vault, and Ask pilot verification and recovery
 

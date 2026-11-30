@@ -2,7 +2,11 @@
 
 #![cfg(unix)]
 
+use std::fs;
 use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::symlink;
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,6 +46,16 @@ const LOGOUT: &str = "/api/owner/logout";
 const BROWSER_HEADER: (&str, &str) = ("x-quant-web", "1");
 const WAIT: Duration = Duration::from_secs(10);
 
+fn gateway_command(vault: &Path) -> Command {
+	let mut command = Command::new(env!("CARGO_BIN_EXE_quant-web"));
+	command
+		.arg("--vault")
+		.arg(vault)
+		.args(["--port", "0"])
+		.kill_on_drop(true);
+	command
+}
+
 struct Web {
 	address: SocketAddr,
 	origin: String,
@@ -77,12 +91,8 @@ impl Web {
 		.await
 		.unwrap();
 
-		let mut gateway = Command::new(env!("CARGO_BIN_EXE_quant-web"))
-			.arg("--vault")
-			.arg(&paths.root)
-			.args(["--port", "0"])
+		let mut gateway = gateway_command(&paths.root)
 			.stdout(Stdio::piped())
-			.kill_on_drop(true)
 			.spawn()
 			.unwrap();
 		let mut lines = BufReader::new(gateway.stdout.take().unwrap()).lines();
@@ -140,6 +150,7 @@ impl Web {
 			tokio::spawn(connection);
 			let response = client.send_request(request).await.unwrap();
 			let (parts, body) = response.into_parts();
+			assert!(!parts.headers.contains_key(header::SET_COOKIE));
 			let bytes = body.collect().await.unwrap().to_bytes();
 			(parts.status, parts.headers, bytes)
 		})
@@ -157,26 +168,26 @@ impl Web {
 		.await
 	}
 
-	async fn status(&self, cookie: &str) -> (StatusCode, HeaderMap, Bytes) {
+	async fn status(&self, authorization: &str) -> (StatusCode, HeaderMap, Bytes) {
 		self.request(
 			Method::GET,
 			STATUS,
-			&[BROWSER_HEADER, ("cookie", cookie)],
+			&[BROWSER_HEADER, ("authorization", authorization)],
 			None,
 		)
 		.await
 	}
 
-	async fn cookie(&self) -> String {
+	async fn bearer(&self) -> String {
 		let (status, headers, body) = self.login(PASS).await;
-		assert_eq!(status, StatusCode::NO_CONTENT);
-		assert!(body.is_empty());
+		assert_eq!(status, StatusCode::OK);
+		assert_eq!(headers[header::CONTENT_TYPE], "application/json");
 		assert_eq!(headers[header::CACHE_CONTROL], "no-store");
-		let cookie = headers[header::SET_COOKIE].to_str().unwrap();
-		let (pair, attributes) = cookie.split_once("; ").unwrap();
-		assert!(pair.starts_with("quant_web_session="));
-		assert_eq!(attributes, "Path=/api/owner; HttpOnly; SameSite=Strict");
-		pair.to_owned()
+		let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+		assert_eq!(body.as_object().unwrap().len(), 1);
+		let session = body["session"].as_str().unwrap();
+		assert!(!session.is_empty());
+		format!("Bearer {session}")
 	}
 }
 
@@ -187,15 +198,15 @@ async fn login_reads_real_vault_status_and_logout_revokes_browser_access() {
 		.await
 		.unwrap();
 
-	let (status, headers, _) = web.status("").await;
+	let (status, headers, _) = web
+		.request(Method::GET, STATUS, &[BROWSER_HEADER], None)
+		.await;
 	assert_eq!(status, StatusCode::UNAUTHORIZED);
 	assert_eq!(headers[header::CACHE_CONTROL], "no-store");
-	assert!(!headers.contains_key(header::SET_COOKIE));
 
-	let original = web.cookie().await;
-	let cookie = web.cookie().await;
-	let browser_handle = cookie.split_once('=').unwrap().1;
-	assert_ne!(original, cookie);
+	let original = web.bearer().await;
+	let bearer = web.bearer().await;
+	let browser_handle = bearer.strip_prefix("Bearer ").unwrap();
 	assert!(
 		web.state
 			.owner()
@@ -204,7 +215,7 @@ async fn login_reads_real_vault_status_and_logout_revokes_browser_access() {
 	);
 	assert_eq!(web.status(&original).await.0, StatusCode::UNAUTHORIZED);
 
-	let (status, headers, body) = web.status(&cookie).await;
+	let (status, headers, body) = web.status(&bearer).await;
 	assert_eq!(status, StatusCode::OK);
 	assert_eq!(headers[header::CACHE_CONTROL], "no-store");
 	let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
@@ -220,28 +231,61 @@ async fn login_reads_real_vault_status_and_logout_revokes_browser_access() {
 		.request(
 			Method::GET,
 			quant_api::routes::OWNER_STATUS,
-			&[BROWSER_HEADER, ("cookie", &cookie)],
+			&[BROWSER_HEADER, ("authorization", &bearer)],
 			None,
 		)
 		.await;
 	assert_eq!(status, StatusCode::NOT_FOUND);
 	assert_eq!(headers[header::CACHE_CONTROL], "no-store");
 
-	let (status, headers, _) = web
+	let (status, headers, body) = web
 		.request(
 			Method::POST,
 			LOGOUT,
-			&[BROWSER_HEADER, ("origin", &web.origin), ("cookie", &cookie)],
+			&[
+				BROWSER_HEADER,
+				("origin", &web.origin),
+				("authorization", &bearer),
+			],
 			None,
 		)
 		.await;
 	assert_eq!(status, StatusCode::NO_CONTENT);
-	assert_eq!(
-		headers[header::SET_COOKIE],
-		"quant_web_session=; Path=/api/owner; HttpOnly; SameSite=Strict; Max-Age=0"
-	);
-	assert_eq!(web.status(&cookie).await.0, StatusCode::UNAUTHORIZED);
+	assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+	assert!(body.is_empty());
+	assert_eq!(web.status(&bearer).await.0, StatusCode::UNAUTHORIZED);
 	assert!(native.status().await.is_ok());
+}
+
+#[tokio::test]
+async fn status_and_logout_require_one_valid_explicit_bearer() {
+	let web = Web::start().await;
+	let bearer = web.bearer().await;
+	let handle = bearer.strip_prefix("Bearer ").unwrap();
+	let cookie = format!("quant_web_session={handle}");
+	let wrong_scheme = format!("Basic {handle}");
+	let combined = format!("{bearer}, {bearer}");
+	let invalid_headers: &[&[(&str, &str)]] = &[
+		&[],
+		&[("cookie", &cookie)],
+		&[("authorization", &wrong_scheme)],
+		&[("authorization", "Bearer invalid-handle")],
+		&[("authorization", &combined)],
+		&[("authorization", &bearer), ("authorization", &bearer)],
+	];
+
+	for authorization in invalid_headers {
+		let mut headers = vec![BROWSER_HEADER, ("origin", &web.origin)];
+		headers.extend_from_slice(authorization);
+
+		for (method, path) in [(Method::GET, STATUS), (Method::POST, LOGOUT)] {
+			let (status, headers, _) = web.request(method, path, &headers, None).await;
+			assert_eq!(status, StatusCode::UNAUTHORIZED);
+			assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+		}
+	}
+
+	assert_eq!(web.status(&bearer).await.0, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -271,7 +315,6 @@ async fn rejects_cross_origin_credentials_and_unrecognised_authority() {
 			.await;
 		assert_eq!(status, StatusCode::FORBIDDEN);
 		assert_eq!(headers[header::CACHE_CONTROL], "no-store");
-		assert!(!headers.contains_key(header::SET_COOKIE));
 		assert!(!headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
 	}
 
@@ -289,43 +332,77 @@ async fn rejects_cross_origin_credentials_and_unrecognised_authority() {
 	assert_eq!(status, StatusCode::FORBIDDEN);
 	assert!(!headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
 
-	let cookie = web.cookie().await;
+	let bearer = web.bearer().await;
 	assert_eq!(
-		web.request(Method::GET, STATUS, &[("cookie", &cookie)], None)
+		web.request(Method::GET, STATUS, &[("authorization", &bearer)], None)
 			.await
 			.0,
 		StatusCode::FORBIDDEN
 	);
 
 	for (method, path) in [(Method::GET, STATUS), (Method::POST, LOGOUT)] {
-		let (status, headers, _) = web
+		let (status, ..) = web
 			.request(
 				method,
 				path,
-				&[BROWSER_HEADER, ("origin", other_port), ("cookie", &cookie)],
+				&[
+					BROWSER_HEADER,
+					("origin", other_port),
+					("authorization", &bearer),
+				],
 				None,
 			)
 			.await;
 		assert_eq!(status, StatusCode::FORBIDDEN);
-		assert!(!headers.contains_key(header::SET_COOKIE));
 	}
-	assert_eq!(web.status(&cookie).await.0, StatusCode::OK);
+	assert_eq!(web.status(&bearer).await.0, StatusCode::OK);
 }
 
 #[tokio::test]
-async fn enforces_daemon_backoff_and_rejects_a_cookie_after_daemon_expiry() {
+async fn enforces_daemon_backoff_and_rejects_a_bearer_after_daemon_expiry() {
 	let web = Web::start().await;
-	let cookie = web.cookie().await;
-	let (status, headers, _) = web.login("wrong").await;
-	assert_eq!(status, StatusCode::UNAUTHORIZED);
-	assert!(!headers.contains_key(header::SET_COOKIE));
+	let bearer = web.bearer().await;
+	assert_eq!(web.login("wrong").await.0, StatusCode::UNAUTHORIZED);
 	assert_eq!(web.login(PASS).await.0, StatusCode::TOO_MANY_REQUESTS);
-	assert_eq!(web.status(&cookie).await.0, StatusCode::OK);
+	assert_eq!(web.status(&bearer).await.0, StatusCode::OK);
 
 	// Advance the daemon session check beyond its TTL without making the
 	// integration test wait 15 minutes.
 	web.state
 		.owner()
 		.check("", Timestamp::now() + SignedDuration::from_mins(15));
-	assert_eq!(web.status(&cookie).await.0, StatusCode::UNAUTHORIZED);
+	assert_eq!(web.status(&bearer).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn rejects_unsafe_vault_adjacent_socket_directories_without_creating_missing_vaults() {
+	let dir = tempfile::tempdir_in("/tmp").unwrap();
+	let missing = dir.path().join("missing");
+	let shared = dir.path().join("shared");
+	let link = dir.path().join("link");
+	let link_with_dot = link.join(".");
+	fs::create_dir(&shared).unwrap();
+	fs::set_permissions(&shared, fs::Permissions::from_mode(0o755)).unwrap();
+	symlink(dir.path(), &link).unwrap();
+
+	for (vault, error) in [
+		(&missing, "NotFound"),
+		(&shared, "PermissionDenied"),
+		(&link, "PermissionDenied"),
+		(&link_with_dot, "PermissionDenied"),
+	] {
+		assert_eq!(
+			quant_core::paths::socket_path(vault),
+			vault.join("quant.sock")
+		);
+		let output = timeout(WAIT, gateway_command(vault).output())
+			.await
+			.expect("gateway must reject the directory before serving")
+			.unwrap();
+		assert!(!output.status.success());
+		let stderr = String::from_utf8_lossy(&output.stderr);
+		assert!(stderr.contains(error), "{stderr}");
+	}
+
+	assert!(!missing.exists());
 }

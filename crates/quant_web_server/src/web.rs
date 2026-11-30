@@ -3,7 +3,6 @@
 use std::io;
 use std::net::Ipv4Addr;
 use std::net::SocketAddr;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,8 +36,6 @@ use tokio::sync::Mutex;
 use tokio::time::timeout;
 use zeroize::Zeroizing;
 
-const COOKIE_NAME: &str = "quant_web_session";
-const COOKIE_SCOPE: &str = "Path=/api/owner; HttpOnly; SameSite=Strict";
 const DAEMON_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct Gateway {
@@ -51,8 +48,13 @@ struct Gateway {
 }
 
 struct BrowserSession {
-	handle: blake3::Hash,
+	handle_hash: blake3::Hash,
 	owner: OwnerSession,
+}
+
+#[derive(Serialize)]
+struct LoginResponse {
+	session: String,
 }
 
 #[derive(Serialize)]
@@ -70,18 +72,13 @@ pub(super) fn router(vault: &Path, address: SocketAddr) -> io::Result<Router> {
 		));
 	}
 
-	paths::secure_socket_dir(vault)?;
 	let socket = paths::socket_path(vault);
 	let directory = socket.parent().expect("the vault socket has a parent");
-	let metadata = std::fs::metadata(directory)?;
 
-	// The shared helper checks the long-path fallback. Also require a
-	// private vault directory when the socket is beside the vault.
-	if !metadata.is_dir() || metadata.permissions().mode() & 0o077 != 0 {
-		return Err(io::Error::new(
-			io::ErrorKind::PermissionDenied,
-			"the daemon socket directory must be private to the owner",
-		));
+	if directory == vault {
+		paths::check_private_dir(directory)?;
+	} else {
+		paths::secure_socket_dir(vault)?;
 	}
 
 	let host = if address.port() == 80 {
@@ -142,38 +139,45 @@ async fn boundary(State(state): State<Arc<Gateway>>, request: Request, next: Nex
 	response
 }
 
-/// Reject duplicate values as well as mismatched values.
+/// Reject duplicate values at the request boundary.
+fn single_header(
+	headers: &HeaderMap,
+	name: impl axum::http::header::AsHeaderName,
+) -> Option<&HeaderValue> {
+	let values = headers.get_all(name);
+	let mut values = values.iter();
+	let value = values.next()?;
+	values.next().is_none().then_some(value)
+}
+
 fn has_header(
 	headers: &HeaderMap,
 	name: impl axum::http::header::AsHeaderName,
 	value: &str,
 ) -> bool {
-	let values = headers.get_all(name);
-	let mut values = values.iter();
-	values.next().is_some_and(|header| header == value) && values.next().is_none()
+	single_header(headers, name).is_some_and(|header| header == value)
 }
 
 async fn login(
 	State(state): State<Arc<Gateway>>,
 	body: Result<Json<UnlockRequest>, JsonRejection>,
-) -> Result<Response, StatusCode> {
+) -> Result<Json<LoginResponse>, StatusCode> {
 	let Json(body) = body.map_err(|error| error.status())?;
 	let passphrase = Zeroizing::new(body.passphrase);
 	let mut random = [0; 32];
 	getrandom::fill(&mut random).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 	let handle = hex::encode(random);
-	let cookie = session_cookie(&handle)?;
 	let mut session = state.session.lock().await;
 	let owner = daemon(OwnerSession::open(state.endpoint.clone(), &passphrase)).await?;
 	drop(passphrase);
 
 	let previous = session.replace(BrowserSession {
-		handle: blake3::hash(handle.as_bytes()),
+		handle_hash: blake3::hash(handle.as_bytes()),
 		owner,
 	});
 	revoke(previous).await;
 
-	Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
+	Ok(Json(LoginResponse { session: handle }))
 }
 
 async fn status(
@@ -198,18 +202,15 @@ async fn status(
 async fn logout(
 	State(state): State<Arc<Gateway>>,
 	headers: HeaderMap,
-) -> Result<Response, StatusCode> {
-	let cookie = session_cookie("")?;
+) -> Result<StatusCode, StatusCode> {
 	let mut session = state.session.lock().await;
+	session_for(&mut session, &headers).ok_or(StatusCode::UNAUTHORIZED)?;
+	revoke(session.take()).await;
 
-	if session_for(&mut session, &headers).is_some() {
-		revoke(session.take()).await;
-	}
-
-	Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
+	Ok(StatusCode::NO_CONTENT)
 }
 
-/// Find the current live session using the browser's opaque cookie.
+/// Find the current live session using the browser's explicit bearer handle.
 fn session_for<'a>(
 	session: &'a mut Option<BrowserSession>,
 	headers: &HeaderMap,
@@ -220,26 +221,13 @@ fn session_for<'a>(
 	}
 
 	let session = session.as_ref()?;
-	let mut handles = headers
-		.get_all(header::COOKIE)
-		.iter()
-		.filter_map(|value| value.to_str().ok())
-		.flat_map(|value| value.split(';'))
-		.filter_map(|pair| pair.trim().split_once('='))
-		.filter_map(|(name, value)| (name == COOKIE_NAME).then_some(value));
-	let handle = handles.next()?;
-	(handles.next().is_none() && blake3::hash(handle.as_bytes()) == session.handle)
+	let authorization = single_header(headers, header::AUTHORIZATION)?
+		.to_str()
+		.ok()?;
+	let (scheme, handle) = authorization.split_once(' ')?;
+	(scheme.eq_ignore_ascii_case("Bearer")
+		&& blake3::hash(handle.as_bytes()) == session.handle_hash)
 		.then_some(&session.owner)
-}
-
-fn session_cookie(handle: &str) -> Result<HeaderValue, StatusCode> {
-	// This local HTTP listener uses a host-only, non-persistent cookie.
-	let max_age = if handle.is_empty() { "; Max-Age=0" } else { "" };
-	let mut cookie =
-		HeaderValue::from_str(&format!("{COOKIE_NAME}={handle}; {COOKIE_SCOPE}{max_age}"))
-			.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-	cookie.set_sensitive(true);
-	Ok(cookie)
 }
 
 /// Drop access immediately even if the daemon cannot acknowledge the lock.
