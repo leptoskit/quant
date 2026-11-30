@@ -9,42 +9,48 @@ group. Its projection is limited to one heart rate and its sample time. It
 shows an empty state until a paired, recording guest with sensor authorization
 receives a recent reading. The value expires five minutes after the sample.
 
-## Prepare and inspect the host
+## Build and inspect the package
 
-Use Xcode with the watchOS SDK, the repository's Rust toolchain, the pinned
-Leptoskit CLI, Perl (for `ring`'s Git-source build), and `jq`. Run from the
-repository root.
-
-```sh
-leptoskit --app-target watchos native prepare watchos --release
-sh platforms/watchos/prepare-xcode.sh
-xcodebuild -project platforms/watchos/WatchHost.xcodeproj -list
-```
-
-The current CLI generates `bundle/app.wasm`, `bundle/runtime.json`,
-`capabilities.json`, both registrants, and Apple metadata. The
-`prepare-xcode.sh` script stages those files for Xcode. It stages Swift packages from the locked Cargo SDK checkout and applies
-`sdk-watchos.patch` to the staged copy. The patch excludes phone and desktop
-media and drawing APIs from the watch build, adds watchOS availability and
-location lifecycle checks, and lets the HealthKit callback encode samples
-off the main actor. Quant supplies its purpose strings and app group while
-preserving the generated app identity, background modes, and HealthKit entitlement.
-
-Run an unsigned device build with one architecture across the app, extension,
-and SDK Swift packages.
+Use a Mac with Xcode and the watchOS SDK, the Rust toolchain and `rust-src`
+from `rust-toolchain.toml`, Perl (for `ring`'s Git-source build), and `jq`.
+Install the Leptoskit CLI at the workspace pin using the command in the
+[deployment plan](../../docs/deployment-plan.md#4-freeze-and-validate-the-candidate)
+and put it on `PATH`. Run from a clean checkout or source export.
 
 ```sh
-xcodebuild -project platforms/watchos/WatchHost.xcodeproj -scheme WatchHost \
-  -configuration Release -sdk watchos -destination 'generic/platform=watchOS' \
-  ARCHS=arm64_32 WATCHOS_DEPLOYMENT_TARGET=10.0 CODE_SIGNING_ALLOWED=NO build
+scripts/watchos-device.sh doctor simulator
+scripts/watchos-device.sh build simulator
+scripts/watchos-device.sh build device
 ```
 
-For the simulator, use `-sdk watchsimulator`, `-destination
-'generic/platform=watchOS Simulator'`, and `ARCHS="$(uname -m)"`. The Rust
-build phase rebuilds the standard library for the selected Rust target and
-uses its static archive and native linker flags. For an extension-only check,
-replace `-scheme WatchHost` with `-target QuantComplication` and omit the
-destination.
+Both builds select a generic Xcode destination and produce an unsigned
+`QuantWatch.app` with `PlugIns/QuantComplication.appex`. The app is under
+`.leptoskit/watchos/build-watchsimulator/Build/Products/Release-watchsimulator/`
+or `.leptoskit/watchos/build-watchos/Build/Products/Release-watchos/`.
+The default command is `build device`. Use `inspect simulator` or
+`inspect device` to rerun the package checks without rebuilding.
+
+The script runs `leptoskit --app-target watchos native prepare watchos --release`
+to compile the Wasm guest and generate the Rust and Swift registrants,
+capability descriptor, and Apple metadata. The pinned CLI also compiles an
+`aarch64-apple-watchos` archive at its Rust minimum of watchOS 26 during
+prepare. The script builds its standard library from source, so the CLI
+doesn't need a separately installed watch target.
+
+`prepare-xcode.sh` stages Swift packages from the locked Cargo SDK checkout
+and applies `sdk-watchos.patch` to the staged copies. It also adds Quant's
+purpose strings and app group to the generated metadata. The pinned CLI's
+stock `build` and `native build watchos` paths apply an app-specific xcconfig
+to both targets. Quant invokes the `WatchHost` Xcode scheme directly so the app
+and extension each use their target settings. The Xcode Rust build phase links
+a fresh archive at watchOS 10.0 for `arm64_32` devices or the Mac's simulator
+architecture.
+
+The package check validates both bundle identifiers, WidgetKit registration,
+the executables' architecture, platform and minimum OS, and the same settings
+for every object in the linked Rust archive. It also compares the packaged
+guest, runtime descriptor, capability descriptor, and assets with the staged
+inputs. Provisioning, signing, and launching are separate runtime gates.
 
 ## Verify the complication with synthetic data
 
@@ -66,14 +72,8 @@ xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library \
 rm -r "$test_dir"
 ```
 
-## Current build and runtime limits
+## Runtime and release gates
 
-- The pinned SDK CLI selects `aarch64-apple-watchos`, whose Rust minimum is
-  watchOS 26. The Xcode device build uses `arm64_32-apple-watchos` for the
-  stated watchOS 10 baseline. A native `arm64` device slice is still
-  unverified. The CLI also passes its app-specific xcconfig to all targets,
-  including the extension. Use the Xcode command above for the packaging
-  check.
 - The encrypted watch spool uses SQLCipher with Apple CommonCrypto.
 - The workspace pins `ring` at the [upstream change enabling AArch64 ILP32
   builds](https://github.com/briansmith/ring/pull/2804). Quant's pinned vault
@@ -85,15 +85,9 @@ rm -r "$test_dir"
   checks.
 - BLAKE3 1.8.8 supplies `constant_time_eq` 0.6.2, which
   [fixes the NEON comparison on AArch64 ILP32](https://github.com/cesarb/constant_time_eq/commit/487a6761f434c7e6a77720f111cdb30b56b4114d).
-- The arm64 simulator release app embeds the guest and WidgetKit extension.
-  Both executables declare watchOS Simulator 10.0. Check the package on a
-  supported runtime before claiming operating-system compatibility.
-- The presenter handles the text, buttons, and containers used by Quant's
-  wrist screen. WidgetKit controls the timing and lock-screen visibility of
-  complication updates.
-
-The extension can be built independently. A release candidate needs a linked
-app with the extension embedded under `PlugIns` and the guest, capability
-descriptor, and assets in the app bundle. Check the linked executables with
-`xcrun vtool -show-build` and inspect both Info.plists before running the
-device gates in the [deployment plan](../../docs/deployment-plan.md).
+- Runtime verification still requires launching on a supported simulator and
+  signing and installing on Apple Watch hardware, including a watchOS 10
+  device. Verify presenter interactions, permission and background behavior,
+  encrypted spool persistence and authenticated sync with a test vault.
+- Test WidgetKit refresh timing, lock-screen visibility, and real-device battery and thermal behavior before
+  distribution. See the [deployment plan](../../docs/deployment-plan.md#10-gates-for-future-product-web-and-mobile-releases).

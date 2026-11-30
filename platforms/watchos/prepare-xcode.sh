@@ -15,10 +15,10 @@ do
 done
 
 # Resolve the Swift sources from the same locked SDK checkout as the Rust host.
+metadata=$(cargo metadata --locked --format-version 1 --filter-platform arm64_32-apple-watchos)
 sdk_crates=$(
-    cargo metadata --locked --offline --format-version 1 --filter-platform arm64_32-apple-watchos |
-        jq -er '.packages[] | select(.name == "leptoskit_bridge_ffi")
-            | .manifest_path | sub("/leptoskit_bridge_ffi/Cargo.toml$"; "")'
+    printf '%s\n' "$metadata" | jq -er '.packages[] | select(.name == "leptoskit_bridge_ffi")
+        | .manifest_path | sub("/leptoskit_bridge_ffi/Cargo.toml$"; "")'
 )
 test -f "$sdk_crates/leptoskit_bridge_ffi/Package.swift"
 temp=$(mktemp -d "$generated/xcode.XXXXXX")
@@ -33,7 +33,7 @@ for package in leptoskit_bridge_ffi leptoskit_sensor leptoskit_plugin_battery \
 do
     rsync -r --exclude='.*' "$sdk_crates/$package" "$temp/swift-sdk/"
 done
-patch -d "$temp/swift-sdk" -p1 -F0 -s < "$host/sdk-watchos.patch"
+patch -d "$temp/swift-sdk" -p1 -F0 -s -f < "$host/sdk-watchos.patch"
 rsync -r --delete "$temp/swift-sdk/" "$generated/swift-sdk/"
 
 cp "$generated/Info.plist" "$temp/Quant-Info.plist"
@@ -53,9 +53,9 @@ if plutil -type CLKComplicationSupportedFamilies "$temp/Quant-Info.plist" >/dev/
 fi
 /usr/libexec/PlistBuddy -c "Merge $host/Complication.entitlements" "$temp/Quant.entitlements"
 
-printf 'MARKETING_VERSION = %s\nQUANT_WATCH_BUNDLE_ID = %s\n' \
-    "$(plutil -extract CFBundleShortVersionString raw "$temp/Quant-Info.plist")" \
-    "$(plutil -extract CFBundleIdentifier raw "$temp/Quant-Info.plist")" \
+version=$(plutil -extract CFBundleShortVersionString raw "$temp/Quant-Info.plist")
+bundle_id=$(plutil -extract CFBundleIdentifier raw "$temp/Quant-Info.plist")
+printf 'MARKETING_VERSION = %s\nQUANT_WATCH_BUNDLE_ID = %s\n' "$version" "$bundle_id" \
     > "$temp/Metadata.xcconfig"
 
 for file in Quant-Info.plist Quant.entitlements Metadata.xcconfig; do

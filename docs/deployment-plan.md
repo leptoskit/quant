@@ -20,7 +20,7 @@ resources and release artifacts remain destinations of this one application.
 | `android` | Debug APK of the phone app (collector incl. Health Connect, BLE, watch sync; optional Vault/Ask companion) | Development builds on the owner's own phone only ([guide](phone.md)). No release until the Android gates in section 10 pass. |
 | `ios` | Unsigned device build of the phone app (collector incl. HealthKit, BLE, WatchConnectivity; optional Vault/Ask companion) | Development builds in the simulator or on the owner's own iPhone only ([guide](phone.md)). No release until the iOS gates in section 10 pass. |
 | `wearos` | Debug Wear OS 3+ watch APK (`platforms/wearos`, incl. Pixel Watch & Samsung Galaxy Watch; built in CI) | Development builds only ([wearables guide](wearables.md)). No release until watch hardware, battery, thermal, and store gates in section 10 pass. |
-| `watchos` | Apple Watch app ([Xcode host](../platforms/watchos/README.md)) | Packaging work only. The app build still requires SDK watchOS support and a watch-compatible encrypted spool. |
+| `watchos` | Unsigned Apple Watch app with WidgetKit extension ([Xcode host](../platforms/watchos/README.md)) | Development packages. Distribution requires the signed-app and watch hardware gates in section 10. |
 | `harmonyos` / `harmonyos-watch` | Experimental HarmonyOS phone/tablet and Huawei Watch HAP (`platforms/harmonyos`) | Experimental development builds only ([wearables guide](wearables.md)). No release until HarmonyOS SDK/device gates in section 10 pass. |
 
 Deploy the landing site independently when ready. Prove the relay with a
@@ -50,7 +50,7 @@ claims are already present. Each affects only the destinations listed.
 | Desktop | Produce a distribution signature. The SDK build currently applies an ad-hoc signature; `--release` alone is insufficient. | Developer ID signature, required entitlements, notarization and Gatekeeper checks. |
 | Desktop | Verify capture consent for the executable that actually requests access. | Required purpose strings, permission denial/revocation tests, and approved capture from an installed build. The menu-bar host's current plist alone does not prove this. |
 | Desktop | Synchronize package/app versions and architecture support. | Workspace/config version, plist version/build number, CLI version and native architecture recorded together. |
-| Web/mobile | Complete the product web target (the only target marked `unavailable` in `leptoskit.toml`), clear the [watchOS build blockers](../platforms/watchos/README.md), and measure mobile and watch development builds. | A working target plus the acceptance evidence in section 10. |
+| Web/mobile | Complete the product web target (the only target marked `unavailable` in `leptoskit.toml`), verify [watchOS packaging](../platforms/watchos/README.md), and measure mobile and watch development builds. | A working target plus the acceptance evidence in section 10. |
 | Android and Wear OS | Confirm the SDK pin includes the foreground-service fix in https://github.com/leptoskit/leptoskit/pull/1027, which the pinned SDK already has. Before that fix, the Android app crashed about a second after launch on Android 14 and later because the SDK's background plugin restarted its foreground service without a service type (`InvalidForegroundServiceTypeException`), reproduced on Android 14 and Android 16 phones. | Before any Android or Wear OS build is handed to anyone, the app is seen to stay running on an Android 14 or later device with its collecting notification showing. |
 
 Do not label a target production-ready while its prerequisites remain open.
@@ -473,13 +473,22 @@ reconnect, or sustained resource growth beyond the measured release budget.
 Do not deploy unreleased web or mobile targets. Only `web` is marked
 `unavailable` in `leptoskit.toml`; `android`, `ios`, `wearos`, `watchos`,
 `harmonyos` and `harmonyos-watch` remain selectable for development.
-See the [watchOS host notes](../platforms/watchos/README.md) for the packaging commands and simulator verification.
+Run these package gates from a clean source export or checkout of the
+candidate, using the pinned CLI and the [watchOS host prerequisites](../platforms/watchos/README.md).
+
+```sh
+scripts/watchos-device.sh build simulator
+scripts/watchos-device.sh build device
+```
 
 Record the locked `ring` revision, BLAKE3 version and Rust build phase result
-for the `arm64_32` device archive. Check the archive's architecture and Mach-O
-deployment minimum and rerun the pinned vault TLS, authenticated relay and
-companion sync regressions when changing those dependencies. The full Xcode
-app build and device checks are also required for release.
+for the `arm64_32` device archive. Keep both package inspection results and
+checksums with the exact candidate SHA and Xcode, Rust and SDK versions.
+Rerun the pinned vault TLS, authenticated relay and companion sync regressions
+when changing those dependencies. If package inspection fails, retain the
+log, correct the inputs and rebuild from a fresh export before qualifying
+another package. A signed candidate must also pass the watch hardware checks
+below.
 
 A first release of each platform requires:
 
