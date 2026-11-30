@@ -1,5 +1,5 @@
-//! Run Chromium against the built guest, shipping gateway and a disposable
-//! daemon.
+//! Run Playwright against the built guest, shipping gateway and a disposable
+//! daemon. Chromium is the default. Set `QUANT_WEB_BROWSER=webkit` to opt in.
 
 #![cfg(unix)]
 
@@ -27,8 +27,8 @@ const RECORDS: u64 = 37;
 const WAIT: Duration = Duration::from_secs(15);
 
 #[tokio::test]
-#[ignore = "requires the built web and landing targets and Playwright Chromium"]
-async fn owner_console_in_chromium() {
+#[ignore = "requires the built web and landing targets and a Playwright browser"]
+async fn owner_console_in_browser() {
 	let root = Path::new(env!("CARGO_MANIFEST_DIR"))
 		.join("../..")
 		.canonicalize()
@@ -99,5 +99,5 @@ async fn owner_console_in_chromium() {
 		.status()
 		.await
 		.unwrap();
-	assert!(result.success(), "Chromium owner console checks failed");
+	assert!(result.success(), "owner console browser checks failed");
 }

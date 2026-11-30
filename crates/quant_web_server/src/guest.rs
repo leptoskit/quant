@@ -89,7 +89,8 @@ async fn boundary(host: String, request: Request, next: Next) -> Response {
 	for (name, value) in [
 		(header::CONTENT_SECURITY_POLICY, POLICY),
 		(header::CACHE_CONTROL, "no-store"),
-		(header::REFERRER_POLICY, "no-referrer"),
+		// `no-referrer` makes WebKit send a null Origin for same-origin POSTs.
+		(header::REFERRER_POLICY, "same-origin"),
 		(header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
 		(
 			HeaderName::from_static("cross-origin-resource-policy"),

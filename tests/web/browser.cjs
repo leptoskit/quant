@@ -2,7 +2,8 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { chromium } = require('playwright');
+const { setTimeout: delay } = require('node:timers/promises');
+const { chromium, webkit } = require('playwright');
 
 const {
   QUANT_WEB_URL: owner,
@@ -10,12 +11,13 @@ const {
   QUANT_TEST_PASSPHRASE: passphrase,
   QUANT_TEST_VAULT_ID: vaultId,
   QUANT_TEST_CAPTURED: records,
+  QUANT_WEB_BROWSER: engine = 'chromium',
   PLAYWRIGHT_CHROMIUM_EXECUTABLE: executablePath,
 } = process.env;
 
 const api = '/api/owner';
 const marker = { 'X-Quant-Web': '1' };
-const output = path.resolve(__dirname, '../../test-results');
+const output = path.resolve(__dirname, '../../test-results', engine === 'webkit' ? 'webkit' : '');
 
 async function signIn(page, password = passphrase) {
   const field = page.getByLabel('Vault passphrase');
@@ -39,6 +41,9 @@ async function checkSessionRequest(request, authenticated) {
   assert.equal(headers['x-quant-web'], '1');
   assert.equal('cookie' in headers, false, 'API requests omit cookies');
   assert.equal(Boolean(headers.authorization?.startsWith('Bearer ')), authenticated);
+  if (request.method() === 'POST') {
+    assert.equal(headers.origin, owner);
+  }
 }
 
 async function checkIsolation(context) {
@@ -71,10 +76,33 @@ async function checkIsolation(context) {
   await publicPage.close();
 }
 
+async function capture(page, name, timeout) {
+  if (engine === 'chromium') {
+    await page.screenshot({ path: path.join(output, `${name}.png`), timeout });
+    return;
+  }
+
+  // Playwright's WebKit screenshot inserts an inline stylesheet, which trips the CSP check.
+  const frame = Promise.withResolvers();
+  await page.screencast.start({ size: page.viewportSize(), onFrame: ({ data }) => frame.resolve(data) });
+  try {
+    const image = await Promise.race([frame.promise, delay(timeout ?? 3000, undefined, { ref: false })]);
+    assert(image, 'WebKit screencast produced no frame');
+    await fs.writeFile(path.join(output, `${name}.jpeg`), image);
+  } finally {
+    await page.screencast.stop();
+  }
+}
+
 async function run() {
   assert(owner && landing && passphrase && vaultId && records, 'run through the Rust browser test');
+  assert(engine === 'chromium' || engine === 'webkit', 'QUANT_WEB_BROWSER must be chromium or webkit');
   await fs.mkdir(output, { recursive: true });
-  const browser = await chromium.launch({ executablePath, timeout: 20000 });
+  const browserType = engine === 'webkit' ? webkit : chromium;
+  const browser = await browserType.launch({
+    executablePath: engine === 'chromium' ? executablePath : undefined,
+    timeout: 20000,
+  });
   let page;
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -99,15 +127,17 @@ async function run() {
     const headers = navigation.headers();
     assert.equal(headers['cache-control'], 'no-store');
     assert.equal(headers['cross-origin-resource-policy'], 'same-origin');
+    assert.equal(headers['referrer-policy'], 'same-origin');
     assert.equal(headers['x-content-type-options'], 'nosniff');
     const policy = headers['content-security-policy'];
     assert.match(policy, /script-src 'self' 'wasm-unsafe-eval'/);
     assert.doesNotMatch(policy, /'unsafe-inline'|'unsafe-eval'|https?:/);
     await page.getByLabel('Vault passphrase').waitFor();
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    await page.screenshot({ path: path.join(output, 'owner-sign-in-mobile.png') });
+    await capture(page, 'owner-sign-in-mobile');
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.screenshot({ path: path.join(output, 'owner-sign-in.png') });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await capture(page, 'owner-sign-in');
     assert.equal((await context.request.get(owner + api + '/status', { headers: marker })).status(), 401);
 
     await context.addCookies([{ name: 'routing_fixture', value: 'test', url: owner }]);
@@ -137,7 +167,7 @@ async function run() {
     await page.getByRole('heading', { name: 'Vault status' }).waitFor();
     await visible(page, vaultId);
     await visible(page, `Running · ${records} records`);
-    await page.screenshot({ path: path.join(output, 'owner-status.png') });
+    await capture(page, 'owner-status');
     assert.deepEqual((await context.cookies()).map(cookie => cookie.name), ['routing_fixture']);
     await context.clearCookies();
     assert.equal((await context.cookies()).length, 0);
@@ -196,9 +226,9 @@ async function run() {
     assert.equal(await page.evaluate(() => window.quantPolicyViolations), 0);
     assert.deepEqual(faults, []);
     assert.deepEqual(offOrigin, []);
-    console.log('PASS: real browser sign-in, throttling and recovery, daemon status, offline recovery, expiration, revocation, reload, and landing isolation');
+    console.log(`PASS (${engine} ${browser.version()}): real browser sign-in, throttling and recovery, daemon status, offline recovery, expiration, revocation, reload, and landing isolation`);
   } catch (error) {
-    await page?.screenshot({ path: path.join(output, 'owner-browser-failure.png'), timeout: 3000 }).catch(() => {});
+    if (page) await capture(page, 'owner-browser-failure', 3000).catch(() => {});
     throw error;
   } finally {
     await browser.close();
