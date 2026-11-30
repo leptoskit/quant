@@ -1,6 +1,8 @@
 package dev.leptoskit.quant.wearos
 
+import android.os.Build
 import androidx.wear.watchface.complications.data.ComplicationData
+import androidx.wear.watchface.complications.data.ComplicationDisplayPolicies
 import androidx.wear.watchface.complications.data.ComplicationType
 import androidx.wear.watchface.complications.data.PlainComplicationText
 import androidx.wear.watchface.complications.data.ShortTextComplicationData
@@ -34,6 +36,9 @@ class ComplicationDataSource : SuspendingComplicationDataSourceService() {
             .setTitle(PlainComplicationText.Builder("Quant").build())
 
         if (status != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                data.setDisplayPolicy(ComplicationDisplayPolicies.DO_NOT_SHOW_WHEN_DEVICE_LOCKED)
+            }
             data.setValidTimeRange(
                 TimeRange.between(
                     Instant.ofEpochMilli(status.observedAt),

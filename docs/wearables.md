@@ -55,7 +55,9 @@ outside backup and device transfer. Heart rate and steps stay in the app.
 The worker clears the cache when access or storage is unavailable. New
 requests on a locked watch show a generic prompt, and rendered status expires
 six minutes after the worker's last observation. Status changes request a
-refresh from Wear OS, which controls when the surfaces redraw.
+refresh from Wear OS, which controls when the surfaces redraw. On API 33
+and later, the complication also asks compatible watch faces to hide cached
+recording status while the device is locked.
 
 ## Vault streams and scopes
 

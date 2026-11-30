@@ -3,6 +3,7 @@ package dev.leptoskit.quant.wearos
 import android.app.Application
 import android.app.KeyguardManager
 import androidx.wear.protolayout.LayoutElementBuilders
+import androidx.wear.watchface.complications.data.ComplicationDisplayPolicies
 import androidx.wear.watchface.complications.data.ComplicationType
 import androidx.wear.watchface.complications.data.ShortTextComplicationData
 import java.io.File
@@ -68,6 +69,7 @@ class WatchStatusTest {
         assertEquals(value, badge(data, now))
 
         if (label != null) {
+            assertEquals(ComplicationDisplayPolicies.DO_NOT_SHOW_WHEN_DEVICE_LOCKED, data.displayPolicy)
             val validUntil = entries[1].validity!!.endMillis
             assertEquals(now + 6 * 60 * 1000, validUntil)
             assertEquals(Instant.ofEpochMilli(validUntil), data.validTimeRange.endDateTimeMillis)
