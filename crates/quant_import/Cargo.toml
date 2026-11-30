@@ -28,6 +28,9 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 uuid = { workspace = true }
 
+[target.'cfg(not(target_os = "watchos"))'.dependencies]
+rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
+
 [dev-dependencies]
 axum = { workspace = true }
 quant_crypto = { workspace = true }
