@@ -130,23 +130,10 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 impl Vault {
-	/// Create a vault in a new or empty directory, sealing a new key under
-	/// `passphrase`.
+	/// Create a vault under `passphrase` in a fresh directory or alongside
+	/// existing client profiles and service logs.
 	pub fn create(paths: VaultPaths, passphrase: &str, kdf: KdfParams) -> Result<Self> {
-		let occupied = match fs::read_dir(&paths.root) {
-			Ok(mut entries) => entries.next().transpose()?.is_some(),
-			Err(error) if error.kind() == ErrorKind::NotFound => false,
-			Err(error) => return Err(error.into()),
-		};
-
-		if occupied {
-			return Err(StoreError::Invalid(format!(
-				"vault directory {} already contains files. Choose an empty directory for a new \
-				 vault",
-				paths.root.display()
-			)));
-		}
-
+		check_new_vault_root(&paths.root)?;
 		let key = VaultKey::generate();
 		let manifest = Manifest {
 			format: 1,
@@ -283,6 +270,28 @@ impl Vault {
 	}
 }
 
+/// Client profiles and service logs may predate the first local vault.
+fn check_new_vault_root(root: &Path) -> Result<()> {
+	let entries = match fs::read_dir(root) {
+		Ok(entries) => entries,
+		Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+		Err(error) => return Err(error.into()),
+	};
+	for entry in entries {
+		let entry = entry?;
+		if !(matches!(entry.file_name().to_str(), Some("clients" | "logs"))
+			&& entry.file_type()?.is_dir())
+		{
+			return Err(StoreError::Invalid(format!(
+				"vault directory {} already contains files. Choose an empty directory for a new \
+				 vault",
+				root.display()
+			)));
+		}
+	}
+	Ok(())
+}
+
 #[cfg(test)]
 mod tests {
 	use std::sync::Barrier;
@@ -413,6 +422,23 @@ mod tests {
 			store.meta("test").unwrap().as_deref(),
 			Some("existing data")
 		);
+	}
+
+	#[test]
+	fn create_preserves_client_profiles_and_service_logs() {
+		let dir = tempfile::tempdir().unwrap();
+		let paths = VaultPaths::new(dir.path());
+		let identity = paths.root.join("clients/remote.identity.json");
+		let log = paths.root.join("logs/daemon.log");
+		fs::create_dir(paths.root.join("clients")).unwrap();
+		fs::create_dir(paths.root.join("logs")).unwrap();
+		fs::write(&identity, b"existing client profile").unwrap();
+		fs::write(&log, b"existing service log").unwrap();
+
+		drop(Vault::create(paths.clone(), PASS, KdfParams::INSECURE_FAST).unwrap());
+		Vault::unlock(paths, PASS).unwrap();
+		assert_eq!(fs::read(identity).unwrap(), b"existing client profile");
+		assert_eq!(fs::read(log).unwrap(), b"existing service log");
 	}
 
 	#[test]

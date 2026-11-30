@@ -440,6 +440,9 @@ audit chain before returning it to service.
 An interrupted `quant init` can leave files in the requested directory before
 publishing `vault.json`. Keep that directory for inspection. If the operation
 was creating a fresh vault, rerun `quant init` with a new or empty directory.
+The default vault directory may already contain Quant’s `clients/` and
+`logs/` directories. Initialization preserves both when creating the first
+local vault.
 
 ### Rollback decisions
 
