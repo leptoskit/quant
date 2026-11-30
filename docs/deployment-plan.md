@@ -503,6 +503,42 @@ device classes, migration behavior and a recovery strategy; mobile storefronts
 may require a replacement release rather than an immediate downgrade. Verify
 current platform/store requirements when that release is implemented.
 
+### HarmonyOS development HAPs
+
+Configure DevEco debug signing for the device. The helper uses `unzip`, `jq`,
+Java, `hdc`, and DevEco's `hap-sign-tool.jar`. Set `HAP_SIGN_TOOL_JAR` to the
+installed verifier's path or set `DEVECO_SDK_HOME` if the JAR is at
+`default/openharmony/toolchains/lib/hap-sign-tool.jar` under that SDK.
+
+```sh
+scripts/harmonyos-device.sh run  # harmonyos-watch by default
+QUANT_HARMONYOS_TARGET=harmonyos scripts/harmonyos-device.sh run
+QUANT_HARMONYOS_TARGET=harmonyos scripts/harmonyos-device.sh install /path/to/phone-tablet.hap
+```
+
+The pinned Leptoskit CLI assembles `entry@default` under `platforms/harmonyos`
+for both targets. `run` sets aside any previous signed output and requires a new
+`entry/build/default/outputs/default/entry-default-signed.hap` from its build.
+If the build or package verification fails, the helper restores the previous
+file.
+Both `run` and `install HAP` check the packaged `module.json` for the Quant
+entry module and the selected device types (`wearable` or `phone` and
+`tablet`) and require the official verifier to accept the signature before
+sending that copy to `hdc`. Explicit paths can be absolute or relative to
+the repository root. Set `QUANT_HDC_TARGET` to select a device.
+
+The helper serializes builds in each checkout. If a killed process leaves
+`.leptoskit/harmonyos-device.lock`, confirm no build is running. Move any
+`previous.hap` inside the lock directory to a separate path, then remove the
+empty lock directory. Run separate DevEco or Leptoskit builds sequentially
+in that checkout.
+
+Run `sh scripts/test-harmonyos-device.sh` to exercise package selection and
+installation gating with synthetic HAPs and a recording `hdc` mock.
+For release evidence, retain the SHA-256 and verifier result for a genuine
+signed HAP from each target, along with installation and launch results
+from the corresponding hardware.
+
 ### Phone, Vault, and Ask pilot verification and recovery
 
 - **Android 15 emulator evidence:** verified on unpublished integrated Quant
