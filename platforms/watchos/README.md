@@ -2,6 +2,8 @@
 
 `WatchHost.xcodeproj` packages Quant's native Wasm guest and its WidgetKit
 complication. The app target uses the SDK-generated Rust and Swift registrants.
+The SwiftUI presenter reads Quant's `WatchScreen` transactions from the guest
+thread and sends button presses back to the guest's existing action handlers.
 The complication target has its own bundle identifier and shares Quant's app
 group. It shows an empty state until the watch runtime publishes a reading.
 
@@ -19,9 +21,12 @@ xcodebuild -project platforms/watchos/WatchHost.xcodeproj -list
 The current CLI generates `bundle/app.wasm`, `bundle/runtime.json`,
 `capabilities.json`, both registrants, and Apple metadata before its Rust
 build fails. Once those files exist, `prepare-xcode.sh` can stage them for
-Xcode. It resolves the Swift packages from the locked Cargo SDK checkout and
-preserves the generated app identity, background modes, and HealthKit
-entitlement. Quant supplies its purpose strings and app group.
+Xcode. It stages Swift packages from the locked Cargo SDK checkout and applies
+`sdk-watchos.patch` to the staged copy. The patch excludes phone and desktop
+media and drawing APIs from the watch build, adds watchOS availability and
+location lifecycle checks, and lets the HealthKit callback encode samples
+off the main actor. Quant supplies its purpose strings and app group while
+preserving the generated app identity, background modes, and HealthKit entitlement.
 
 Run an unsigned device build with one architecture across the app, extension,
 and SDK Swift packages.
@@ -51,15 +56,8 @@ destination.
   cannot configure for watchOS, so the encrypted watch spool needs its own
   watch-compatible SQLCipher integration. The TLS dependency `ring` also
   assumes 64-bit pointers for AArch64 and fails to compile for `arm64_32`.
-- The SDK's `LeptosKitBridge` Swift package includes `AVCaptureSession`,
-  `PHLivePhotoView`, and `MKMapView`, which are unavailable to watchOS.
-  The wearable plugin also loses main-actor isolation in a HealthKit sample
-  conversion, and the location plugin needs watchOS implementations for
-  its foreground and application-state checks.
-- The SDK still needs a watch renderer that drives the Wasm guest and dispatches
-  render transactions, input, and native requests. Quant's shell prepares the
-  real guest and registers the plugins, then reports the missing renderer.
-  The complication also needs a producer for its shared readings.
+- The presenter handles the text, buttons, and containers used by Quant's
+  wrist screen. The complication still needs a producer for its shared readings.
 
 The extension can be built independently. A release candidate needs a linked
 app with the extension embedded under `PlugIns` and the guest, capability

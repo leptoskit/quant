@@ -21,10 +21,21 @@ sdk_crates=$(
             | .manifest_path | sub("/leptoskit_bridge_ffi/Cargo.toml$"; "")'
 )
 test -f "$sdk_crates/leptoskit_bridge_ffi/Package.swift"
-ln -sfn "$sdk_crates" "$generated/sdk-crates"
-
 temp=$(mktemp -d "$generated/xcode.XXXXXX")
 trap 'rm -rf "$temp"' EXIT
+
+# Stage watch-specific Swift fixes without modifying Cargo's shared SDK checkout.
+mkdir "$temp/swift-sdk"
+for package in leptoskit_bridge_ffi leptoskit_sensor leptoskit_plugin_battery \
+    leptoskit_plugin_ble leptoskit_plugin_health leptoskit_plugin_location \
+    leptoskit_plugin_pedometer leptoskit_plugin_secure_store leptoskit_plugin_sensors \
+    leptoskit_plugin_thermal leptoskit_plugin_watch_sync leptoskit_plugin_wearable
+do
+    rsync -r --exclude='.*' "$sdk_crates/$package" "$temp/swift-sdk/"
+done
+patch -d "$temp/swift-sdk" -p1 -F0 -s < "$host/sdk-watchos.patch"
+rsync -r --delete "$temp/swift-sdk/" "$generated/swift-sdk/"
+
 cp "$generated/Info.plist" "$temp/Quant-Info.plist"
 cp "$generated/WatchApp.entitlements" "$temp/Quant.entitlements"
 
