@@ -53,6 +53,13 @@ pub(crate) fn save(file: &Path, state: &impl Serialize) -> Result<(), ImportErro
 		.expect("checkpoints live in an import directory");
 	std::fs::create_dir_all(parent)?;
 	let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt as _;
+		// Keep owner access under a restrictive umask.
+		temp.as_file()
+			.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+	}
 	temp.write_all(&serde_json::to_vec_pretty(&Versioned { v2: state })?)?;
 	temp.as_file().sync_all()?;
 
@@ -162,8 +169,11 @@ mod tests {
 		}
 
 		let dir = tempfile::tempdir().unwrap();
+		// This fixture represents an existing, accessible import directory.
+		std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
 		let file = dir.path().join("checkpoint.json");
 		save(&file, &InspectStaging(&file)).unwrap();
+		assert!(Checkpoint::<String, String>::load(&file).unwrap().is_some());
 	}
 
 	#[cfg(unix)]
