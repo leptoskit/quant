@@ -29,6 +29,13 @@ const { chromium } = require('playwright');
     for (const endpoint of ['/healthz', '/readyz']) {
       assert.equal((await context.request.get(`${baseURL}${endpoint}`)).status(), 200);
     }
+    // The published API is a typed JSON server function, not the page shell.
+    const health = await context.request.get(`${baseURL}/api/health`);
+    assert.equal(health.status(), 200);
+    assert.match(health.headers()['content-type'], /^application\/json/);
+    assert.deepEqual(await health.json(), { ready: true });
+    // Registering the API must not turn every unknown path into a hit.
+    assert.equal((await context.request.get(`${baseURL}/api/not-a-function`)).status(), 404);
     await page.locator('html[data-hydrated="true"]').waitFor({ timeout: 30000 });
     await checkFrames();
     assert.equal(await page.locator('h1').count(), 1);
