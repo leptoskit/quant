@@ -87,3 +87,31 @@ scripts/watchos-device.sh
 scripts/harmonyos-device.sh doctor
 scripts/harmonyos-device.sh
 ```
+
+### HarmonyOS host source check
+
+Quant owns the shared `platforms/harmonyos/entry/src/main/module.json5` and
+its permission explanations. Leptoskit preserves the entry declaration,
+scaffolds the ArkTS launch handler and its resources, applies each target's
+`device-types`, and appends permission names missing from the manifest.
+The health, step-count, and Bluetooth explanations scope access to
+`EntryAbility` while the app is in use. [Huawei's permission declaration guide](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides-V13/declare-permissions-V13)
+
+From each of two separate clean copies of the same Quant revision, run the
+CLI built from that revision's Leptoskit pin. Both targets write to the same
+host path, so use one copy per target.
+
+```sh
+# Phone/tablet copy
+leptoskit --app-target harmonyos native prepare harmonyos
+node scripts/check-harmonyos-host.cjs harmonyos .
+
+# Watch copy
+leptoskit --app-target harmonyos-watch native prepare harmonyos
+node scripts/check-harmonyos-host.cjs harmonyos-watch .
+```
+
+The checker reads the generated launch handler, page profile, permissions,
+and ArkTS registrant. Both targets remain experimental. See the
+[HarmonyOS release gates](deployment-plan.md#10-gates-for-future-product-web-and-mobile-releases)
+for packaging and hardware verification.
