@@ -1,4 +1,6 @@
 use std::fs;
+use std::io::ErrorKind;
+use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -128,15 +130,23 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 impl Vault {
-	/// Create a vault at `paths`, sealing a new key under `passphrase`.
+	/// Create a vault in a new or empty directory, sealing a new key under
+	/// `passphrase`.
 	pub fn create(paths: VaultPaths, passphrase: &str, kdf: KdfParams) -> Result<Self> {
-		if paths.exists() {
+		let occupied = match fs::read_dir(&paths.root) {
+			Ok(mut entries) => entries.next().transpose()?.is_some(),
+			Err(error) if error.kind() == ErrorKind::NotFound => false,
+			Err(error) => return Err(error.into()),
+		};
+
+		if occupied {
 			return Err(StoreError::Invalid(format!(
-				"a vault already exists at {}",
+				"vault directory {} already contains files. Choose an empty directory for a new \
+				 vault",
 				paths.root.display()
 			)));
 		}
-		private_dir(&paths.root)?;
+
 		let key = VaultKey::generate();
 		let manifest = Manifest {
 			format: 1,
@@ -146,8 +156,25 @@ impl Vault {
 			key_fingerprint: key.fingerprint(),
 			device: DeviceId::new(),
 		};
-		write_private(&paths.manifest(), &serde_json::to_vec_pretty(&manifest)?)?;
-		Self::open_with(paths, manifest, key)
+		let contents = serde_json::to_vec_pretty(&manifest)?;
+		private_dir(&paths.root)?;
+		let store = Store::create_vault_db(&paths.db(), &key)?;
+		private_dir(&paths.media())?;
+
+		// Publish a complete manifest only after the database and media
+		// directory are ready.
+		let mut temp = tempfile::NamedTempFile::new_in(&paths.root)?;
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt;
+			temp.as_file()
+				.set_permissions(fs::Permissions::from_mode(0o600))?;
+		}
+		temp.write_all(&contents)?;
+		temp.persist_noclobber(paths.manifest())
+			.map_err(|error| error.error)?;
+
+		Ok(Self::from_parts(paths, manifest, key, store))
 	}
 
 	/// Read a vault's manifest.
@@ -177,16 +204,20 @@ impl Vault {
 	}
 
 	fn open_with(paths: VaultPaths, manifest: Manifest, key: VaultKey) -> Result<Self> {
+		let store = Store::open_vault_db(&paths.db(), &key)?;
 		private_dir(&paths.media())?;
-		let store = Store::open(&paths.db(), &key)?;
+		Ok(Self::from_parts(paths, manifest, key, store))
+	}
+
+	fn from_parts(paths: VaultPaths, manifest: Manifest, key: VaultKey, store: Store) -> Self {
 		let media = MediaStore::new(paths.media(), &key);
-		Ok(Self {
+		Self {
 			paths,
 			manifest,
 			store,
 			media,
 			key,
-		})
+		}
 	}
 
 	/// The vault key, for saving to the keychain.
@@ -254,6 +285,9 @@ impl Vault {
 
 #[cfg(test)]
 mod tests {
+	use std::sync::Barrier;
+	use std::thread;
+
 	use super::*;
 
 	const PASS: &str = "correct horse battery staple";
@@ -285,6 +319,151 @@ mod tests {
 				.permissions()
 				.mode();
 			assert_eq!(mode & 0o777, 0o700);
+		}
+	}
+
+	#[test]
+	fn incomplete_restore_fails_without_writes_and_recovers_with_the_original_database() {
+		let dir = tempfile::tempdir().unwrap();
+		let paths = VaultPaths::new(dir.path().join("vault"));
+		let vault = Vault::create(paths.clone(), PASS, KdfParams::INSECURE_FAST).unwrap();
+		vault.store.set_meta("test", "original data").unwrap();
+		let media = vault.put_media(b"sample", "text/plain", None).unwrap();
+		let key = vault.key().clone();
+		drop(vault);
+		let backup = VaultPaths::new(dir.path().join("backup"));
+		fs::rename(&paths.root, &backup.root).unwrap();
+		fs::create_dir(&paths.root).unwrap();
+		let manifest = fs::read(backup.manifest()).unwrap();
+		fs::write(paths.manifest(), &manifest).unwrap();
+
+		for replacement in [None, Some(Vec::new())] {
+			if let Some(bytes) = &replacement {
+				fs::write(paths.db(), bytes).unwrap();
+			}
+
+			for result in [
+				Vault::open(paths.clone(), key.clone()),
+				Vault::unlock(paths.clone(), PASS),
+			] {
+				assert!(
+					matches!(result, Err(StoreError::Invalid(message)) if message.contains("backup"))
+				);
+			}
+
+			assert_eq!(fs::read(paths.db()).ok(), replacement);
+			assert_eq!(fs::read(paths.manifest()).unwrap(), manifest);
+			assert_eq!(
+				fs::read_dir(&paths.root).unwrap().count(),
+				1 + usize::from(replacement.is_some())
+			);
+		}
+
+		let restored = VaultPaths::new(dir.path().join("restored"));
+		fs::rename(backup.root, &restored.root).unwrap();
+		let vault = Vault::unlock(restored, PASS).unwrap();
+		assert_eq!(
+			vault.store.meta("test").unwrap().as_deref(),
+			Some("original data")
+		);
+		assert_eq!(vault.get_media(&media.hash).unwrap(), b"sample");
+	}
+
+	#[test]
+	fn reopening_rejects_an_encrypted_database_without_a_schema() {
+		let dir = tempfile::tempdir().unwrap();
+		let paths = VaultPaths::new(dir.path());
+		let vault = Vault::create(paths.clone(), PASS, KdfParams::INSECURE_FAST).unwrap();
+		let key = vault.key().clone();
+		drop(vault);
+		fs::remove_file(paths.db()).unwrap();
+		let conn = rusqlite::Connection::open(paths.db()).unwrap();
+		conn.execute_batch(&format!(
+			"PRAGMA key = \"{}\"; PRAGMA user_version = 1;",
+			key.sqlcipher_pragma().as_str()
+		))
+		.unwrap();
+		drop(conn);
+
+		let bytes = fs::read(paths.db()).unwrap();
+		assert!(!bytes.is_empty());
+		assert!(matches!(
+			Vault::open(paths.clone(), key),
+			Err(StoreError::Invalid(_))
+		));
+		assert_eq!(fs::read(paths.db()).unwrap(), bytes);
+	}
+
+	#[test]
+	fn create_refuses_an_existing_database_without_a_manifest() {
+		let dir = tempfile::tempdir().unwrap();
+		let paths = VaultPaths::new(dir.path());
+		let key = VaultKey::generate();
+		let store = Store::open(&paths.db(), &key).unwrap();
+		store.set_meta("test", "existing data").unwrap();
+		drop(store);
+		let bytes = fs::read(paths.db()).unwrap();
+
+		assert!(Vault::create(paths.clone(), PASS, KdfParams::INSECURE_FAST).is_err());
+		assert!(!paths.manifest().exists());
+		assert!(!paths.media().exists());
+		assert_eq!(fs::read(paths.db()).unwrap(), bytes);
+		let store = Store::open(&paths.db(), &key).unwrap();
+		assert_eq!(
+			store.meta("test").unwrap().as_deref(),
+			Some("existing data")
+		);
+	}
+
+	#[test]
+	fn create_refuses_an_orphaned_database_sidecar() {
+		let dir = tempfile::tempdir().unwrap();
+		let paths = VaultPaths::new(dir.path());
+		let wal = paths.root.join("quant.db-wal");
+		fs::write(&wal, b"partial restore").unwrap();
+
+		assert!(Vault::create(paths.clone(), PASS, KdfParams::INSECURE_FAST).is_err());
+		assert!(!paths.manifest().exists());
+		assert!(!paths.db().exists());
+		assert_eq!(fs::read(wal).unwrap(), b"partial restore");
+	}
+
+	#[test]
+	fn competing_creates_leave_one_owner_in_new_and_existing_empty_directories() {
+		const OTHER_PASS: &str = "a competing owner passphrase";
+		let dir = tempfile::tempdir().unwrap();
+
+		for name in ["new", "empty"] {
+			let paths = VaultPaths::new(dir.path().join(name));
+			if name == "empty" {
+				fs::create_dir(&paths.root).unwrap();
+			}
+			let start = Barrier::new(2);
+			let create = |passphrase| {
+				start.wait();
+				Vault::create(paths.clone(), passphrase, KdfParams::INSECURE_FAST)
+			};
+			let (first, second) = thread::scope(|scope| {
+				let first = scope.spawn(|| create(PASS));
+				let second = scope.spawn(|| create(OTHER_PASS));
+				(first.join().unwrap(), second.join().unwrap())
+			});
+			let (vault, winner, loser) = match (first, second) {
+				(Ok(vault), Err(_)) => (vault, PASS, OTHER_PASS),
+				(Err(_), Ok(vault)) => (vault, OTHER_PASS, PASS),
+				_ => panic!("expected exactly one owner for the {name} directory"),
+			};
+			let id = vault.manifest.vault_id.clone();
+			vault.store.set_meta("test", winner).unwrap();
+			drop(vault);
+
+			assert!(Vault::unlock(paths.clone(), loser).is_err());
+			let reopened = Vault::unlock(paths, winner).unwrap();
+			assert_eq!(reopened.manifest.vault_id, id);
+			assert_eq!(
+				reopened.store.meta("test").unwrap().as_deref(),
+				Some(winner)
+			);
 		}
 	}
 
