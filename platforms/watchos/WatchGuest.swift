@@ -2,6 +2,7 @@ import CLeptosKitBridge
 import Foundation
 import LeptosKitBridge
 import SwiftUI
+import WidgetKit
 
 /// Owns a single app for the watch scene. Wasm and layout run on the SDK guest thread.
 @MainActor
@@ -17,6 +18,7 @@ final class WatchGuest: ObservableObject {
     private var guest: OpaquePointer?
     private var lastSize: CGSize?
     private let requests = NativeRequestExecutor()
+    private let complication = WatchComplicationPlugin()
     private var presentation = WatchPresentation()
 
     isolated deinit {
@@ -102,6 +104,7 @@ final class WatchGuest: ObservableObject {
         self.app = app
         guard let bridge = lk_app_plugins(raw) else { throw PluginError.native }
         try GeneratedWatchPlugins.register(dispatcher: requests.dispatcher, bridge: bridge)
+        try requests.dispatcher.register(complication, on: bridge)
 
         guard lk_app_enable_timers(raw) == 0 else {
             throw NativeAppError(message: Self.message(lk_app_error(raw), fallback: "Cannot enable watch timers."))
@@ -238,6 +241,7 @@ final class WatchGuest: ObservableObject {
 
     private func fail(_ error: Error) {
         NativeLog.error(NativeLog.bridge, "The watch guest failed", error)
+        try? complication.publisher.publish(nil)
         close()
         phase = .failed(error.localizedDescription)
     }
@@ -254,6 +258,25 @@ final class WatchGuest: ObservableObject {
 
         app?.beginClose()
         app = nil
+    }
+}
+
+private struct WatchComplicationPlugin: NativePlugin {
+    let name = "quant-watch-complication"
+    let methods: [UInt32] = [1]
+    let publisher = ComplicationPublisher(store: ComplicationStore()) {
+        WidgetCenter.shared.reloadTimelines(ofKind: ComplicationSnapshot.kind)
+    }
+
+    func invoke(method _: UInt32, payload: NativeBuffer) async throws -> Data {
+        do {
+            try payload.withUnsafeBytes { try publisher.publish(payload: Data($0)) }
+        } catch is DecodingError {
+            throw PluginError.invalidArgument
+        } catch {
+            throw PluginError.native
+        }
+        return Data()
     }
 }
 

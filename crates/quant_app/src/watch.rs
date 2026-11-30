@@ -36,6 +36,9 @@ use crate::phone::Grant;
 use crate::phone::State;
 use crate::phone::Step;
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "watchos")))]
+pub(crate) mod complication;
+
 /// All streams Quant collects on watches that expose them.
 pub const QUANT_WATCH_STREAMS: [WearableStream; 22] = [
 	WearableStream::HeartRate,

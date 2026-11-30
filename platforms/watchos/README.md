@@ -5,7 +5,9 @@ complication. The app target uses the SDK-generated Rust and Swift registrants.
 The SwiftUI presenter reads Quant's `WatchScreen` transactions from the guest
 thread and sends button presses back to the guest's existing action handlers.
 The complication target has its own bundle identifier and shares Quant's app
-group. It shows an empty state until the watch runtime publishes a reading.
+group. Its projection is limited to one heart rate and its sample time. It
+shows an empty state until a paired, recording guest with sensor authorization
+receives a recent reading. The value expires five minutes after the sample.
 
 ## Prepare and inspect the host
 
@@ -44,6 +46,26 @@ uses its static archive and native linker flags. For an extension-only check,
 replace `-scheme WatchHost` with `-target QuantComplication` and omit the
 destination.
 
+## Verify the complication with synthetic data
+
+Build and run the watch guest against a temporary vault and synthetic wearable
+plugin, then run the app-group publisher and WidgetKit provider against a
+temporary directory on macOS.
+
+```sh
+cargo build --locked -p quant_app --features watchos --target wasm32-unknown-unknown --release
+QUANT_WATCH_TEST_WASM="$PWD/target/wasm32-unknown-unknown/release/quant_app.wasm" \
+  cargo test --locked -p quant_phone --features watch --test wearable -- \
+  --ignored watch_guest_publishes_a_live_sample_and_clears_on_pause
+
+test_dir=$(mktemp -d)
+xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library \
+  platforms/watchos/ComplicationSnapshot.swift platforms/watchos/ComplicationWidget.swift \
+  platforms/watchos/tests/ComplicationTests.swift -o "$test_dir/complication-tests"
+"$test_dir/complication-tests"
+rm -r "$test_dir"
+```
+
 ## Current build and runtime limits
 
 - The pinned SDK CLI selects `aarch64-apple-watchos`, whose Rust minimum is
@@ -66,8 +88,9 @@ destination.
 - The arm64 simulator release app embeds the guest and WidgetKit extension.
   Both executables declare watchOS Simulator 10.0. Check the package on a
   supported runtime before claiming operating-system compatibility.
-- The presenter supports the controls used by Quant's wrist screen. The
-  complication also needs a producer for its shared readings.
+- The presenter handles the text, buttons, and containers used by Quant's
+  wrist screen. WidgetKit controls the timing and lock-screen visibility of
+  complication updates.
 
 The extension can be built independently. A release candidate needs a linked
 app with the extension embedded under `PlugIns` and the guest, capability

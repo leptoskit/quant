@@ -261,6 +261,10 @@ pub struct Snapshot {
 	/// Latest observed heart rate in BPM (for glanceable watch surfaces).
 	#[serde(default)]
 	pub latest_heart_rate_bpm: Option<u16>,
+	/// Unix milliseconds of the displayed local heart rate reading, when
+	/// available.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub latest_heart_rate_time_ms: Option<i64>,
 	/// Cumulative steps observed in the current session/day.
 	#[serde(default)]
 	pub steps_today: Option<u64>,

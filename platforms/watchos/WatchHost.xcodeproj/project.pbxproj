@@ -6,6 +6,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		000000000000000000000063 /* ComplicationSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000062 /* ComplicationSnapshot.swift */; };
+		000000000000000000000064 /* ComplicationSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000062 /* ComplicationSnapshot.swift */; };
 		000000000000000000000001 /* WatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000002 /* WatchApp.swift */; };
 		000000000000000000000003 /* GeneratedPlugins.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000004 /* GeneratedPlugins.swift */; };
 		000000000000000000000005 /* ComplicationWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000006 /* ComplicationWidget.swift */; };
@@ -58,6 +60,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		000000000000000000000062 /* ComplicationSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComplicationSnapshot.swift; sourceTree = "<group>"; };
 		000000000000000000000002 /* WatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WatchApp.swift"; sourceTree = "<group>"; };
 		000000000000000000000006 /* ComplicationWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ComplicationWidget.swift"; sourceTree = "<group>"; };
 		000000000000000000000029 /* WatchCommon.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "WatchCommon.xcconfig"; sourceTree = "<group>"; };
@@ -118,6 +121,7 @@
 				00000000000000000000005E /* NativeRustAsync.swift */,
 				000000000000000000000060 /* NativeRustWorker.swift */,
 				000000000000000000000006 /* ComplicationWidget.swift */,
+				000000000000000000000062 /* ComplicationSnapshot.swift */,
 				000000000000000000000029 /* WatchCommon.xcconfig */,
 				00000000000000000000002A /* WatchApp.xcconfig */,
 				00000000000000000000002B /* Complication.xcconfig */,
@@ -247,6 +251,7 @@
 				000000000000000000000001 /* WatchApp.swift in Sources */,
 				000000000000000000000003 /* GeneratedPlugins.swift in Sources */,
 				000000000000000000000051 /* WatchGuest.swift in Sources */,
+				000000000000000000000063 /* ComplicationSnapshot.swift in Sources */,
 				000000000000000000000053 /* WatchPresentation.swift in Sources */,
 				000000000000000000000055 /* BinaryTransaction.swift in Sources */,
 				000000000000000000000057 /* RenderTransaction.swift in Sources */,
@@ -261,7 +266,10 @@
 		000000000000000000000039 /* Complication Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (000000000000000000000005 /* ComplicationWidget.swift in Sources */, );
+			files = (
+				000000000000000000000005 /* ComplicationWidget.swift in Sources */,
+				000000000000000000000064 /* ComplicationSnapshot.swift in Sources */,
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
