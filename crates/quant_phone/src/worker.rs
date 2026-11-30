@@ -259,7 +259,9 @@ impl Shared {
 		self.wake();
 	}
 
-	fn update(&self, mut next: Snapshot) {
+	/// Publish the snapshot and its replies under one lock so a reader that
+	/// takes a reply can also read the state produced by the job.
+	fn publish(&self, mut next: Snapshot, answers: Vec<(u64, Reply)>) {
 		#[cfg(any(test, all(target_os = "android", feature = "watch")))]
 		if let Some(status) = &self.wear_status {
 			status
@@ -268,7 +270,7 @@ impl Shared {
 				.publish(&next, Timestamp::now());
 		}
 
-		let changed = {
+		let should_wake = {
 			let mut inner = self.lock();
 			next.version = inner.snapshot.version;
 			let changed = next != inner.snapshot;
@@ -276,16 +278,11 @@ impl Shared {
 				next.version += 1;
 				inner.snapshot = next;
 			}
-			changed
+			let answered = !answers.is_empty();
+			inner.replies.extend(answers);
+			changed || answered
 		};
-		if changed {
-			self.wake();
-		}
-	}
-
-	fn finish(&self, ticket: Option<u64>, reply: Reply) {
-		if let Some(ticket) = ticket {
-			self.lock().replies.push((ticket, reply));
+		if should_wake {
 			self.wake();
 		}
 	}
@@ -308,10 +305,13 @@ pub fn spawn(
 			match runtime {
 				Ok(runtime) => runtime.block_on(run(config, Arc::clone(&shared), receiver)),
 				Err(error) => {
-					shared.update(Snapshot {
-						headline: format!("Quant could not start: {error}"),
-						..Snapshot::default()
-					});
+					shared.publish(
+						Snapshot {
+							headline: format!("Quant could not start: {error}"),
+							..Snapshot::default()
+						},
+						Vec::new(),
+					);
 				}
 			}
 			shared.stop();
@@ -326,12 +326,13 @@ const BOOT_STEPS_SAVE_INTERVAL: Duration = Duration::from_secs(30);
 
 async fn run(config: Config, shared: Arc<Shared>, mut jobs: mpsc::UnboundedReceiver<Request>) {
 	let mut worker = Worker::new(config, shared);
-	worker.publish();
+	worker.publish(Vec::new());
 	worker.check_link().await;
-	worker.publish();
+	worker.publish(Vec::new());
 	while let Some(request) = jobs.recv().await {
+		let mut answers = Vec::new();
 		let is_reading = matches!(request.job, Job::Reading(_));
-		worker.handle_without_publish(request).await;
+		answers.extend(worker.handle(request).await);
 		if is_reading {
 			// Coalesce bursts of already-queued plugin readings before
 			// rebuilding and publishing the UI snapshot once.
@@ -340,7 +341,7 @@ async fn run(config: Config, shared: Arc<Shared>, mut jobs: mpsc::UnboundedRecei
 				match jobs.try_recv() {
 					Ok(next) => {
 						let keep_going = matches!(next.job, Job::Reading(_));
-						worker.handle_without_publish(next).await;
+						answers.extend(worker.handle(next).await);
 						coalesced += 1;
 						if !keep_going {
 							break;
@@ -350,7 +351,7 @@ async fn run(config: Config, shared: Arc<Shared>, mut jobs: mpsc::UnboundedRecei
 				}
 			}
 		}
-		worker.publish();
+		worker.publish(answers);
 	}
 	worker.flush_deferred_save();
 }
@@ -515,7 +516,8 @@ impl Worker {
 		worker
 	}
 
-	async fn handle_without_publish(&mut self, request: Request) {
+	/// Run a job and return its reply for publication with the snapshot.
+	async fn handle(&mut self, request: Request) -> Option<(u64, Reply)> {
 		let Request { job, ticket } = request;
 		let reply = match job {
 			Job::Reading(frame) => {
@@ -537,7 +539,7 @@ impl Worker {
 				}
 			}
 		};
-		self.shared.finish(ticket, reply);
+		ticket.map(|ticket| (ticket, reply))
 	}
 
 	async fn command(&mut self, command: Command) -> Result<Option<ReplyData>, String> {
@@ -2200,7 +2202,7 @@ impl Worker {
 		));
 	}
 
-	fn publish(&mut self) {
+	fn publish(&mut self, answers: Vec<(u64, Reply)>) {
 		let now = Timestamp::now();
 		if self
 			.notice
@@ -2236,7 +2238,7 @@ impl Worker {
 			Link::Pending { code } => Some(words::approve_for(code, self.config.scopes())),
 			_ => None,
 		};
-		self.shared.update(Snapshot {
+		let snapshot = Snapshot {
 			version: 0,
 			headline: words::headline(&self.link, &self.storage, self.saved.collecting, waiting),
 			link: self.link.clone(),
@@ -2261,7 +2263,8 @@ impl Worker {
 			ble_devices: self.ble_devices.clone(),
 			battery_percent: self.power.battery_percent(),
 			device_id: Some(self.saved.device.0.to_string()),
-		});
+		};
+		self.shared.publish(snapshot, answers);
 	}
 }
 
@@ -2539,7 +2542,7 @@ mod tests {
 			Config::for_app(data.path().to_path_buf()),
 			Arc::new(Shared::with_wear_status(cache.path())),
 		);
-		worker.publish();
+		worker.publish(Vec::new());
 		assert!(!status.exists());
 
 		worker.link = Link::Ready;
@@ -2548,7 +2551,7 @@ mod tests {
 		worker.steps_today = 12_345;
 		for (collecting, state) in [(true, "recording"), (false, "paused")] {
 			worker.saved.collecting = collecting;
-			worker.publish();
+			worker.publish(Vec::new());
 			let bytes = std::fs::read_to_string(&status).unwrap();
 			let (wire, millis) = bytes.split_once(' ').unwrap();
 			assert_eq!(wire, state);
@@ -2560,14 +2563,14 @@ mod tests {
 		}
 
 		worker.forget().unwrap();
-		worker.publish();
+		worker.publish(Vec::new());
 		assert!(!status.exists());
 
 		worker.link = Link::Ready;
-		worker.publish();
+		worker.publish(Vec::new());
 		assert!(status.exists());
 		worker.storage = Storage::Locked;
-		worker.publish();
+		worker.publish(Vec::new());
 		assert!(!status.exists());
 	}
 
@@ -2620,5 +2623,97 @@ mod tests {
 		assert!(pause.over());
 		pause.rest();
 		assert!(!pause.over());
+	}
+
+	#[test]
+	fn an_answer_is_only_seen_once_its_snapshot_is_published() {
+		use std::sync::Weak;
+		use std::sync::mpsc;
+		use std::task::Wake;
+
+		/// Records what each wake observes: the published storage state and
+		/// the tickets waiting to be read.
+		struct Recorder {
+			shared: Weak<Shared>,
+			seen: mpsc::Sender<(Storage, Vec<u64>)>,
+		}
+
+		impl Wake for Recorder {
+			fn wake(self: Arc<Self>) {
+				self.wake_by_ref();
+			}
+
+			fn wake_by_ref(self: &Arc<Self>) {
+				let Some(shared) = self.shared.upgrade() else {
+					return;
+				};
+				let inner = shared.lock();
+				let _ = self.seen.send((
+					inner.snapshot.storage.clone(),
+					inner.replies.iter().map(|(ticket, _)| *ticket).collect(),
+				));
+			}
+		}
+
+		/// Return the storage state at the first wake that exposes `ticket`.
+		fn storage_at_reply(seen: &mpsc::Receiver<(Storage, Vec<u64>)>, ticket: u64) -> Storage {
+			loop {
+				let (storage, tickets) = seen
+					.recv_timeout(Duration::from_secs(10))
+					.expect("the worker never answered");
+				if tickets.contains(&ticket) {
+					return storage;
+				}
+			}
+		}
+
+		let dir = tempfile::tempdir().unwrap();
+		let shared = Arc::new(Shared::default());
+		let (sent, seen) = mpsc::channel();
+		let recorder = Arc::new(Recorder {
+			shared: Arc::downgrade(&shared),
+			seen: sent,
+		});
+		shared.set_waker(&Waker::from(recorder));
+		let config = Config {
+			data: dir.path().join("data"),
+			name: "Phone".to_owned(),
+			tz: TimeZone::UTC,
+			is_watch: false,
+		};
+		let (jobs, thread) = spawn(config, Arc::clone(&shared)).unwrap();
+
+		jobs.send(Request {
+			job: Job::Command(Command::NewStorageKey),
+			ticket: Some(1),
+		})
+		.unwrap();
+		storage_at_reply(&seen, 1);
+		let key = shared
+			.take_replies()
+			.into_iter()
+			.find_map(|(ticket, reply)| {
+				match reply.data {
+					Some(ReplyData::StorageKey { key }) if ticket == 1 => Some(key),
+					_ => None,
+				}
+			})
+			.expect("the storage key reply");
+
+		jobs.send(Request {
+			job: Job::Command(Command::OpenStorage { key, fresh: true }),
+			ticket: Some(2),
+		})
+		.unwrap();
+		let storage = storage_at_reply(&seen, 2);
+
+		drop(jobs);
+		thread.join().unwrap();
+
+		assert_eq!(
+			storage,
+			Storage::Open,
+			"the answer was visible before the snapshot that reported it"
+		);
 	}
 }
