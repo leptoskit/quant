@@ -22,7 +22,6 @@ use crate::DERIVED_DEVICE;
 use crate::daily::day_range;
 use crate::daily::is_asleep_stage;
 use crate::daily::night_range;
-use crate::daily::resting_heart_rate;
 use crate::stable_id;
 
 /// A finding is not stated with fewer points than this.
@@ -34,6 +33,9 @@ const WINDOW_WEEKS: i64 = 4;
 
 /// The minutes a focus span must reach to count as a focus stretch.
 const FOCUS_MINUTES: f64 = 25.0;
+
+/// Cap for bulk record loads over a 5-week window.
+const BULK_RECORD_LIMIT: usize = 200_000;
 
 fn stream(name: &str) -> StreamId {
 	name.parse().expect("built-in stream")
@@ -92,87 +94,9 @@ fn average(values: &[f64]) -> (f64, usize) {
 	}
 }
 
-/// The sleep total of each night ending on a day in the week starting
-/// `monday`: `None` where no sleep was recorded at all.
-fn sleep_nights(
-	store: &Store,
-	monday: Date,
-	tz: &TimeZone,
-) -> Result<Vec<Option<f64>>, StoreError> {
-	let mut nights = Vec::new();
-	let mut date = monday;
-	for _ in 0..7 {
-		nights.push(sleep_night(store, date, tz)?);
-		date = date
-			.tomorrow()
-			.map_err(|e| StoreError::Invalid(e.to_string()))?;
-	}
-	Ok(nights)
-}
-
-/// The sleep total of the night ending on `date`, if any sleep was
-/// recorded.
-fn sleep_night(store: &Store, date: Date, tz: &TimeZone) -> Result<Option<f64>, StoreError> {
-	let night = night_range(day_range(date, tz)?);
-	let stages = grouped(store, "health.sleep", night, "stage")?;
-	let asleep: f64 = stages
-		.iter()
-		.filter(|(stage, _)| is_asleep_stage(stage))
-		.map(|(_, seconds)| seconds)
-		.sum();
-	Ok((asleep > 0.0).then_some(asleep))
-}
-
-/// The steps walked on `date`, or `None` where none were captured.
-fn steps_on(store: &Store, date: Date, tz: &TimeZone) -> Result<Option<f64>, StoreError> {
-	let range = day_range(date, tz)?;
-	let buckets = store.series_summary(&stream("health.steps"), range, range.duration())?;
-	let seen = buckets.iter().any(|b| b.channels.contains_key("steps"));
-	Ok(seen.then(|| {
-		buckets
-			.iter()
-			.filter_map(|b| b.channels.get("steps"))
-			.map(|s| s.sum)
-			.sum()
-	}))
-}
-
-/// The steps walked on each day of the week starting `monday`: `None` where
-/// no steps were captured.
-fn steps_days(store: &Store, monday: Date, tz: &TimeZone) -> Result<Vec<Option<f64>>, StoreError> {
-	let mut days = Vec::new();
-	let mut date = monday;
-	for _ in 0..7 {
-		days.push(steps_on(store, date, tz)?);
-		date = date
-			.tomorrow()
-			.map_err(|e| StoreError::Invalid(e.to_string()))?;
-	}
-	Ok(days)
-}
-
-/// The resting heart rate of each day of the week starting `monday`: `None`
-/// where no heart rate was captured.
-fn resting_days(
-	store: &Store,
-	monday: Date,
-	tz: &TimeZone,
-) -> Result<Vec<Option<f64>>, StoreError> {
-	let mut days = Vec::new();
-	let mut date = monday;
-	for _ in 0..7 {
-		days.push(resting_heart_rate(store, day_range(date, tz)?)?);
-		date = date
-			.tomorrow()
-			.map_err(|e| StoreError::Invalid(e.to_string()))?;
-	}
-	Ok(days)
-}
-
 /// Whether the night ending on `date` saw screen use after 23:00 (until
 /// 02:00, the small hours).
-fn late_screen(store: &Store, date: Date, tz: &TimeZone) -> Result<bool, StoreError> {
-	let day = day_range(date, tz)?;
+fn late_screen_for_day(store: &Store, day: TimeRange) -> Result<bool, StoreError> {
 	let window = TimeRange::new(
 		day.start + SignedDuration::from_hours(23),
 		day.start + SignedDuration::from_hours(26),
@@ -204,50 +128,33 @@ fn pearson(pairs: &[(f64, f64)]) -> Option<f64> {
 	}
 }
 
-/// Focus spans of at least [`FOCUS_MINUTES`] minutes within `range`, as
-/// `(start, seconds)`.
-fn focus_spans(store: &Store, range: TimeRange) -> Result<Vec<(Timestamp, f64)>, StoreError> {
-	let spans = store.records(&RecordQuery::new(
-		Selector::stream(stream("apps.focus")),
-		range,
-	))?;
-	Ok(spans
-		.into_iter()
-		.filter_map(|record| {
-			let seconds = record.end?.duration_since(record.start).as_secs_f64();
-			(seconds >= FOCUS_MINUTES * 60.0).then_some((record.start, seconds))
-		})
-		.collect())
+/// Clipped overlap seconds of `[a_start, a_end]` against `[b.start, b.end)`.
+fn overlap_seconds(a_start: Timestamp, a_end: Timestamp, b: TimeRange) -> f64 {
+	let lo = a_start.max(b.start);
+	let hi = a_end.min(b.end);
+	if hi > lo {
+		hi.duration_since(lo).as_secs_f64()
+	} else {
+		0.0
+	}
 }
 
-/// The minutes of focus per local hour over the five-week window ending
-/// with the week starting `monday`, best hours first.
-fn focus_by_hour(
-	store: &Store,
-	monday: Date,
-	tz: &TimeZone,
-) -> Result<Vec<(u8, f64, usize)>, StoreError> {
-	let start = monday - SignedDuration::from_hours(24 * 7 * WINDOW_WEEKS);
-	let window = TimeRange::new(day_range(start, tz)?.start, week_range(monday, tz)?.end)
-		.map_err(|e| StoreError::Invalid(e.to_string()))?;
-	let spans = focus_spans(store, window)?;
-	let mut hours: BTreeMap<u8, f64> = BTreeMap::new();
-	for (start, seconds) in &spans {
-		let hour = u8::try_from(start.to_zoned(tz.clone()).hour()).unwrap_or_default();
-		*hours.entry(hour).or_insert(0.0) += seconds / 60.0;
+/// Compute resting HR (mean of lowest 10% of minute means) from a day's minute
+/// means.
+fn resting_from_means(means: &mut [f64]) -> Option<f64> {
+	if means.is_empty() {
+		return None;
 	}
-	let mut ranked: Vec<(u8, f64, usize)> = hours
-		.into_iter()
-		.map(|(hour, minutes)| (hour, minutes, spans.len()))
-		.collect();
-	ranked.sort_by(|(_, a, _), (_, b, _)| b.total_cmp(a));
-	Ok(ranked)
+	means.sort_by(f64::total_cmp);
+	let lowest = &means[..means.len().div_ceil(10)];
+	Some(lowest.iter().sum::<f64>() / lowest.len() as f64)
 }
 
 /// Summarise the week starting `monday` (in `tz`) into a `memory.weekly`
 /// record, or `None` when nothing is reportable. Findings state their
 /// numbers and how many days they rest on, and stay silent below
 /// [`MIN_POINTS`] data points.
+#[allow(clippy::too_many_lines)]
 pub fn summarize_week(
 	store: &Store,
 	monday: Date,
@@ -259,10 +166,60 @@ pub fn summarize_week(
 	let mut data = serde_json::Map::new();
 	data.insert("date".into(), monday.to_string().into());
 
+	// Precompute the 36 local days: index 0 is `window_start - 1d` (needed for
+	// prior-day steps on the first day of the 5-week correlation), indices
+	// 1..=35 are the 5-week window (`window_start .. monday + 7d`), indices
+	// 22..=28 are the previous week, and indices 29..=35 are this week.
+	let window_start = monday - SignedDuration::from_hours(24 * 7 * WINDOW_WEEKS);
+	let first_date = window_start
+		.yesterday()
+		.map_err(|e| StoreError::Invalid(e.to_string()))?;
+	let mut day_ranges: Vec<TimeRange> = Vec::with_capacity(36);
+	let mut cursor = first_date;
+	for _ in 0..36 {
+		day_ranges.push(day_range(cursor, tz)?);
+		cursor = cursor
+			.tomorrow()
+			.map_err(|e| StoreError::Invalid(e.to_string()))?;
+	}
+	let five_week_range = TimeRange::new(day_ranges[1].start, range.end)
+		.map_err(|e| StoreError::Invalid(e.to_string()))?;
+
+	// 1. Bulk-load all sleep spans over the 5-week night range (1 query vs 49).
+	let nights: Vec<TimeRange> = day_ranges.iter().map(|&d| night_range(d)).collect();
+	let sleep_span = TimeRange::new(nights[1].start, nights[35].end)
+		.map_err(|e| StoreError::Invalid(e.to_string()))?;
+	let mut sleep_totals = [0.0f64; 36];
+	for record in store.records(
+		&RecordQuery::new(Selector::stream(stream("health.sleep")), sleep_span)
+			.limit(BULK_RECORD_LIMIT),
+	)? {
+		let Some(stage) = record.data.get("stage").and_then(serde_json::Value::as_str) else {
+			continue;
+		};
+		if !is_asleep_stage(stage) {
+			continue;
+		}
+		let rec_end = record.end.unwrap_or(record.start);
+		if rec_end <= record.start {
+			continue;
+		}
+		let first_idx = nights[1..].partition_point(|n| n.end <= record.start) + 1;
+		for idx in first_idx..36 {
+			if nights[idx].start >= rec_end {
+				break;
+			}
+			sleep_totals[idx] += overlap_seconds(record.start, rec_end, nights[idx]);
+		}
+	}
+	let sleep_by_day: Vec<Option<f64>> = sleep_totals
+		.iter()
+		.map(|&s| (s > 0.0).then_some(s))
+		.collect();
+
 	// Average sleep, and its change from the previous week.
-	let nights = sleep_nights(store, monday, tz)?;
-	let this_week: Vec<f64> = nights.iter().flatten().copied().collect();
-	let (sleep_avg, sleep_count) = average(&this_week);
+	let this_week_sleep: Vec<f64> = sleep_by_day[29..36].iter().flatten().copied().collect();
+	let (sleep_avg, sleep_count) = average(&this_week_sleep);
 	if sleep_count >= MIN_POINTS {
 		parts.push(format!(
 			"Slept on average {} per night ({sleep_count} nights).",
@@ -272,8 +229,7 @@ pub fn summarize_week(
 			"sleep_seconds_avg".into(),
 			json!({ "value": sleep_avg, "nights": sleep_count }),
 		);
-		let previous = sleep_nights(store, monday - SignedDuration::from_hours(24 * 7), tz)?;
-		let previous_week: Vec<f64> = previous.iter().flatten().copied().collect();
+		let previous_week: Vec<f64> = sleep_by_day[22..29].iter().flatten().copied().collect();
 		let (previous_avg, previous_count) = average(&previous_week);
 		if previous_count >= MIN_POINTS {
 			let change = sleep_avg - previous_avg;
@@ -289,11 +245,36 @@ pub fn summarize_week(
 		}
 	}
 
-	// Resting heart rate, over the days with data.
-	let resting: Vec<f64> = resting_days(store, monday, tz)?
-		.into_iter()
-		.flatten()
+	// 2. Bulk-load 1-minute heart rate summary over the 5-week span (1 query vs
+	//    42).
+	let hr_span = TimeRange::new(day_ranges[1].start, day_ranges[35].end)
+		.map_err(|e| StoreError::Invalid(e.to_string()))?;
+	let hr_buckets = store.series_summary(
+		&stream("health.heart_rate"),
+		hr_span,
+		SignedDuration::from_mins(1),
+	)?;
+	let mut hr_means_by_day: Vec<Vec<f64>> = vec![Vec::new(); 36];
+	for bucket in &hr_buckets {
+		let Some(mean) = bucket
+			.channels
+			.get("bpm")
+			.and_then(quant_store::ChannelStats::mean)
+		else {
+			continue;
+		};
+		let idx = day_ranges[1..].partition_point(|d| d.end <= bucket.start) + 1;
+		if idx < 36 && bucket.start >= day_ranges[idx].start {
+			hr_means_by_day[idx].push(mean);
+		}
+	}
+	let resting_by_day: Vec<Option<f64>> = hr_means_by_day
+		.iter_mut()
+		.map(|means| resting_from_means(means))
 		.collect();
+
+	// Resting heart rate, over this week's days with data.
+	let resting: Vec<f64> = resting_by_day[29..36].iter().flatten().copied().collect();
 	let (resting_avg, resting_days) = average(&resting);
 	if resting_days >= MIN_POINTS {
 		parts.push(format!(
@@ -305,11 +286,33 @@ pub fn summarize_week(
 		);
 	}
 
-	// Steps.
-	let steps: Vec<f64> = steps_days(store, monday, tz)?
-		.into_iter()
-		.flatten()
+	// 3. Bulk-load steps over the 36-day span with 15-minute buckets so every
+	// local timezone offset and DST shift aligns cleanly (1 query vs 42).
+	let steps_span = TimeRange::new(day_ranges[0].start, day_ranges[35].end)
+		.map_err(|e| StoreError::Invalid(e.to_string()))?;
+	let step_buckets = store.series_summary(
+		&stream("health.steps"),
+		steps_span,
+		SignedDuration::from_mins(15),
+	)?;
+	let mut step_totals = [0.0f64; 36];
+	let mut step_seen = [false; 36];
+	for bucket in &step_buckets {
+		let Some(stat) = bucket.channels.get("steps") else {
+			continue;
+		};
+		let idx = day_ranges.partition_point(|d| d.end <= bucket.start);
+		if idx < 36 && bucket.start >= day_ranges[idx].start {
+			step_totals[idx] += stat.sum;
+			step_seen[idx] = true;
+		}
+	}
+	let steps_by_day: Vec<Option<f64>> = (0..36)
+		.map(|i| step_seen[i].then_some(step_totals[i]))
 		.collect();
+
+	// Steps this week.
+	let steps: Vec<f64> = steps_by_day[29..36].iter().flatten().copied().collect();
 	let (steps_avg, steps_days) = average(&steps);
 	if steps_days >= MIN_POINTS {
 		parts.push(format!(
@@ -321,10 +324,35 @@ pub fn summarize_week(
 		);
 	}
 
+	// 4. Bulk-load `apps.focus` over the 5-week span (1 query serves top apps,
+	// this week's focus stretches, and 5-week focus-by-hour).
+	let focus_records = store.records(
+		&RecordQuery::new(Selector::stream(stream("apps.focus")), five_week_range)
+			.limit(BULK_RECORD_LIMIT),
+	)?;
+	let mut app_totals: BTreeMap<String, f64> = if focus_records.len() >= BULK_RECORD_LIMIT {
+		grouped(store, "apps.focus", range, "app")?
+	} else {
+		let mut totals = BTreeMap::new();
+		for record in &focus_records {
+			let rec_end = record.end.unwrap_or(record.start);
+			if rec_end < range.start || record.start >= range.end {
+				continue;
+			}
+			let app = match record.data.get("app") {
+				Some(serde_json::Value::String(s)) => Some(s.clone()),
+				Some(serde_json::Value::Number(n)) => Some(n.to_string()),
+				_ => None,
+			};
+			if let Some(app) = app {
+				*totals.entry(app).or_insert(0.0) += overlap_seconds(record.start, rec_end, range);
+			}
+		}
+		totals
+	};
+
 	// Where the screen time went.
-	let mut apps: Vec<(String, f64)> = grouped(store, "apps.focus", range, "app")?
-		.into_iter()
-		.collect();
+	let mut apps: Vec<(String, f64)> = std::mem::take(&mut app_totals).into_iter().collect();
 	apps.sort_by(|a, b| b.1.total_cmp(&a.1));
 	let top: Vec<String> = apps.iter().take(5).map(|(app, _)| app.clone()).collect();
 	if !top.is_empty() {
@@ -340,39 +368,59 @@ pub fn summarize_week(
 		);
 	}
 
-	// Focus stretches of 25+ minutes.
-	let spans = focus_spans(store, range)?;
-	let focus_seconds: f64 = spans.iter().map(|(_, seconds)| seconds).sum();
-	if spans.len() >= MIN_POINTS {
+	// Focus stretches of 25+ minutes (this week + 5-week focus-by-hour).
+	let min_focus_secs = FOCUS_MINUTES * 60.0;
+	let mut this_week_focus_seconds = 0.0f64;
+	let mut this_week_focus_count = 0usize;
+	let mut hours: BTreeMap<u8, f64> = BTreeMap::new();
+	let mut total_focus_spans = 0usize;
+	for record in &focus_records {
+		let Some(end) = record.end else { continue };
+		let seconds = end.duration_since(record.start).as_secs_f64();
+		if seconds < min_focus_secs {
+			continue;
+		}
+		total_focus_spans += 1;
+		let hour = u8::try_from(record.start.to_zoned(tz.clone()).hour()).unwrap_or_default();
+		*hours.entry(hour).or_insert(0.0) += seconds / 60.0;
+		if record.start < range.end && end > range.start {
+			this_week_focus_seconds += seconds;
+			this_week_focus_count += 1;
+		}
+	}
+	if this_week_focus_count >= MIN_POINTS {
 		parts.push(format!(
-			"Focused for {} across {} stretches of {FOCUS_MINUTES}+ minutes.",
-			hm(focus_seconds),
-			spans.len()
+			"Focused for {} across {this_week_focus_count} stretches of {FOCUS_MINUTES}+ minutes.",
+			hm(this_week_focus_seconds),
 		));
 		data.insert(
 			"focus_seconds".into(),
-			json!({ "value": focus_seconds, "spans": spans.len() }),
+			json!({ "value": this_week_focus_seconds, "spans": this_week_focus_count }),
 		);
 	}
 
-	// Sleep on nights with screen use past 23:00 versus other nights, over
-	// the last five weeks.
-	{
-		let window_start = monday - SignedDuration::from_hours(24 * 7 * WINDOW_WEEKS);
+	// 5. Sleep on nights with screen use past 23:00 versus other nights, over
+	// the last five weeks. Skip screen probes entirely if no frames exist in
+	// the span or no sleep was recorded.
+	if sleep_by_day[1..36].iter().any(Option::is_some) {
+		let late_span = TimeRange::new(
+			day_ranges[1].start + SignedDuration::from_hours(23),
+			day_ranges[35].start + SignedDuration::from_hours(26),
+		)
+		.map_err(|e| StoreError::Invalid(e.to_string()))?;
+		let has_any_frames = !store
+			.overview(&Selector::stream(stream("screen.frame")), late_span)?
+			.is_empty();
 		let mut late: Vec<f64> = Vec::new();
 		let mut other: Vec<f64> = Vec::new();
-		let mut date = window_start;
-		while date < monday + SignedDuration::from_hours(24 * 7) {
-			if let Some(night) = sleep_night(store, date, tz)? {
-				if late_screen(store, date, tz)? {
+		for idx in 1..36 {
+			if let Some(night) = sleep_by_day[idx] {
+				if has_any_frames && late_screen_for_day(store, day_ranges[idx])? {
 					late.push(night);
 				} else {
 					other.push(night);
 				}
 			}
-			date = date
-				.tomorrow()
-				.map_err(|e| StoreError::Invalid(e.to_string()))?;
 		}
 		if late.len() + other.len() >= MIN_POINTS && !late.is_empty() && !other.is_empty() {
 			let (late_avg, late_nights) = average(&late);
@@ -396,24 +444,14 @@ pub fn summarize_week(
 	}
 
 	// Resting heart rate versus the previous day's steps, over the last
-	// five weeks.
+	// five weeks (all computed in memory from the bulk loads above).
 	{
-		let window_start = monday - SignedDuration::from_hours(24 * 7 * WINDOW_WEEKS);
 		let mut pairs: Vec<(f64, f64)> = Vec::new();
-		let mut date = window_start;
-		while date < monday + SignedDuration::from_hours(24 * 7) {
-			let previous = date
-				.yesterday()
-				.map_err(|e| StoreError::Invalid(e.to_string()))?;
-			if let (Some(resting), Some(steps)) = (
-				resting_heart_rate(store, day_range(date, tz)?)?,
-				steps_on(store, previous, tz)?,
-			) {
-				pairs.push((resting, steps));
+		for idx in 1..36 {
+			if let (Some(resting), Some(prev_steps)) = (resting_by_day[idx], steps_by_day[idx - 1])
+			{
+				pairs.push((resting, prev_steps));
 			}
-			date = date
-				.tomorrow()
-				.map_err(|e| StoreError::Invalid(e.to_string()))?;
 		}
 		if pairs.len() >= MIN_POINTS
 			&& let Some(r) = pearson(&pairs)
@@ -430,7 +468,11 @@ pub fn summarize_week(
 	}
 
 	// The best two hours for focus, over the last five weeks.
-	let by_hour = focus_by_hour(store, monday, tz)?;
+	let mut by_hour: Vec<(u8, f64, usize)> = hours
+		.into_iter()
+		.map(|(hour, minutes)| (hour, minutes, total_focus_spans))
+		.collect();
+	by_hour.sort_by(|(_, a, _), (_, b, _)| b.total_cmp(a));
 	if by_hour
 		.first()
 		.is_some_and(|(_, _, points)| *points >= MIN_POINTS)

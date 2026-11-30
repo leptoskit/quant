@@ -24,7 +24,8 @@ use crate::posture::Placement;
 use crate::posture::Posture;
 use crate::posture::WINDOW;
 use crate::posture::Window;
-use crate::posture::windows;
+use crate::posture::extract_rows;
+use crate::posture::windows_from_rows;
 use crate::stable_id;
 
 /// A bout must last this long to say anything about gait.
@@ -113,26 +114,6 @@ fn samples(seconds: f64, rate: f64) -> usize {
 	(seconds * rate).round().max(1.0) as usize
 }
 
-/// The magnitude of every `[x, y, z]` row, oldest first.
-fn magnitudes(batches: &[SeriesBatch]) -> Vec<(Timestamp, f64)> {
-	let mut rows: Vec<(Timestamp, f64)> = Vec::new();
-	for batch in batches {
-		let (Some(x), Some(y), Some(z)) =
-			(batch.channel("x"), batch.channel("y"), batch.channel("z"))
-		else {
-			continue;
-		};
-		rows.extend(batch.rows().map(|(t, row)| {
-			(
-				t,
-				(row[x] * row[x] + row[y] * row[y] + row[z] * row[z]).sqrt(),
-			)
-		}));
-	}
-	rows.sort_by_key(|(t, _)| *t);
-	rows
-}
-
 /// Samples per second, from how tightly the rows sit together.
 fn sample_rate(samples: &[(Timestamp, f64)]) -> f64 {
 	let (Some((first, _)), Some((last, _))) = (samples.first(), samples.last()) else {
@@ -156,49 +137,57 @@ fn dynamic_of(samples: &[(Timestamp, f64)]) -> (f64, Vec<f64>) {
 /// Subtract a moving average (gravity and slow drift) from the magnitude,
 /// leaving the dynamic acceleration of steps and strides.
 fn detrend(values: &[f64], rate: f64) -> Vec<f64> {
+	let n = values.len();
 	let half = samples(SMOOTH, rate) / 2;
-	let mut sums = vec![0.0; values.len() + 1];
-	for (i, value) in values.iter().enumerate() {
-		sums[i + 1] = sums[i] + value;
+	let mut sums = Vec::with_capacity(n + 1);
+	sums.push(0.0);
+	let mut acc = 0.0;
+	for &value in values {
+		acc += value;
+		sums.push(acc);
 	}
-	values
-		.iter()
-		.enumerate()
-		.map(|(i, value)| {
-			let lo = i.saturating_sub(half);
-			let hi = (i + half).min(values.len() - 1);
-			let n = (hi - lo + 1) as f64;
-			value - (sums[hi + 1] - sums[lo]) / n
-		})
-		.collect()
+	let mut out = Vec::with_capacity(n);
+	for (i, &value) in values.iter().enumerate() {
+		let lo = i.saturating_sub(half);
+		let hi = (i + half).min(n - 1);
+		let count = (hi - lo + 1) as f64;
+		out.push(value - (sums[hi + 1] - sums[lo]) / count);
+	}
+	out
 }
 
 /// Index the peaks of the dynamic acceleration: local maxima above half its
-/// RMS, no closer than the refractory period. Within the refractory period
-/// the larger peak wins.
-fn detect_peaks(values: &[f64], rate: f64) -> Vec<usize> {
+/// RMS, no closer than the refractory period. Also returns the RMS so callers
+/// do not have to recompute it.
+fn detect_peaks_with_rms(values: &[f64], rate: f64) -> (Vec<usize>, f64) {
 	let n = values.len();
 	if n < 3 {
-		return Vec::new();
+		let rms = if n == 0 {
+			0.0
+		} else {
+			(values.iter().map(|v| v * v).sum::<f64>() / n as f64).sqrt()
+		};
+		return (Vec::new(), rms);
 	}
 	let rms = (values.iter().map(|v| v * v).sum::<f64>() / n as f64).sqrt();
 	let threshold = rms / 2.0;
 	let refractory = samples(REFRACTORY, rate);
 	let mut peaks: Vec<usize> = Vec::new();
 	for i in 1..n - 1 {
-		if values[i] <= threshold || values[i] <= values[i - 1] || values[i] < values[i + 1] {
+		let v = values[i];
+		if v <= threshold || v <= values[i - 1] || v < values[i + 1] {
 			continue;
 		}
 		match peaks.last() {
 			Some(&last) if i - last < refractory => {
-				if values[i] > values[last] {
+				if v > values[last] {
 					*peaks.last_mut().expect("checked") = i;
 				}
 			}
 			_ => peaks.push(i),
 		}
 	}
-	peaks
+	(peaks, rms)
 }
 
 /// Autocorrelation at the dominant step lag: 1 is metronome regular, 0 is
@@ -209,11 +198,17 @@ fn regularity(values: &[f64], rate: f64) -> f64 {
 		return 0.0;
 	}
 	let mean = values.iter().sum::<f64>() / n as f64;
-	let centered: Vec<f64> = values.iter().map(|v| v - mean).collect();
-	let energy: f64 = centered.iter().map(|v| v * v).sum();
+	let mut centered = Vec::with_capacity(n);
+	let mut energy = 0.0;
+	for &v in values {
+		let c = v - mean;
+		energy += c * c;
+		centered.push(c);
+	}
 	if energy <= 0.0 {
 		return 0.0;
 	}
+	let inv_energy = 1.0 / energy;
 	let min_lag = samples(REFRACTORY, rate).clamp(1, n - 2);
 	let max_lag = samples(STEP_LAG, rate).clamp(min_lag, n - 2);
 	let mut best = 0.0f64;
@@ -222,12 +217,13 @@ fn regularity(values: &[f64], rate: f64) -> f64 {
 		if overlap < min_lag {
 			break;
 		}
-		let dot: f64 = centered[..overlap]
-			.iter()
-			.zip(centered[lag..].iter())
-			.map(|(a, b)| a * b)
-			.sum();
-		best = best.max(dot / energy);
+		let a = &centered[..overlap];
+		let b = &centered[lag..lag + overlap];
+		let mut dot = 0.0;
+		for i in 0..overlap {
+			dot += a[i] * b[i];
+		}
+		best = best.max(dot * inv_energy);
 	}
 	best.clamp(0.0, 1.0)
 }
@@ -247,10 +243,9 @@ fn analyze(
 	if rate <= 0.0 {
 		return None;
 	}
-	let peaks = detect_peaks(&dynamic, rate);
+	let (peaks, intensity) = detect_peaks_with_rms(&dynamic, rate);
 	let factor = f64::from(steps_per_peak(placement));
 	let cadence = factor * peaks.len() as f64 / end.duration_since(start).as_secs_f64() * 60.0;
-	let intensity = (dynamic.iter().map(|v| v * v).sum::<f64>() / dynamic.len() as f64).sqrt();
 	let steps =
 		u32::try_from(peaks.len() * usize::try_from(steps_per_peak(placement)).unwrap_or(1))
 			.unwrap_or(u32::MAX);
@@ -336,25 +331,21 @@ fn mostly_running(active: &[&Window], start: Timestamp, end: Timestamp) -> bool 
 	total > 0 && running * 2 > total
 }
 
-/// One piece of a bout: sample range, window bounds, and whether it is the
-/// slower tail of a split.
-struct Piece {
-	from: usize,
-	to: usize,
-	start: Timestamp,
-	end: Timestamp,
-	slowed: bool,
-}
-
-/// Find the walking bouts in `batches`. Walking or running windows merge into
-/// bouts of at least `MIN_BOUT`; a bout whose cadence drops more than 10%
-/// partway through splits there, the slower piece marked `slowed`.
-pub fn bouts(batches: &[SeriesBatch], placement: Placement, up: [f64; 3]) -> Vec<GaitBout> {
-	let windows = windows(batches, placement, up);
+/// Find the walking bouts from already-extracted sorted rows and already
+/// classified posture windows, computing magnitudes only inside active bouts
+/// and reusing the detrend/peak/RMS pass when a bout is not split.
+pub(crate) fn bouts_from_rows(
+	rows: &[(Timestamp, [f64; 3])],
+	windows: &[Window],
+	placement: Placement,
+) -> Vec<GaitBout> {
 	let active: Vec<&Window> = windows
 		.iter()
 		.filter(|w| matches!(w.posture, Posture::Walking | Posture::Running))
 		.collect();
+	if active.is_empty() {
+		return Vec::new();
+	}
 	let mut raw: Vec<(Timestamp, Timestamp)> = Vec::new();
 	for window in &active {
 		let end = window.start + WINDOW;
@@ -363,76 +354,89 @@ pub fn bouts(batches: &[SeriesBatch], placement: Placement, up: [f64; 3]) -> Vec
 			_ => raw.push((window.start, end)),
 		}
 	}
-	let samples = magnitudes(batches);
 	let mut out = Vec::new();
+	let mut mine: Vec<(Timestamp, f64)> = Vec::new();
 	for (start, end) in raw {
 		if end.duration_since(start) < MIN_BOUT {
 			continue;
 		}
-		let lo = samples.partition_point(|(t, _)| *t < start);
-		let hi = samples.partition_point(|(t, _)| *t < end);
-		let mine = &samples[lo..hi];
-		if mine.len() < 4 {
+		let lo = rows.partition_point(|(t, _)| *t < start);
+		let hi = rows.partition_point(|(t, _)| *t < end);
+		if hi - lo < 4 {
 			continue;
 		}
-		let (rate, dynamic) = dynamic_of(mine);
-		let peaks = detect_peaks(&dynamic, rate);
+		mine.clear();
+		mine.reserve(hi - lo);
+		for &(t, [x, y, z]) in &rows[lo..hi] {
+			mine.push((t, (x * x + y * y + z * z).sqrt()));
+		}
+		let (rate, dynamic) = dynamic_of(&mine);
+		if rate <= 0.0 {
+			continue;
+		}
+		let (peaks, intensity) = detect_peaks_with_rms(&dynamic, rate);
 		let split = split_point(
-			&block_cadences(mine, &peaks, start, end, placement),
+			&block_cadences(&mine, &peaks, start, end, placement),
 			start,
 			end,
 		);
-		let pieces = match split {
-			Some(at) => {
-				let mid = mine.partition_point(|(t, _)| *t < at);
-				vec![
-					Piece {
-						from: 0,
-						to: mid,
-						start,
-						end: at,
-						slowed: false,
-					},
-					Piece {
-						from: mid,
-						to: mine.len(),
-						start: at,
-						end,
-						slowed: true,
-					},
-				]
+		if let Some(at) = split {
+			let mid = mine.partition_point(|(t, _)| *t < at);
+			for (piece_samples, piece_start, piece_end, slowed) in [
+				(&mine[..mid], start, at, false),
+				(&mine[mid..], at, end, true),
+			] {
+				let Some((cadence, steps, regular, piece_intensity)) =
+					analyze(piece_samples, piece_start, piece_end, placement)
+				else {
+					continue;
+				};
+				out.push(GaitBout {
+					start: piece_start,
+					end: piece_end,
+					cadence,
+					steps,
+					regularity: regular,
+					intensity: piece_intensity,
+					placement,
+					slowed,
+					ran: mostly_running(&active, piece_start, piece_end),
+				});
 			}
-			None => {
-				vec![Piece {
-					from: 0,
-					to: mine.len(),
-					start,
-					end,
-					slowed: false,
-				}]
-			}
-		};
-		for piece in pieces {
-			let samples = &mine[piece.from..piece.to];
-			let Some((cadence, steps, regular, intensity)) =
-				analyze(samples, piece.start, piece.end, placement)
-			else {
-				continue;
-			};
+		} else {
+			// Reuse the already-computed detrend, peaks, and RMS instead of
+			// running `analyze` a second time on the same slice.
+			let factor = f64::from(steps_per_peak(placement));
+			let cadence =
+				factor * peaks.len() as f64 / end.duration_since(start).as_secs_f64() * 60.0;
+			let steps = u32::try_from(
+				peaks.len() * usize::try_from(steps_per_peak(placement)).unwrap_or(1),
+			)
+			.unwrap_or(u32::MAX);
 			out.push(GaitBout {
-				start: piece.start,
-				end: piece.end,
+				start,
+				end,
 				cadence,
 				steps,
-				regularity: regular,
+				regularity: regularity(&dynamic, rate),
 				intensity,
 				placement,
-				slowed: piece.slowed,
-				ran: mostly_running(&active, piece.start, piece.end),
+				slowed: false,
+				ran: mostly_running(&active, start, end),
 			});
 		}
 	}
 	out
+}
+
+/// Find the walking bouts in `batches`. Walking or running windows merge into
+/// bouts of at least `MIN_BOUT`; a bout whose cadence drops more than 10%
+/// partway through splits there, the slower piece marked `slowed`.
+pub fn bouts(batches: &[SeriesBatch], placement: Placement, up: [f64; 3]) -> Vec<GaitBout> {
+	let refs: Vec<&SeriesBatch> = batches.iter().collect();
+	let rows = extract_rows(&refs);
+	let windows = windows_from_rows(&rows, placement, up);
+	bouts_from_rows(&rows, &windows, placement)
 }
 
 /// Compare the last bout against the median cadence of the bouts before it.

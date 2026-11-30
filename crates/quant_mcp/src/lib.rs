@@ -87,7 +87,7 @@ pub fn agent_from_env(host: &str) -> AgentIdentity {
 pub struct Server {
 	client: Client,
 	setup: AgentSetup,
-	me: Option<(Instant, Option<Me>)>,
+	me: Option<(Instant, Me)>,
 }
 
 const ME_TTL: Duration = Duration::from_secs(30);
@@ -189,33 +189,47 @@ impl Server {
 		if let Some((at, me)) = &self.me
 			&& at.elapsed() < ME_TTL
 		{
-			return me.clone();
+			return Some(me.clone());
 		}
+		// Never negative-cache transient daemon errors for 30s; only cache an
+		// active grant for the full TTL so newly-approved or restarted vaults
+		// recover immediately.
 		let me = self.client.me().await.ok();
-		self.me = Some((Instant::now(), me.clone()));
+		if let Some(ref info) = me
+			&& info.status == quant_api::ClientStatus::Active
+		{
+			self.me = Some((Instant::now(), info.clone()));
+		} else {
+			self.me = None;
+		}
 		me
 	}
 
 	/// Answer one JSON-RPC message. Notifications get no answer.
-	pub async fn handle(&mut self, message: Value) -> Option<Value> {
-		let id = message.get("id").cloned();
-		let method = message
-			.get("method")
-			.and_then(Value::as_str)
-			.unwrap_or_default()
-			.to_owned();
-		let params = message.get("params").cloned().unwrap_or(Value::Null);
-		let id = id?;
+	pub async fn handle(&mut self, mut message: Value) -> Option<Value> {
+		let mut obj = message.as_object_mut();
+		let id = obj.as_mut().and_then(|m| m.remove("id"))?;
+		let method = obj
+			.as_mut()
+			.and_then(|m| m.remove("method"))
+			.and_then(|v| {
+				match v {
+					Value::String(s) => Some(s),
+					_ => None,
+				}
+			})
+			.unwrap_or_default();
+		let params = obj.and_then(|m| m.remove("params")).unwrap_or(Value::Null);
 		let result = match method.as_str() {
 			"initialize" => {
-				let info = params.get("clientInfo").cloned().unwrap_or(Value::Null);
-				self.refine_identity(&info);
+				let info = params.get("clientInfo").unwrap_or(&Value::Null);
+				self.refine_identity(info);
 				self.try_pair().await;
 				Ok(Self::initialize(&params))
 			}
 			"ping" => Ok(json!({})),
 			"tools/list" => Ok(self.list_tools().await),
-			"tools/call" => self.call_tool(&params).await,
+			"tools/call" => self.call_tool(params).await,
 			"resources/list" => Ok(self.list_resources().await),
 			"resources/read" => self.read_resource(&params).await,
 			"prompts/list" => Ok(json!({ "prompts": [] })),
@@ -227,6 +241,92 @@ impl Server {
 				json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 			}
 		})
+	}
+
+	/// Answer a JSON-RPC batch, dispatching multi-item `tools/call` batches
+	/// concurrently over the shared multiplexed HTTP/2 client pool while
+	/// preserving response order.
+	pub async fn handle_batch(&mut self, batch: Vec<Value>) -> Option<Value> {
+		let can_parallel = batch.len() > 1
+			&& batch.iter().all(|msg| {
+				msg.get("id").is_some()
+					&& msg.get("method").and_then(Value::as_str) == Some("tools/call")
+			});
+		if !can_parallel {
+			let mut answers = Vec::with_capacity(batch.len());
+			for message in batch {
+				if let Some(answer) = self.handle(message).await {
+					answers.push(answer);
+				}
+			}
+			return (!answers.is_empty()).then_some(Value::Array(answers));
+		}
+
+		let me = self.me().await;
+		let available = tools_for(me.as_ref());
+		let mut base_purpose = quant_client::Purpose::default();
+		if let Some(model) = self.model() {
+			base_purpose = base_purpose.with_model(model);
+		}
+		let mut set = tokio::task::JoinSet::new();
+		for (idx, mut message) in batch.into_iter().enumerate() {
+			let client = self.client.clone();
+			let me_clone = me.clone();
+			let available = available.clone();
+			let purpose = base_purpose.clone();
+			set.spawn(async move {
+				let mut obj = message.as_object_mut();
+				let id = obj.as_mut().and_then(|m| m.remove("id")).unwrap_or(Value::Null);
+				let mut params = obj.and_then(|m| m.remove("params")).unwrap_or(Value::Null);
+				let name = params
+					.get("name")
+					.and_then(Value::as_str)
+					.map(str::to_owned);
+				let Some(name) = name else {
+					return (
+						idx,
+						json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32602, "message": "missing tool name" } }),
+						false,
+					);
+				};
+				let arguments = params
+					.as_object_mut()
+					.and_then(|m| m.remove("arguments"))
+					.unwrap_or_else(|| json!({}));
+				let Some(tool) = available.into_iter().find(|t| t.name() == name) else {
+					let err = tools::error_result(&format!(
+						"`{name}` is not available to this agent's grant. Call tools/list to see what is."
+					));
+					return (
+						idx,
+						json!({ "jsonrpc": "2.0", "id": id, "result": err }),
+						false,
+					);
+				};
+				let (outcome, remote_err) = tool
+					.call_tracked(&client, me_clone.as_ref(), &arguments, &purpose)
+					.await;
+				(
+					idx,
+					json!({ "jsonrpc": "2.0", "id": id, "result": outcome }),
+					remote_err,
+				)
+			});
+		}
+		let mut ordered: Vec<(usize, Value)> = Vec::with_capacity(set.len());
+		let mut any_remote_err = false;
+		while let Some(joined) = set.join_next().await {
+			if let Ok((idx, answer, remote_err)) = joined {
+				any_remote_err |= remote_err;
+				ordered.push((idx, answer));
+			}
+		}
+		if any_remote_err {
+			self.me = None;
+		}
+		ordered.sort_unstable_by_key(|(idx, _)| *idx);
+		let answers: Vec<Value> = ordered.into_iter().map(|(_, v)| v).collect();
+		(!answers.is_empty()).then_some(Value::Array(answers))
 	}
 
 	fn initialize(params: &Value) -> Value {
@@ -300,14 +400,15 @@ impl Server {
 		}))
 	}
 
-	async fn call_tool(&mut self, params: &Value) -> Result<Value, (i64, String)> {
+	async fn call_tool(&mut self, mut params: Value) -> Result<Value, (i64, String)> {
 		let name = params
 			.get("name")
 			.and_then(Value::as_str)
-			.ok_or((-32602, "missing tool name".to_owned()))?;
+			.ok_or((-32602, "missing tool name".to_owned()))?
+			.to_owned();
 		let arguments = params
-			.get("arguments")
-			.cloned()
+			.as_object_mut()
+			.and_then(|m| m.remove("arguments"))
 			.unwrap_or_else(|| json!({}));
 		let me = self.me().await;
 		let Some(tool) = tools_for(me.as_ref())
@@ -324,11 +425,12 @@ impl Server {
 		if let Some(model) = self.model() {
 			purpose = purpose.with_model(model);
 		}
-		let outcome = tool
-			.call(&self.client, me.as_ref(), &arguments, &purpose)
+		let (outcome, remote_error) = tool
+			.call_tracked(&self.client, me.as_ref(), &arguments, &purpose)
 			.await;
-		// A grant may have changed under us; look again next time.
-		if outcome.get("isError") == Some(&Value::Bool(true)) {
+		// A grant may have changed under us; look again next time only when the
+		// daemon actually reported an error, not on local validation errors.
+		if remote_error {
 			self.me = None;
 		}
 		Ok(outcome)
@@ -345,15 +447,7 @@ pub async fn serve_stdio(client: Client, setup: AgentSetup) -> std::io::Result<(
 			continue;
 		}
 		let answer = match serde_json::from_str::<Value>(&line) {
-			Ok(Value::Array(batch)) => {
-				let mut answers = Vec::new();
-				for message in batch {
-					if let Some(answer) = server.handle(message).await {
-						answers.push(answer);
-					}
-				}
-				(!answers.is_empty()).then_some(Value::Array(answers))
-			}
+			Ok(Value::Array(batch)) => server.handle_batch(batch).await,
 			Ok(message) => server.handle(message).await,
 			Err(error) => {
 				Some(json!({

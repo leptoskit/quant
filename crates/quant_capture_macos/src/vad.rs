@@ -5,7 +5,6 @@
 //! pre-roll keeps the first syllable, and a hangover lets speakers pause
 //! mid-sentence without splitting the segment.
 
-use std::collections::VecDeque;
 use std::mem;
 
 use crate::config::AudioConfig;
@@ -52,7 +51,10 @@ impl VadSettings {
 #[derive(Debug)]
 enum State {
 	Quiet {
-		onset: Vec<Vec<i16>>,
+		/// Flat buffer of consecutive loud onset frames (`onset_count *
+		/// FRAME`).
+		onset: Vec<i16>,
+		onset_count: usize,
 	},
 	Speaking {
 		segment: Vec<i16>,
@@ -66,21 +68,33 @@ enum State {
 #[derive(Debug)]
 pub struct Vad {
 	settings: VadSettings,
-	pending: Vec<i16>,
+	pending: [i16; FRAME],
+	pending_len: usize,
 	floor_db: Option<f32>,
-	preroll: VecDeque<Vec<i16>>,
+	/// Flat ring buffer holding up to `settings.preroll_frames` frames.
+	preroll: Vec<i16>,
+	preroll_head: usize,
+	preroll_count: usize,
 	state: State,
 }
 
 impl Vad {
 	/// A detector with `settings`.
 	pub fn new(settings: VadSettings) -> Self {
+		let preroll_cap = settings.preroll_frames * FRAME;
+		let onset_cap = settings.onset_frames * FRAME;
 		Self {
 			settings,
-			pending: Vec::with_capacity(FRAME),
+			pending: [0; FRAME],
+			pending_len: 0,
 			floor_db: None,
-			preroll: VecDeque::new(),
-			state: State::Quiet { onset: Vec::new() },
+			preroll: vec![0; preroll_cap],
+			preroll_head: 0,
+			preroll_count: 0,
+			state: State::Quiet {
+				onset: Vec::with_capacity(onset_cap),
+				onset_count: 0,
+			},
 		}
 	}
 
@@ -89,12 +103,24 @@ impl Vad {
 		let mut finished = Vec::new();
 		let mut rest = samples;
 		while !rest.is_empty() {
-			let take = (FRAME - self.pending.len()).min(rest.len());
-			self.pending.extend_from_slice(&rest[..take]);
-			rest = &rest[take..];
-			if self.pending.len() == FRAME {
-				let frame = mem::replace(&mut self.pending, Vec::with_capacity(FRAME));
+			if self.pending_len == 0 && rest.len() >= FRAME {
+				// Process directly from caller slice with zero copy into
+				// `pending`.
+				let (frame, tail) = rest.split_at(FRAME);
+				rest = tail;
 				if let Some(segment) = self.frame(frame) {
+					finished.push(segment);
+				}
+				continue;
+			}
+			let take = (FRAME - self.pending_len).min(rest.len());
+			self.pending[self.pending_len..self.pending_len + take].copy_from_slice(&rest[..take]);
+			self.pending_len += take;
+			rest = &rest[take..];
+			if self.pending_len == FRAME {
+				let frame = self.pending;
+				self.pending_len = 0;
+				if let Some(segment) = self.frame(&frame) {
 					finished.push(segment);
 				}
 			}
@@ -104,40 +130,60 @@ impl Vad {
 
 	/// End the stream, returning the open segment if it holds enough speech.
 	pub fn flush(&mut self) -> Option<Vec<i16>> {
-		let state = mem::replace(&mut self.state, State::Quiet { onset: Vec::new() });
-		self.preroll.clear();
+		let state = mem::replace(
+			&mut self.state,
+			State::Quiet {
+				onset: Vec::with_capacity(self.settings.onset_frames * FRAME),
+				onset_count: 0,
+			},
+		);
+		self.preroll_head = 0;
+		self.preroll_count = 0;
+		let pending_len = mem::take(&mut self.pending_len);
 		match state {
 			State::Speaking {
 				mut segment,
 				speech_frames,
 				..
 			} => {
-				segment.append(&mut self.pending);
+				segment.extend_from_slice(&self.pending[..pending_len]);
 				self.keep(segment, speech_frames)
 			}
 			State::Quiet { .. } => None,
 		}
 	}
 
-	fn frame(&mut self, frame: Vec<i16>) -> Option<Vec<i16>> {
-		let energy = energy_dbfs(&frame);
+	fn frame(&mut self, frame: &[i16]) -> Option<Vec<i16>> {
+		let energy = energy_dbfs(frame);
 		let floor = *self.floor_db.get_or_insert(energy);
 		let loud =
 			energy >= self.settings.min_level_dbfs && energy > floor + self.settings.margin_db;
 		match &mut self.state {
-			State::Quiet { onset } => {
+			State::Quiet { onset, onset_count } => {
 				if loud {
-					onset.push(frame);
-					if onset.len() >= self.settings.onset_frames {
-						let mut segment = Vec::new();
-						let frames = self.preroll.len() + onset.len();
-						let speech_frames = onset.len();
-						for old in self.preroll.drain(..) {
-							segment.extend_from_slice(&old);
+					onset.extend_from_slice(frame);
+					*onset_count += 1;
+					if *onset_count >= self.settings.onset_frames {
+						let frames = self.preroll_count + *onset_count;
+						let speech_frames = *onset_count;
+						let mut segment = Vec::with_capacity(frames * FRAME);
+						// Drain flat ring buffer in chronological order.
+						let cap_frames = self.settings.preroll_frames;
+						if self.preroll_count > 0 && cap_frames > 0 {
+							let first_count =
+								self.preroll_count.min(cap_frames - self.preroll_head);
+							let start = self.preroll_head * FRAME;
+							segment.extend_from_slice(
+								&self.preroll[start..start + first_count * FRAME],
+							);
+							let rem = self.preroll_count - first_count;
+							if rem > 0 {
+								segment.extend_from_slice(&self.preroll[..rem * FRAME]);
+							}
+							self.preroll_head = 0;
+							self.preroll_count = 0;
 						}
-						for loud in onset.drain(..) {
-							segment.extend_from_slice(&loud);
-						}
+						segment.extend_from_slice(onset);
 						self.state = State::Speaking {
 							segment,
 							frames,
@@ -146,11 +192,15 @@ impl Vad {
 						};
 					}
 				} else {
-					let onset = mem::take(onset);
+					let onset_buf = mem::take(onset);
+					let prev_count = mem::take(onset_count);
 					self.adapt_floor(energy, 0.05);
-					for old in onset.into_iter().chain([frame]) {
-						self.remember(old);
+					if prev_count > 0 {
+						for old in onset_buf.as_chunks::<FRAME>().0 {
+							self.remember(old);
+						}
 					}
+					self.remember(frame);
 				}
 				None
 			}
@@ -160,7 +210,7 @@ impl Vad {
 				speech_frames,
 				silent_run,
 			} => {
-				segment.extend_from_slice(&frame);
+				segment.extend_from_slice(frame);
 				*frames += 1;
 				if loud {
 					*speech_frames += 1;
@@ -174,7 +224,10 @@ impl Vad {
 				let finished = if ended || full {
 					let segment = mem::take(segment);
 					if ended {
-						self.state = State::Quiet { onset: Vec::new() };
+						self.state = State::Quiet {
+							onset: Vec::with_capacity(self.settings.onset_frames * FRAME),
+							onset_count: 0,
+						};
 					} else {
 						self.state = State::Speaking {
 							segment: Vec::new(),
@@ -204,14 +257,22 @@ impl Vad {
 		}
 	}
 
-	fn remember(&mut self, frame: Vec<i16>) {
-		if self.settings.preroll_frames == 0 {
+	fn remember(&mut self, frame: &[i16]) {
+		let cap = self.settings.preroll_frames;
+		if cap == 0 {
 			return;
 		}
-		if self.preroll.len() == self.settings.preroll_frames {
-			self.preroll.pop_front();
-		}
-		self.preroll.push_back(frame);
+		let slot = if self.preroll_count < cap {
+			let idx = (self.preroll_head + self.preroll_count) % cap;
+			self.preroll_count += 1;
+			idx
+		} else {
+			let idx = self.preroll_head;
+			self.preroll_head = (self.preroll_head + 1) % cap;
+			idx
+		};
+		let off = slot * FRAME;
+		self.preroll[off..off + FRAME].copy_from_slice(frame);
 	}
 
 	fn keep(&self, segment: Vec<i16>, speech_frames: usize) -> Option<Vec<i16>> {
@@ -225,9 +286,25 @@ pub fn energy_dbfs(frame: &[i16]) -> f32 {
 	if frame.is_empty() {
 		return -120.0;
 	}
-	let sum: f64 = frame.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+	let (chunks, rem) = frame.as_chunks::<4>();
+	let mut acc = [0.0_f64; 4];
+	for &[a, b, c, d] in chunks {
+		let a = f64::from(a);
+		let b = f64::from(b);
+		let c = f64::from(c);
+		let d = f64::from(d);
+		acc[0] += a * a;
+		acc[1] += b * b;
+		acc[2] += c * c;
+		acc[3] += d * d;
+	}
+	let mut sum = (acc[0] + acc[1]) + (acc[2] + acc[3]);
+	for &s in rem {
+		let v = f64::from(s);
+		sum += v * v;
+	}
 	#[allow(clippy::cast_precision_loss)]
-	let mean = sum / frame.len() as f64 / (32768.0 * 32768.0);
+	let mean = sum / (frame.len() as f64 * (32_768.0 * 32_768.0));
 	#[allow(clippy::cast_possible_truncation)]
 	let db = (10.0 * (mean + 1e-12).log10()) as f32;
 	db

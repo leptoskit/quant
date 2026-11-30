@@ -31,6 +31,8 @@ mod watermark;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::LazyLock;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 pub use activitywatch::ActivityWatchOptions;
@@ -48,7 +50,11 @@ use tokio::sync::mpsc;
 pub const DEFAULT_EVERY: Duration = Duration::from_mins(5);
 
 /// Records per ingest request.
-const BATCH: usize = 500;
+const BATCH: usize = 2_000;
+
+/// Bounded queue depth between producer and HTTP ingest consumer so large
+/// imports apply backpressure instead of growing memory without bound.
+pub(crate) const CHANNEL_CAPACITY: usize = 8;
 
 /// Something an import could not do.
 #[derive(Debug, thiserror::Error)]
@@ -218,7 +224,7 @@ impl Importer {
 	/// since each ingest request names one device.
 	async fn consume(
 		&mut self,
-		mut receiver: mpsc::UnboundedReceiver<Item>,
+		mut receiver: mpsc::Receiver<Item>,
 		dry_run: bool,
 	) -> Result<ImportReport, ImportError> {
 		let mut report = ImportReport::default();
@@ -285,6 +291,26 @@ pub fn derived_id(kind: &str, source_id: &str, at: Timestamp, stream: &str) -> R
 	RecordId(uuid::Uuid::from_bytes(bytes))
 }
 
+/// A deterministic record id like [`derived_id`], hashing a prefix and integer
+/// source id directly without allocating a formatted string.
+pub(crate) fn derived_id_i64(
+	kind: &str,
+	prefix: &str,
+	source_id: i64,
+	at: Timestamp,
+	stream: &str,
+) -> RecordId {
+	use std::io::Write as _;
+	let mut buf = [0u8; 64];
+	let len = {
+		let mut cursor = std::io::Cursor::new(&mut buf[..]);
+		let _ = write!(cursor, "{prefix}{source_id}");
+		usize::try_from(cursor.position()).unwrap_or(0)
+	};
+	let source = std::str::from_utf8(&buf[..len]).unwrap_or_default();
+	derived_id(kind, source, at, stream)
+}
+
 /// The device imported events from one host are attributed to. Deterministic,
 /// so re-imports keep records attached to the same device.
 pub fn device_for(kind: &str, label: &str) -> DeviceId {
@@ -294,24 +320,32 @@ pub fn device_for(kind: &str, label: &str) -> DeviceId {
 
 /// This machine's short hostname, the way the owner would recognise it.
 pub fn hostname() -> String {
-	std::process::Command::new("hostname")
-		.arg("-s")
-		.output()
-		.ok()
-		.and_then(|output| String::from_utf8(output.stdout).ok())
-		.map(|name| name.trim_matches(['.', '\n']).to_owned())
-		.filter(|name| !name.is_empty())
-		.unwrap_or_else(|| "this machine".into())
+	static HOSTNAME: OnceLock<String> = OnceLock::new();
+	HOSTNAME
+		.get_or_init(|| {
+			std::process::Command::new("hostname")
+				.arg("-s")
+				.output()
+				.ok()
+				.and_then(|output| String::from_utf8(output.stdout).ok())
+				.map(|name| name.trim_matches(['.', '\n']).to_owned())
+				.filter(|name| !name.is_empty())
+				.unwrap_or_else(|| "this machine".into())
+		})
+		.clone()
 }
 
 /// The exclusion rules importers share with native capture: password manager
 /// apps by name, private browser windows by title.
-pub(crate) fn exclusions() -> quant_capture_macos::privacy::Exclusions {
-	quant_capture_macos::privacy::Exclusions::new(
-		&[],
-		&quant_capture_macos::default_excluded_title_patterns(),
-	)
-	.with_app_names(&quant_capture_macos::default_excluded_app_names())
+pub(crate) fn exclusions() -> &'static quant_capture_macos::privacy::Exclusions {
+	static EXCLUSIONS: LazyLock<quant_capture_macos::privacy::Exclusions> = LazyLock::new(|| {
+		quant_capture_macos::privacy::Exclusions::new(
+			&[],
+			&quant_capture_macos::default_excluded_title_patterns(),
+		)
+		.with_app_names(&quant_capture_macos::default_excluded_app_names())
+	});
+	&EXCLUSIONS
 }
 
 /// Clean a title, URL, or captured text the way served text is cleaned:
@@ -322,23 +356,28 @@ pub(crate) fn clean(text: &str) -> String {
 
 /// RFC 3339, an ISO date-time with a space, a date-time, or a date.
 pub(crate) fn parse_text_ts(text: &str) -> Option<Timestamp> {
-	if let Ok(at) = text.trim().parse::<Timestamp>() {
+	let trimmed = text.trim();
+	if let Ok(at) = trimmed.parse::<Timestamp>() {
 		return Some(at);
 	}
-	if let Ok(zoned) = text.trim().parse::<jiff::Zoned>() {
+	if let Ok(zoned) = trimmed.parse::<jiff::Zoned>() {
 		return Some(zoned.timestamp());
 	}
-	let swapped = text.trim().replace(' ', "T");
-	if let Ok(at) = swapped.parse::<Timestamp>() {
+	let candidate: std::borrow::Cow<'_, str> = if trimmed.contains(' ') {
+		std::borrow::Cow::Owned(trimmed.replace(' ', "T"))
+	} else {
+		std::borrow::Cow::Borrowed(trimmed)
+	};
+	if let Ok(at) = candidate.parse::<Timestamp>() {
 		return Some(at);
 	}
-	if let Ok(datetime) = swapped.parse::<jiff::civil::DateTime>() {
+	if let Ok(datetime) = candidate.parse::<jiff::civil::DateTime>() {
 		return datetime
 			.to_zoned(jiff::tz::TimeZone::UTC)
 			.ok()
 			.map(|z| z.timestamp());
 	}
-	swapped
+	candidate
 		.parse::<jiff::civil::Date>()
 		.ok()
 		.map(|date| date.to_datetime(jiff::civil::Time::midnight()))

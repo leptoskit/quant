@@ -28,7 +28,44 @@ impl Write for Counter {
 	}
 }
 
+/// Conservative upper bound on the JSON-encoded size of `record`. Returns
+/// `true` only when `record` is guaranteed to encode under `MAX_RECORD_BYTES`
+/// (64 KiB) even under worst-case `\uXXXX` escaping.
+fn record_fits_fast(record: &Record) -> bool {
+	// Fixed fields (`id`, `stream`, `device`, `start`, `end`, `media`, keys)
+	// take well under 1 KiB for normal records; add a generous 2 KiB margin.
+	let mut bound: usize = 2048;
+	if let Some(text) = &record.text {
+		bound = bound.saturating_add(text.len().saturating_mul(6));
+		if bound > MAX_RECORD_BYTES {
+			return false;
+		}
+	}
+	if let Some(media) = &record.media {
+		bound = bound.saturating_add((media.hash.len() + media.mime.len()).saturating_mul(6));
+		if bound > MAX_RECORD_BYTES {
+			return false;
+		}
+	}
+	for (k, v) in &record.data {
+		let v_bound = match v {
+			serde_json::Value::Null | serde_json::Value::Bool(_) => 8,
+			serde_json::Value::Number(_) => 32,
+			serde_json::Value::String(s) => s.len().saturating_mul(6).saturating_add(4),
+			serde_json::Value::Array(_) | serde_json::Value::Object(_) => return false,
+		};
+		bound = bound.saturating_add(k.len().saturating_mul(6) + v_bound + 8);
+		if bound > MAX_RECORD_BYTES {
+			return false;
+		}
+	}
+	true
+}
+
 pub(crate) fn check_record(record: &Record) -> Result<(), SinkError> {
+	if record_fits_fast(record) {
+		return Ok(());
+	}
 	// Count encoded bytes without constructing another large JSON buffer.
 	serde_json::to_writer(Counter(0), record).map_err(SinkError::from_display)
 }

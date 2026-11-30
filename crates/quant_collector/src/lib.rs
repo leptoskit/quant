@@ -15,6 +15,8 @@ mod wearable;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 pub use ambient::AmbientAudio;
@@ -51,6 +53,8 @@ pub struct Spool {
 	store: Store,
 	media: MediaStore,
 	status: Mutex<BTreeMap<String, SourceStatus>>,
+	pending_records: AtomicUsize,
+	pending_batches: AtomicUsize,
 }
 
 /// How one capture source on the device is doing.
@@ -76,17 +80,23 @@ impl Spool {
 	/// the key lives in the platform keystore.
 	pub fn open(dir: &Path, key: &VaultKey) -> Result<Self, StoreError> {
 		std::fs::create_dir_all(dir.join("media"))?;
+		let store = Store::open_spool(&dir.join("spool.db"), key)?;
+		let (records, batches) = store.backlog_counts()?;
 		Ok(Self {
-			store: Store::open(&dir.join("spool.db"), key)?,
+			store,
 			media: MediaStore::new(dir.join("media"), key),
 			status: Mutex::new(BTreeMap::new()),
+			pending_records: AtomicUsize::new(records),
+			pending_batches: AtomicUsize::new(batches),
 		})
 	}
 
 	/// What is waiting.
 	pub fn pending(&self) -> Result<Pending, StoreError> {
-		let (records, batches) = self.store.backlog_counts()?;
-		Ok(Pending { records, batches })
+		Ok(Pending {
+			records: self.pending_records.load(Ordering::Relaxed),
+			batches: self.pending_batches.load(Ordering::Relaxed),
+		})
 	}
 
 	/// How each capture source is doing.
@@ -96,23 +106,70 @@ impl Spool {
 			.unwrap_or_else(std::sync::PoisonError::into_inner)
 			.clone()
 	}
+
+	/// Validate and enqueue a slice of records in a single spool transaction.
+	pub(crate) fn insert_records_batch(&self, records: &[Record]) -> Result<usize, SinkError> {
+		if records.is_empty() {
+			return Ok(0);
+		}
+		for record in records {
+			crate::resources::check_record(record)?;
+		}
+		let report = self
+			.store
+			.insert_records(records)
+			.map_err(SinkError::from_display)?;
+		if report.stored > 0 {
+			self.pending_records
+				.fetch_add(report.stored, Ordering::Relaxed);
+		}
+		Ok(records.len())
+	}
+
+	/// Validate and enqueue multiple series batches in a single spool
+	/// transaction.
+	pub(crate) fn insert_series_batches(&self, batches: &[SeriesBatch]) -> Result<(), SinkError> {
+		if batches.is_empty() {
+			return Ok(());
+		}
+		for batch in batches {
+			crate::resources::check_series(batch)?;
+		}
+		let (stored, ..) = self
+			.store
+			.insert_series_batch(batches)
+			.map_err(SinkError::from_display)?;
+		if stored > 0 {
+			self.pending_batches.fetch_add(stored, Ordering::Relaxed);
+		}
+		Ok(())
+	}
 }
 
 impl Sink for Spool {
 	fn record(&self, record: Record) -> Result<(), SinkError> {
 		crate::resources::check_record(&record)?;
-		self.store
+		let report = self
+			.store
 			.insert_records(&[record])
-			.map(|_| ())
-			.map_err(SinkError::from_display)
+			.map_err(SinkError::from_display)?;
+		if report.stored > 0 {
+			self.pending_records
+				.fetch_add(report.stored, Ordering::Relaxed);
+		}
+		Ok(())
 	}
 
 	fn series(&self, batch: SeriesBatch) -> Result<(), SinkError> {
 		crate::resources::check_series(&batch)?;
-		self.store
+		if self
+			.store
 			.insert_series(&batch)
-			.map(|_| ())
-			.map_err(SinkError::from_display)
+			.map_err(SinkError::from_display)?
+		{
+			self.pending_batches.fetch_add(1, Ordering::Relaxed);
+		}
+		Ok(())
 	}
 
 	fn media(&self, _stream: &StreamId, bytes: &[u8], mime: &str) -> Result<MediaRef, SinkError> {
@@ -253,6 +310,9 @@ impl<'a> Uploader<'a> {
 				delivered.yielded = true;
 				break;
 			}
+			if self.spool.pending_batches.load(Ordering::Relaxed) == 0 {
+				break;
+			}
 			let batches = self.spool.store.oldest_series_bounded(
 				self.series_batch
 					.clamp(1, 8)
@@ -260,6 +320,7 @@ impl<'a> Uploader<'a> {
 				resources::MAX_SERIES_BYTES,
 			)?;
 			if batches.is_empty() {
+				self.spool.pending_batches.store(0, Ordering::Relaxed);
 				break;
 			}
 			let (rows, batches): (Vec<i64>, Vec<SeriesBatch>) = batches.into_iter().unzip();
@@ -279,6 +340,11 @@ impl<'a> Uploader<'a> {
 			match result {
 				Ok(_) => {
 					self.spool.store.delete_series_rows(&rows)?;
+					let _ = self.spool.pending_batches.try_update(
+						Ordering::Relaxed,
+						Ordering::Relaxed,
+						|n| Some(n.saturating_sub(rows.len())),
+					);
 					delivered.batches += rows.len();
 				}
 				Err(error) if throttled(&error) => {
@@ -293,6 +359,9 @@ impl<'a> Uploader<'a> {
 				delivered.yielded = true;
 				break;
 			}
+			if self.spool.pending_records.load(Ordering::Relaxed) == 0 {
+				break;
+			}
 			let records = self.spool.store.oldest_records_bounded(
 				self.record_batch
 					.clamp(1, 32)
@@ -300,6 +369,7 @@ impl<'a> Uploader<'a> {
 				resources::MAX_RECORD_BYTES,
 			)?;
 			if records.is_empty() {
+				self.spool.pending_records.store(0, Ordering::Relaxed);
 				break;
 			}
 			// Commit at most one media item per batch. Otherwise a byte-budget
@@ -376,6 +446,11 @@ impl<'a> Uploader<'a> {
 			match result {
 				Ok(_) => {
 					self.spool.store.delete_record_rows(&rows)?;
+					let _ = self.spool.pending_records.try_update(
+						Ordering::Relaxed,
+						Ordering::Relaxed,
+						|n| Some(n.saturating_sub(rows.len())),
+					);
 					delivered.records += rows.len();
 					for hash in sent_media {
 						if self.spool.store.media_owner(&hash)?.is_none() {

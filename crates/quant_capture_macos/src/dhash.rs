@@ -61,19 +61,27 @@ pub(crate) fn box_downscale(
 	out_height: usize,
 ) -> Vec<u8> {
 	assert_eq!(pixels.len(), width * height, "image has the wrong size");
+	let x_cells: Vec<(usize, usize)> = (0..out_width)
+		.map(|ox| cell(ox, out_width, width))
+		.collect();
+	let mut row_sums = vec![0u64; out_width];
 	let mut out = Vec::with_capacity(out_width * out_height);
 	for oy in 0..out_height {
 		let (y0, y1) = cell(oy, out_height, height);
-		for ox in 0..out_width {
-			let (x0, x1) = cell(ox, out_width, width);
-			let mut sum = 0u64;
-			for y in y0..y1 {
-				sum += pixels[y * width + x0..y * width + x1]
-					.iter()
-					.map(|&p| u64::from(p))
-					.sum::<u64>();
+		row_sums.fill(0);
+		for y in y0..y1 {
+			let row = &pixels[y * width..(y + 1) * width];
+			for (sum, &(x0, x1)) in row_sums.iter_mut().zip(&x_cells) {
+				let mut acc = 0u64;
+				for &p in &row[x0..x1] {
+					acc += u64::from(p);
+				}
+				*sum += acc;
 			}
-			let count = ((y1 - y0) * (x1 - x0)).max(1) as u64;
+		}
+		let y_span = (y1 - y0).max(1) as u64;
+		for (&sum, &(x0, x1)) in row_sums.iter().zip(&x_cells) {
+			let count = y_span * ((x1 - x0).max(1) as u64);
 			out.push(u8::try_from(sum / count).unwrap_or(u8::MAX));
 		}
 	}
