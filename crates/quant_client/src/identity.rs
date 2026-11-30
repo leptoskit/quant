@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use quant_access::auth::ClientKey;
 use quant_core::ClientId;
+use quant_core::paths::write_private;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -73,25 +74,18 @@ impl Identity {
 		})
 	}
 
-	/// Save an identity, readable by the owner only.
+	/// Save an identity with owner-only permissions on Unix.
 	pub fn save(&self, path: &Path) -> std::io::Result<()> {
 		if let Some(parent) = path.parent() {
 			fs::create_dir_all(parent)?;
 		}
-		let seed = self.key.seed();
+
 		let stored = Stored {
 			name: self.name.clone(),
 			client: self.client,
-			key: hex::encode(seed),
+			key: hex::encode(self.key.seed()),
 		};
-		let temp = path.with_extension("tmp");
-		fs::write(&temp, serde_json::to_vec_pretty(&stored)?)?;
-		#[cfg(unix)]
-		{
-			use std::os::unix::fs::PermissionsExt;
-			fs::set_permissions(&temp, fs::Permissions::from_mode(0o600))?;
-		}
-		fs::rename(temp, path)
+		write_private(path, &serde_json::to_vec_pretty(&stored)?)
 	}
 }
 
@@ -104,4 +98,30 @@ fn hex_seed(hex: &str) -> Option<[u8; 32]> {
 		*byte = u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()?;
 	}
 	Some(seed)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_saved_identity_is_private_and_reopens() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("nested/owner.identity.json");
+		let mut identity = Identity::generate("synthetic owner");
+		identity.client = Some(ClientId::new());
+		identity.save(&path).unwrap();
+
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt;
+			let mode = fs::metadata(&path).unwrap().permissions().mode();
+			assert_eq!(mode & 0o777, 0o600);
+		}
+
+		let reopened = Identity::load(&path).unwrap();
+		assert_eq!(reopened.name, identity.name);
+		assert_eq!(reopened.client, identity.client);
+		assert_eq!(reopened.key().seed(), identity.key().seed());
+	}
 }

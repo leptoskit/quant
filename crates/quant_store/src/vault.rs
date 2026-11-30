@@ -6,6 +6,7 @@ use jiff::SignedDuration;
 use jiff::Timestamp;
 use quant_core::DeviceId;
 use quant_core::MediaRef;
+use quant_core::paths::write_private;
 use quant_crypto::KdfParams;
 use quant_crypto::VaultKey;
 use quant_crypto::WrappedKey;
@@ -112,18 +113,6 @@ fn private_dir(path: &Path) -> Result<()> {
 		use std::os::unix::fs::PermissionsExt;
 		fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
 	}
-	Ok(())
-}
-
-fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-	let temp = path.with_extension("tmp");
-	fs::write(&temp, bytes)?;
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::PermissionsExt;
-		fs::set_permissions(&temp, fs::Permissions::from_mode(0o600))?;
-	}
-	fs::rename(temp, path)?;
 	Ok(())
 }
 
@@ -263,6 +252,12 @@ mod tests {
 		let dir = tempfile::tempdir().unwrap();
 		let paths = VaultPaths::new(dir.path().join("vault"));
 		let vault = Vault::create(paths.clone(), PASS, KdfParams::INSECURE_FAST).unwrap();
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt;
+			let mode = fs::metadata(paths.manifest()).unwrap().permissions().mode();
+			assert_eq!(mode & 0o777, 0o600);
+		}
 		let key = vault.key().clone();
 		assert!(vault.check_passphrase(PASS));
 		assert!(!vault.check_passphrase("not the passphrase"));
@@ -315,6 +310,12 @@ mod tests {
 		vault
 			.change_passphrase(PASS, "a brand new passphrase", KdfParams::INSECURE_FAST)
 			.unwrap();
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt;
+			let mode = fs::metadata(paths.manifest()).unwrap().permissions().mode();
+			assert_eq!(mode & 0o777, 0o600);
+		}
 		drop(vault);
 		assert!(Vault::unlock(paths.clone(), PASS).is_err());
 		let vault = Vault::unlock(paths, "a brand new passphrase").unwrap();
