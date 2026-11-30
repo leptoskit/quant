@@ -42,6 +42,19 @@ impl RelayStore for RelayDb {
 		public_key: &str,
 		invite: Option<&str>,
 	) -> Result<(), StoreError> {
+		// Fast read-only check before opening a write transaction: reconnecting
+		// daemons already have a registration row and never need to take a
+		// SQLite write lock.
+		if let Some(existing) = Registration::query()
+			.filter(|row| row.rid.eq(rid.to_owned()))
+			.first(&self.0)
+			.await
+			.map_err(failed)?
+		{
+			return (existing.public_key == public_key)
+				.then_some(())
+				.ok_or(StoreError::KeyMismatch);
+		}
 		let now = leptoskit_db::now();
 		let rid = rid.to_owned();
 		let public_key = public_key.to_owned();
@@ -63,7 +76,8 @@ impl RelayStore for RelayDb {
 			}
 			// A relay with any invite at all gates registration: the
 			// operator who creates one means to choose who joins.
-			let invite_id = if Invite::query().count(&tx).await.map_err(failed)? > 0 {
+			let has_invites = Invite::query().first(&tx).await.map_err(failed)?.is_some();
+			let invite_id = if has_invites {
 				let code = invite.ok_or(StoreError::InviteRequired)?;
 				let mut found = Invite::query()
 					.filter(|row| row.code.eq(code))
@@ -146,8 +160,9 @@ impl RelayStore for RelayDb {
 	}
 
 	async fn usage(&self, rid: &str, day: &str) -> Result<u64, StoreError> {
+		let key = format!("{rid}/{day}");
 		let row = Usage::query()
-			.filter(|row| row.rid.eq(rid.to_owned()) & row.day.eq(day.to_owned()))
+			.filter(|row| row.usage_key.eq(key.clone()))
 			.first(&self.0)
 			.await
 			.map_err(failed)?;

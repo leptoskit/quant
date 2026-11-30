@@ -6375,6 +6375,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "flate2",
  "hex",
  "http-body-util",
  "hyper",
@@ -6458,6 +6459,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "blake3",
+ "flate2",
  "futures-util",
  "getrandom 0.4.3",
  "hex",
@@ -6660,6 +6662,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "bytes",
  "data-encoding",
  "ed25519-dalek",
  "futures-util",
@@ -6667,6 +6670,7 @@ dependencies = [
  "jiff",
  "quant_access",
  "quant_crypto",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6676,6 +6680,7 @@ dependencies = [
  "tokio-tungstenite 0.30.0",
  "tracing",
  "uuid",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]

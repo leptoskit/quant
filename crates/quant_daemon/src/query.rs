@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Json;
+use axum::body::Body;
 use axum::extract::Path;
 use axum::extract::State as AxumState;
 use axum::http::header;
 use axum::response::IntoResponse;
+use axum::response::Response;
 use jiff::SignedDuration;
 use jiff::Timestamp;
 use quant_access::Grant;
@@ -286,20 +288,20 @@ pub(crate) fn serve(record: Record, snippet: Option<String>, grant: &Grant) -> S
 	}
 }
 
-/// Charge the response to the grant, audit it with the request's stated
-/// purpose, and send it. When the request served a question, its totals
-/// grow with exactly what this audit entry allowed.
-pub(crate) fn respond<T: Serialize>(
+/// Charge an already-encoded response payload to the grant, audit it with the
+/// request's stated purpose, and return it directly without re-serializing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn respond_raw(
 	state: &State,
 	caller: &Caller,
 	action: &str,
 	target: String,
 	detail: serde_json::Value,
 	records: usize,
-	body: &T,
-) -> ApiResult<Json<serde_json::Value>> {
-	let value = serde_json::to_value(body).map_err(|e| Error::Internal(e.to_string()))?;
-	let bytes = serde_json::to_vec(&value).map_or(0, |b| b.len() as u64);
+	content_type: &'static str,
+	payload: Vec<u8>,
+) -> ApiResult<Response> {
+	let bytes = payload.len() as u64;
 	state.limiter().charge(
 		caller.grant.id,
 		&caller.grant.limits,
@@ -327,7 +329,34 @@ pub(crate) fn respond<T: Serialize>(
 		.meta(purpose.as_deref(), question, model.as_deref())
 		.detail(detail),
 	)?;
-	Ok(Json(value))
+	Response::builder()
+		.header(header::CONTENT_TYPE, content_type)
+		.body(Body::from(payload))
+		.map_err(|e| Error::Internal(e.to_string()))
+}
+
+/// Charge the response to the grant, audit it with the request's stated
+/// purpose, and send it in a single serialization pass.
+pub(crate) fn respond<T: Serialize>(
+	state: &State,
+	caller: &Caller,
+	action: &str,
+	target: String,
+	detail: serde_json::Value,
+	records: usize,
+	body: &T,
+) -> ApiResult<Response> {
+	let payload = serde_json::to_vec(body).map_err(|e| Error::Internal(e.to_string()))?;
+	respond_raw(
+		state,
+		caller,
+		action,
+		target,
+		detail,
+		records,
+		"application/json",
+		payload,
+	)
 }
 
 /// The audit form of a request's meta: sanitised purpose, parsed question,
@@ -426,7 +455,7 @@ pub async fn streams(
 pub async fn overview(
 	AxumState(state): Shared,
 	request: Signed<Option<OverviewRequest>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Response> {
 	let caller = &request.caller;
 	let body = request.body.unwrap_or_default();
 	let range = window(&caller.grant, body.from, body.to)?;
@@ -458,7 +487,7 @@ async fn records_or_search(
 	state: &State,
 	request: Signed<RecordsRequest>,
 	search: bool,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Response> {
 	let caller = &request.caller;
 	let body = request.body;
 	let action = if search { "search" } else { "records" };
@@ -503,23 +532,23 @@ async fn records_or_search(
 	if let Some(terms) = terms {
 		query = query.search(terms);
 	}
-	// The search mode: what the caller asked for, or hybrid when
-	// embeddings exist for the vault's current space, keyword otherwise.
-	let space = crate::learning::space(state)?;
-	let mode = if let Some(mode) = body.mode {
-		mode
-	} else {
-		let hybrid = space
-			.as_deref()
-			.is_some_and(|space| state.vault.store.has_embeddings(space).unwrap_or(false));
-		if hybrid {
-			SearchMode::Hybrid
+	let (mode, mut hits) = if let Some(terms) = terms {
+		// The search mode: what the caller asked for, or hybrid when
+		// embeddings exist for the vault's current space, keyword otherwise.
+		let space = crate::learning::space(state)?;
+		let mode = if let Some(mode) = body.mode {
+			mode
 		} else {
-			SearchMode::Keyword
-		}
-	};
-	let mut hits = if let Some(terms) = terms {
-		match mode {
+			let hybrid = space
+				.as_deref()
+				.is_some_and(|space| state.vault.store.has_embeddings(space).unwrap_or(false));
+			if hybrid {
+				SearchMode::Hybrid
+			} else {
+				SearchMode::Keyword
+			}
+		};
+		let hits = match mode {
 			SearchMode::Keyword => state.vault.store.search(&query)?,
 			SearchMode::Similar => {
 				let space = space.ok_or_else(|| {
@@ -545,9 +574,10 @@ async fn records_or_search(
 					None => state.vault.store.search(&query)?,
 				}
 			}
-		}
+		};
+		(mode, hits)
 	} else {
-		state
+		let hits = state
 			.vault
 			.store
 			.records(&query)?
@@ -559,7 +589,8 @@ async fn records_or_search(
 					rank: 0.0,
 				}
 			})
-			.collect()
+			.collect();
+		(body.mode.unwrap_or(SearchMode::Keyword), hits)
 	};
 	let truncated = hits.len() > limit;
 	hits.truncate(limit);
@@ -593,7 +624,7 @@ async fn records_or_search(
 pub async fn records(
 	AxumState(state): Shared,
 	request: Signed<RecordsRequest>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Response> {
 	records_or_search(&state, request, false).await
 }
 
@@ -601,7 +632,7 @@ pub async fn records(
 pub async fn search(
 	AxumState(state): Shared,
 	request: Signed<RecordsRequest>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Response> {
 	records_or_search(&state, request, true).await
 }
 
@@ -614,8 +645,9 @@ fn parse_stream(name: &str) -> ApiResult<StreamId> {
 pub async fn series(
 	AxumState(state): Shared,
 	request: Signed<SeriesRequest>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Response> {
 	let caller = &request.caller;
+	let accepts_bin = request.accepts_series_bin;
 	let body = request.body;
 	let stream = parse_stream(&body.stream)?;
 	let range = window(&caller.grant, body.from, body.to)?;
@@ -675,6 +707,19 @@ pub async fn series(
 			truncated,
 			note: None,
 		};
+		if accepts_bin {
+			let payload = quant_api::series_bin::encode_series_response(&answer);
+			return respond_raw(
+				&state,
+				caller,
+				"series.raw",
+				stream.to_string(),
+				detail,
+				served,
+				quant_api::series_bin::SERIES_BIN_MIME,
+				payload,
+			);
+		}
 		return respond(
 			&state,
 			caller,
@@ -728,6 +773,19 @@ pub async fn series(
 		truncated: false,
 		note,
 	};
+	if accepts_bin {
+		let payload = quant_api::series_bin::encode_series_response(&answer);
+		return respond_raw(
+			&state,
+			caller,
+			"series.summary",
+			stream.to_string(),
+			detail,
+			count,
+			quant_api::series_bin::SERIES_BIN_MIME,
+			payload,
+		);
+	}
 	respond(
 		&state,
 		caller,
@@ -743,7 +801,7 @@ pub async fn series(
 pub async fn durations(
 	AxumState(state): Shared,
 	request: Signed<DurationsRequest>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Response> {
 	let caller = &request.caller;
 	let body = request.body;
 	let stream = parse_stream(&body.stream)?;
@@ -821,8 +879,9 @@ pub async fn durations(
 pub async fn media(
 	AxumState(state): Shared,
 	Path(hash): Path<String>,
+	headers: axum::http::HeaderMap,
 	request: Signed<()>,
-) -> ApiResult<impl IntoResponse> {
+) -> ApiResult<Response> {
 	let caller = &request.caller;
 	let now = Timestamp::now();
 	let owner = state.vault.store.media_owner(&hash)?;
@@ -847,6 +906,41 @@ pub async fn media(
 			.meta(purpose.as_deref(), question, model.as_deref()),
 		);
 		return Err(Error::NotFound);
+	}
+	let etag = format!("\"{hash}\"");
+	let not_modified = headers
+		.get(header::IF_NONE_MATCH)
+		.and_then(|v| v.to_str().ok())
+		.is_some_and(|raw| {
+			raw.split(',')
+				.any(|tag| tag.trim() == etag || tag.trim() == "*")
+		});
+	if not_modified {
+		let (purpose, question, model) = audit_meta(&caller.meta);
+		state.vault.store.audit(
+			AuditEvent::new(
+				caller.actor(),
+				"media",
+				stream.as_str(),
+				Outcome::Allowed {
+					records: 1,
+					bytes: 0,
+				},
+			)
+			.meta(purpose.as_deref(), question, model.as_deref())
+			.detail(serde_json::json!({ "hash": hash, "not_modified": true })),
+		)?;
+		return Ok((
+			axum::http::StatusCode::NOT_MODIFIED,
+			[
+				(header::ETAG, etag),
+				(
+					header::CACHE_CONTROL,
+					"private, max-age=31536000, immutable".to_owned(),
+				),
+			],
+		)
+			.into_response());
 	}
 	let budget = state
 		.limiter()
@@ -893,7 +987,18 @@ pub async fn media(
 		.meta(purpose.as_deref(), question, model.as_deref())
 		.detail(serde_json::json!({ "hash": hash })),
 	)?;
-	Ok(([(header::CONTENT_TYPE, mime)], bytes))
+	Ok((
+		[
+			(header::CONTENT_TYPE, mime),
+			(header::ETAG, etag),
+			(
+				header::CACHE_CONTROL,
+				"private, max-age=31536000, immutable".to_owned(),
+			),
+		],
+		bytes,
+	)
+		.into_response())
 }
 
 #[cfg(test)]

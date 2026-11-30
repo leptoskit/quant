@@ -1,6 +1,9 @@
 //! Accept exactly one certificate: the daemon's, by SHA-256 fingerprint.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::LazyLock;
+use std::sync::Mutex;
 
 use rustls::DigitallySignedStruct;
 use rustls::SignatureScheme;
@@ -12,6 +15,18 @@ use rustls::pki_types::CertificateDer;
 use rustls::pki_types::ServerName;
 use rustls::pki_types::UnixTime;
 use sha2::Digest;
+
+static CRYPTO_PROVIDER: LazyLock<Arc<CryptoProvider>> =
+	LazyLock::new(|| Arc::new(rustls::crypto::ring::default_provider()));
+
+/// Process-wide cache of pinned TLS connectors keyed by certificate SHA-256
+/// fingerprint. Reusing the same `Arc<ClientConfig>` avoids rebuilding crypto
+/// providers and keeps rustls's TLS 1.3 session ticket cache warm across
+/// connections and short-lived clients.
+static CONNECTOR_CACHE: LazyLock<Mutex<HashMap<[u8; 32], tokio_rustls::TlsConnector>>> =
+	LazyLock::new(|| Mutex::new(HashMap::new()));
+
+const MAX_CACHED_CONNECTORS: usize = 64;
 
 #[derive(Debug)]
 struct Pinned {
@@ -73,12 +88,21 @@ impl ServerCertVerifier for Pinned {
 	}
 }
 
-/// A TLS connector that trusts only the certificate with `fingerprint`.
+/// A cached TLS connector that trusts only the certificate with `fingerprint`
+/// and advertises HTTP/2 (`h2`) with fallback to `http/1.1`.
 pub(crate) fn connector(
 	fingerprint: [u8; 32],
 ) -> Result<tokio_rustls::TlsConnector, rustls::Error> {
-	let provider = Arc::new(rustls::crypto::ring::default_provider());
-	let config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
+	{
+		let cache = CONNECTOR_CACHE
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		if let Some(existing) = cache.get(&fingerprint) {
+			return Ok(existing.clone());
+		}
+	}
+	let provider = Arc::clone(&CRYPTO_PROVIDER);
+	let mut config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
 		.with_safe_default_protocol_versions()?
 		.dangerous()
 		.with_custom_certificate_verifier(Arc::new(Pinned {
@@ -86,7 +110,16 @@ pub(crate) fn connector(
 			provider,
 		}))
 		.with_no_client_auth();
-	Ok(tokio_rustls::TlsConnector::from(Arc::new(config)))
+	config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+	let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+	let mut cache = CONNECTOR_CACHE
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	if cache.len() >= MAX_CACHED_CONNECTORS {
+		cache.clear();
+	}
+	cache.insert(fingerprint, connector.clone());
+	Ok(connector)
 }
 
 /// Parse a hex fingerprint.

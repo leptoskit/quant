@@ -65,6 +65,18 @@ pub struct Signed<T> {
 	pub caller: Caller,
 	/// What they sent.
 	pub body: T,
+	/// Whether the client advertised support for compact binary series
+	/// responses.
+	pub accepts_series_bin: bool,
+}
+
+/// A signed series ingest request carrying either JSON or compact binary
+/// series.
+pub struct SignedSeries {
+	/// Who sent it.
+	pub caller: Caller,
+	/// The decoded ingest batch.
+	pub body: quant_api::IngestSeries,
 }
 
 /// A signed request from any paired client, approved or not.
@@ -81,6 +93,40 @@ pub struct SignedBytes {
 	pub body: Bytes,
 	/// The request's query string.
 	pub query: Option<String>,
+}
+
+fn header_is_gzip(parts: &Parts) -> bool {
+	parts
+		.headers
+		.get(axum::http::header::CONTENT_ENCODING)
+		.and_then(|v| v.to_str().ok())
+		.is_some_and(|v| v.trim().eq_ignore_ascii_case("gzip"))
+}
+
+fn header_accepts_series_bin(parts: &Parts) -> bool {
+	parts
+		.headers
+		.get(axum::http::header::ACCEPT)
+		.and_then(|v| v.to_str().ok())
+		.is_some_and(|v| v.contains(quant_api::series_bin::SERIES_BIN_MIME))
+}
+
+fn maybe_decompress<'a>(parts: &Parts, raw: &'a [u8]) -> Result<std::borrow::Cow<'a, [u8]>, Error> {
+	use std::io::Read;
+
+	if raw.is_empty() || !header_is_gzip(parts) {
+		return Ok(std::borrow::Cow::Borrowed(raw));
+	}
+	let mut decoder = flate2::read::GzDecoder::new(raw);
+	let mut out = Vec::with_capacity(raw.len().saturating_mul(3).min(MAX_BODY));
+	let mut limited = (&mut decoder).take((MAX_BODY + 1) as u64);
+	limited
+		.read_to_end(&mut out)
+		.map_err(|_| Error::Invalid("bad gzip request body".into()))?;
+	if out.len() > MAX_BODY {
+		return Err(Error::Invalid("decompressed body too large".into()));
+	}
+	Ok(std::borrow::Cow::Owned(out))
 }
 
 fn verify(state: &State, parts: &Parts, body: &[u8]) -> Result<Client, Error> {
@@ -222,9 +268,43 @@ impl<T: DeserializeOwned + Send> FromRequest<Arc<State>> for Signed<T> {
 		let client = verify(state, &parts, &bytes)?;
 		let meta = meta_of(&parts);
 		let caller = admit(state, client, meta, parts.uri.path())?;
-		let json: &[u8] = if bytes.is_empty() { b"null" } else { &bytes };
+		let accepts_series_bin = header_accepts_series_bin(&parts);
+		let decoded = maybe_decompress(&parts, &bytes)?;
+		let json: &[u8] = if decoded.is_empty() {
+			b"null"
+		} else {
+			&decoded
+		};
 		let body = serde_json::from_slice(json).map_err(|e| Error::Invalid(e.to_string()))?;
-		Ok(Signed { caller, body })
+		Ok(Signed {
+			caller,
+			body,
+			accepts_series_bin,
+		})
+	}
+}
+
+impl FromRequest<Arc<State>> for SignedSeries {
+	type Rejection = Error;
+
+	async fn from_request(request: Request, state: &Arc<State>) -> Result<Self, Self::Rejection> {
+		let (parts, body) = request.into_parts();
+		let bytes = read_body(body).await?;
+		let client = verify(state, &parts, &bytes)?;
+		let meta = meta_of(&parts);
+		let caller = admit(state, client, meta, parts.uri.path())?;
+		let decoded = maybe_decompress(&parts, &bytes)?;
+		let is_bin = parts
+			.headers
+			.get(axum::http::header::CONTENT_TYPE)
+			.and_then(|v| v.to_str().ok())
+			.is_some_and(|ct| ct.starts_with(quant_api::series_bin::SERIES_BIN_MIME));
+		let body = if is_bin {
+			quant_api::series_bin::decode_ingest_series(&decoded).map_err(Error::Invalid)?
+		} else {
+			serde_json::from_slice(&decoded).map_err(|e| Error::Invalid(e.to_string()))?
+		};
+		Ok(SignedSeries { caller, body })
 	}
 }
 

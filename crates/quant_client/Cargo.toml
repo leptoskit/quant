@@ -13,10 +13,11 @@ rustls = { workspace = true }
 sha2 = { workspace = true }
 tokio-rustls = { workspace = true }
 base64 = { workspace = true }
+flate2 = { workspace = true }
 hex = { workspace = true }
-bytes = "1"
+bytes = { workspace = true }
 http-body-util = { workspace = true }
-hyper = { workspace = true, features = ["client", "http1"] }
+hyper = { workspace = true, features = ["client", "http1", "http2"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 jiff = { workspace = true }
 quant_access = { workspace = true }
