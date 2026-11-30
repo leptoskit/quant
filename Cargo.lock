@@ -6797,6 +6797,7 @@ dependencies = [
  "quant_crypto",
  "quant_daemon",
  "quant_store",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

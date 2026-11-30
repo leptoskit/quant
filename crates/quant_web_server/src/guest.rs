@@ -1,9 +1,7 @@
 //! Serve the product build's entry point and its exact local resources.
 
-use std::fs;
 use std::io;
 use std::net::SocketAddr;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use axum::Router;
@@ -18,6 +16,10 @@ use axum::middleware::Next;
 use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::routing::get;
+
+mod assets;
+
+use assets::Build;
 
 const FILES: &[(&str, &str, &str)] = &[
 	("/", "index.html", "text/html; charset=utf-8"),
@@ -43,9 +45,9 @@ const POLICY: &str = concat!(
 );
 
 pub(super) fn router(assets: &Path, vault: &Path, address: SocketAddr) -> io::Result<Router> {
-	let assets = assets.canonicalize()?;
+	let build = Build::open(assets)?;
 	let vault = vault.canonicalize()?;
-	if assets.starts_with(&vault) || vault.starts_with(&assets) {
+	if build.path.starts_with(&vault) || vault.starts_with(&build.path) {
 		return Err(io::Error::new(
 			io::ErrorKind::InvalidInput,
 			"the product build and vault directories must be separate",
@@ -56,10 +58,7 @@ pub(super) fn router(assets: &Path, vault: &Path, address: SocketAddr) -> io::Re
 	// URL parameters never reach the file system.
 	let mut router = Router::new();
 	for &(route, file, mime) in FILES {
-		let path = assets.join(file);
-		let body = read_asset(&path).map_err(|error| {
-			io::Error::new(error.kind(), format!("{}: {error}", path.display()))
-		})?;
+		let body = Bytes::from(build.read(Path::new(file))?);
 		router = router.route(
 			route,
 			get(move || async move { ([(header::CONTENT_TYPE, mime)], body) }),
@@ -76,25 +75,6 @@ pub(super) fn router(assets: &Path, vault: &Path, address: SocketAddr) -> io::Re
 			boundary(host.clone(), request, next)
 		})),
 	)
-}
-
-fn read_asset(path: &Path) -> io::Result<Bytes> {
-	if path.canonicalize()? != path {
-		return Err(io::Error::new(
-			io::ErrorKind::InvalidInput,
-			"symbolic links cannot be served as product assets",
-		));
-	}
-
-	let metadata = fs::metadata(path)?;
-	if !metadata.is_file() || metadata.nlink() != 1 {
-		return Err(io::Error::new(
-			io::ErrorKind::InvalidInput,
-			"product assets must be regular files without hard links",
-		));
-	}
-
-	fs::read(path).map(Bytes::from)
 }
 
 async fn boundary(host: String, request: Request, next: Next) -> Response {
@@ -129,39 +109,23 @@ async fn boundary(host: String, request: Request, next: Next) -> Response {
 
 #[cfg(test)]
 mod tests {
+	use std::fs;
 	use std::os::unix::fs::symlink;
 
 	use super::*;
-
-	#[test]
-	fn rejects_links_to_files_outside_the_build() {
-		let fixture = tempfile::tempdir().unwrap();
-		let root = fixture.path().canonicalize().unwrap();
-		let vault_file = root.join("quant.db");
-		let assets = root.join("web");
-		fs::create_dir(&assets).unwrap();
-		fs::write(&vault_file, "vault fixture").unwrap();
-		let index = assets.join("index.html");
-
-		symlink(&vault_file, &index).unwrap();
-		assert_eq!(
-			read_asset(&index).unwrap_err().kind(),
-			io::ErrorKind::InvalidInput
-		);
-		fs::remove_file(&index).unwrap();
-		fs::hard_link(&vault_file, &index).unwrap();
-		assert_eq!(
-			read_asset(&index).unwrap_err().kind(),
-			io::ErrorKind::InvalidInput
-		);
-	}
 
 	#[test]
 	fn rejects_overlapping_build_and_vault_paths() {
 		let fixture = tempfile::tempdir().unwrap();
 		let vault = fixture.path().join("vault");
 		fs::create_dir(&vault).unwrap();
-		let error = router(fixture.path(), &vault, "127.0.0.1:7718".parse().unwrap()).unwrap_err();
-		assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+		let alias = vault.join("assets");
+		symlink(fixture.path(), &alias).unwrap();
+
+		for path in [fixture.path(), &alias] {
+			let error = router(path, &vault, "127.0.0.1:7718".parse().unwrap()).unwrap_err();
+			assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+			assert!(error.to_string().contains("must be separate"));
+		}
 	}
 }
