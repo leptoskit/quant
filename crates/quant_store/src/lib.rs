@@ -72,6 +72,29 @@ pub enum StoreError {
 	/// A value was rejected.
 	#[error("invalid: {0}")]
 	Invalid(String),
+	/// The vault was written by a newer build. Opening it here would read or
+	/// write state this build does not understand, so it is refused untouched.
+	#[error(
+		"vault schema version {found} is newer than version {supported} supported by this build; \
+		 update Quant to open this vault, or restore the pre-upgrade vault copy from backup (the \
+		 vault was not modified)"
+	)]
+	SchemaTooNew {
+		/// The version in the database header.
+		found: i64,
+		/// The newest version this build applies.
+		supported: usize,
+	},
+	/// The database header carries a schema version that cannot be valid, so
+	/// the vault may be damaged. It is refused rather than replayed from zero.
+	#[error(
+		"vault schema version {found} is not valid; the vault header may be corrupt, so restore a \
+		 verified backup rather than editing it (the vault was not modified)"
+	)]
+	SchemaInvalid {
+		/// The version in the database header.
+		found: i64,
+	},
 	/// A grant refused the operation: revoked, expired, out of scope, or
 	/// over its limit. The context decides how much of that to reveal.
 	#[error(transparent)]
@@ -364,6 +387,10 @@ impl Store {
 		{
 			return Err(StoreError::WrongKey);
 		}
+		// Refuse a schema this build cannot open before the pragmas below or a
+		// migration can alter the file. An older binary must never run against
+		// newer state, and a damaged version must never replay from zero.
+		schema::supported_version(&conn)?;
 		if spool {
 			conn.execute_batch(
 				"PRAGMA journal_mode = WAL;
@@ -471,7 +498,80 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
+	use std::fs;
+	use std::path::Path;
+	use std::path::PathBuf;
+
+	use jiff::SignedDuration;
+	use quant_core::DeviceId;
+	use quant_core::Record;
+	use quant_core::TimeRange;
+	use quant_crypto::KdfParams;
+	use rusqlite::params;
+
 	use super::*;
+	use crate::schema;
+
+	const PASS: &str = "correct horse battery staple";
+
+	fn frame(text: &str) -> Record {
+		Record::new("screen.frame".parse().unwrap(), DeviceId::new())
+			.starting(Timestamp::now())
+			.with_text(text)
+	}
+
+	fn current_version() -> i64 {
+		i64::try_from(schema::SCHEMA_VERSION).unwrap()
+	}
+
+	/// A cleanly closed, encrypted vault database holding one record.
+	fn vault_with_a_record(path: &Path, key: &VaultKey) -> Record {
+		let record = frame("a historic frame");
+		let store = Store::open(path, key).unwrap();
+		store.insert_records(std::slice::from_ref(&record)).unwrap();
+		store
+			.conn()
+			.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+			.unwrap();
+		drop(store);
+		record
+	}
+
+	fn user_version(path: &Path, key: &VaultKey) -> i64 {
+		let conn = Connection::open(path).unwrap();
+		conn.execute_batch(&format!(
+			"PRAGMA key = \"{}\";",
+			key.sqlcipher_pragma().as_str()
+		))
+		.unwrap();
+		conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+			.unwrap()
+	}
+
+	/// Rewrite `user_version` with the owner key, standing in for the header a
+	/// newer or damaged build would leave behind.
+	fn set_user_version(path: &Path, key: &VaultKey, version: i64) {
+		let conn = Connection::open(path).unwrap();
+		conn.execute_batch(&format!(
+			"PRAGMA key = \"{}\";
+			 PRAGMA user_version = {version};",
+			key.sqlcipher_pragma().as_str()
+		))
+		.unwrap();
+	}
+
+	fn copy_tree(from: &Path, to: &Path) {
+		fs::create_dir_all(to).unwrap();
+		for entry in fs::read_dir(from).unwrap() {
+			let entry = entry.unwrap();
+			let target = to.join(entry.file_name());
+			if entry.file_type().unwrap().is_dir() {
+				copy_tree(&entry.path(), &target);
+			} else {
+				fs::copy(entry.path(), &target).unwrap();
+			}
+		}
+	}
 
 	#[test]
 	fn selector_matches_families_and_stream_prefixes() {
@@ -514,5 +614,202 @@ mod tests {
 		drop(store);
 		let bytes = std::fs::read(&path).unwrap();
 		assert!(!bytes.starts_with(b"SQLite format 3"));
+	}
+
+	#[test]
+	fn a_historic_vault_upgrades_and_keeps_its_records() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("quant.db");
+		let key = VaultKey::generate();
+		let record = frame("a bridge over quiet water");
+
+		// A real first-version vault captured rows with exactly these columns,
+		// before later migrations added tables and indexes.
+		{
+			let conn = Connection::open(&path).unwrap();
+			conn.execute_batch(&format!(
+				"PRAGMA key = \"{}\";",
+				key.sqlcipher_pragma().as_str()
+			))
+			.unwrap();
+			schema::apply_through(&conn, 1).unwrap();
+			conn.execute(
+				"INSERT INTO records (id, stream, family, device, start_us, observed_us, text)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+				params![
+					record.id.0.as_bytes().as_slice(),
+					record.stream.as_str(),
+					record.stream.family().as_str(),
+					record.device.0.as_bytes().as_slice(),
+					micros(record.start),
+					record.text.as_deref(),
+				],
+			)
+			.unwrap();
+		}
+
+		let store = Store::open(&path, &key).unwrap();
+		assert_eq!(user_version(&path, &key), current_version());
+		assert_eq!(store.record(record.id).unwrap(), Some(record.clone()));
+		let range =
+			TimeRange::new(record.start, record.start + SignedDuration::from_hours(1)).unwrap();
+		let hits = store
+			.search(&RecordQuery::new(Selector::all(), range).search("bridge"))
+			.unwrap();
+		assert_eq!(hits.len(), 1);
+		assert_eq!(hits[0].record.id, record.id);
+		assert!(store.integrity_check().unwrap());
+	}
+
+	#[test]
+	fn reopening_a_current_vault_changes_nothing() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("quant.db");
+		let key = VaultKey::generate();
+		let record = vault_with_a_record(&path, &key);
+		assert_eq!(user_version(&path, &key), current_version());
+
+		let store = Store::open(&path, &key).unwrap();
+		assert_eq!(user_version(&path, &key), current_version());
+		assert_eq!(store.record(record.id).unwrap(), Some(record.clone()));
+		assert!(store.integrity_check().unwrap());
+	}
+
+	#[test]
+	fn unsupported_schema_versions_are_refused_before_any_write() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("quant.db");
+		let key = VaultKey::generate();
+		let record = vault_with_a_record(&path, &key);
+
+		for version in [-1, current_version() + 1] {
+			set_user_version(&path, &key, version);
+			let before = fs::read(&path).unwrap();
+			let Err(error) = Store::open(&path, &key) else {
+				panic!("schema version {version} must be refused");
+			};
+			let message = error.to_string();
+			if version < 0 {
+				assert!(matches!(&error, StoreError::SchemaInvalid { found } if *found == version));
+				assert!(message.contains("backup"), "{message}");
+			} else {
+				assert!(matches!(
+					&error,
+					StoreError::SchemaTooNew { found, supported }
+						if *found == version && *supported == schema::SCHEMA_VERSION
+				));
+				assert!(message.contains("update Quant"), "{message}");
+			}
+			assert_eq!(
+				fs::read(&path).unwrap(),
+				before,
+				"refusing schema version {version} wrote to the vault"
+			);
+			assert!(!PathBuf::from(format!("{}-wal", path.display())).exists());
+			assert!(!PathBuf::from(format!("{}-shm", path.display())).exists());
+		}
+
+		// The refused opens left the data intact for the right binary.
+		set_user_version(&path, &key, current_version());
+		let store = Store::open(&path, &key).unwrap();
+		assert_eq!(store.record(record.id).unwrap(), Some(record));
+		assert!(store.integrity_check().unwrap());
+	}
+
+	#[test]
+	fn a_copied_vault_restores_with_its_records_and_media() {
+		let dir = tempfile::tempdir().unwrap();
+		let source = VaultPaths::new(dir.path().join("vault"));
+		let record = frame("backed up");
+		let media_hash = {
+			let vault = Vault::create(source.clone(), PASS, KdfParams::INSECURE_FAST).unwrap();
+			vault
+				.store
+				.insert_records(std::slice::from_ref(&record))
+				.unwrap();
+			let media = vault.put_media(b"sealed audio", "audio/wav", None).unwrap();
+			vault
+				.store
+				.conn()
+				.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+				.unwrap();
+			media.hash
+		};
+
+		let restored = VaultPaths::new(dir.path().join("restored"));
+		copy_tree(&source.root, &restored.root);
+
+		let vault = Vault::unlock(restored, PASS).unwrap();
+		assert_eq!(vault.store.record(record.id).unwrap(), Some(record));
+		assert_eq!(vault.get_media(&media_hash).unwrap(), b"sealed audio");
+		assert!(vault.store.integrity_check().unwrap());
+	}
+
+	#[test]
+	fn a_newer_vault_is_refused_untouched() {
+		let dir = tempfile::tempdir().unwrap();
+		let paths = VaultPaths::new(dir.path().join("vault"));
+		let record = frame("still here");
+		let key = {
+			let vault = Vault::create(paths.clone(), PASS, KdfParams::INSECURE_FAST).unwrap();
+			vault
+				.store
+				.insert_records(std::slice::from_ref(&record))
+				.unwrap();
+			vault
+				.store
+				.conn()
+				.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+				.unwrap();
+			vault.key().clone()
+		};
+		set_user_version(&paths.db(), &key, current_version() + 1);
+
+		let manifest = fs::read(paths.manifest()).unwrap();
+		let db = fs::read(paths.db()).unwrap();
+		let Err(error) = Vault::unlock(paths.clone(), PASS) else {
+			panic!("a vault from a newer build must not open");
+		};
+		assert!(
+			matches!(&error, StoreError::SchemaTooNew { found, .. } if *found == current_version() + 1)
+		);
+		assert_eq!(fs::read(paths.manifest()).unwrap(), manifest);
+		assert_eq!(fs::read(paths.db()).unwrap(), db);
+		assert!(!fs::read_dir(&paths.root).unwrap().any(|entry| {
+			let name = entry.unwrap().file_name();
+			let name = name.to_string_lossy();
+			name.ends_with("-wal") || name.ends_with("-shm")
+		}));
+
+		set_user_version(&paths.db(), &key, current_version());
+		let vault = Vault::unlock(paths, PASS).unwrap();
+		assert_eq!(vault.store.record(record.id).unwrap(), Some(record));
+	}
+
+	#[test]
+	fn spool_databases_still_open_and_reopen() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("spool.db");
+		let key = VaultKey::generate();
+		let record = frame("queued");
+		{
+			let store = Store::open_spool(&path, &key).unwrap();
+			store.insert_records(std::slice::from_ref(&record)).unwrap();
+			let triggers: i64 = store
+				.conn()
+				.query_row(
+					"SELECT count(*) FROM sqlite_master
+					 WHERE type = 'trigger' AND name LIKE 'records_fts%'",
+					[],
+					|row| row.get(0),
+				)
+				.unwrap();
+			assert_eq!(triggers, 0);
+			assert_eq!(store.backlog_counts().unwrap(), (1, 0));
+		}
+
+		let store = Store::open_spool(&path, &key).unwrap();
+		assert_eq!(store.oldest_records(10).unwrap().len(), 1);
+		assert_eq!(user_version(&path, &key), current_version());
 	}
 }
