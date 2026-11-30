@@ -4,30 +4,44 @@ import androidx.wear.watchface.complications.data.ComplicationData
 import androidx.wear.watchface.complications.data.ComplicationType
 import androidx.wear.watchface.complications.data.PlainComplicationText
 import androidx.wear.watchface.complications.data.ShortTextComplicationData
+import androidx.wear.watchface.complications.data.TimeRange
 import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import androidx.wear.watchface.complications.datasource.SuspendingComplicationDataSourceService
+import java.time.Instant
 
-/**
- * Watch-face complication reporting latest heart rate or recording state.
- */
+/** Watch-face complication reporting recording status. */
 class ComplicationDataSource : SuspendingComplicationDataSourceService() {
     override fun getPreviewData(type: ComplicationType): ComplicationData? =
-        buildShortText("72", "Quant")
+        if (type == ComplicationType.SHORT_TEXT) buildShortText(null) else null
 
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         if (request.complicationType != ComplicationType.SHORT_TEXT) {
             return null
         }
-        val prefs = getSharedPreferences("quant_watch_status", MODE_PRIVATE)
-        val badge = prefs.getString("badge", "REC") ?: "REC"
-        return buildShortText(badge, "Quant")
+        return complicationAt(System.currentTimeMillis())
     }
 
-    private fun buildShortText(value: String, title: String): ComplicationData =
-        ShortTextComplicationData.Builder(
+    internal fun complicationAt(now: Long): ShortTextComplicationData =
+        buildShortText(WatchStatus.read(this, now))
+
+    private fun buildShortText(status: WatchStatus?): ShortTextComplicationData {
+        val value = status?.state?.badge ?: "Open"
+        val description = status?.state?.label ?: "Open for status"
+        val data = ShortTextComplicationData.Builder(
             text = PlainComplicationText.Builder(value).build(),
-            contentDescription = PlainComplicationText.Builder("$title $value").build(),
+            contentDescription = PlainComplicationText.Builder("Quant. $description").build(),
         )
-            .setTitle(PlainComplicationText.Builder(title).build())
-            .build()
+            .setTitle(PlainComplicationText.Builder("Quant").build())
+
+        if (status != null) {
+            data.setValidTimeRange(
+                TimeRange.between(
+                    Instant.ofEpochMilli(status.observedAt),
+                    Instant.ofEpochMilli(status.expiresAt),
+                ),
+            )
+        }
+
+        return data.build()
+    }
 }

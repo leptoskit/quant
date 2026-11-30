@@ -10,38 +10,41 @@ import androidx.wear.tiles.TileService as AndroidXTileService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
-/**
- * Glanceable Wear OS Tile summarizing Quant recording status and latest
- * heart rate / steps without waking the full Wasm UI.
- */
+/** Glanceable recording status without waking the app. */
 class TileService : AndroidXTileService() {
     override fun onTileRequest(
         requestParams: RequestBuilders.TileRequest,
-    ): ListenableFuture<TileBuilders.Tile> {
-        val prefs = getSharedPreferences("quant_watch_status", MODE_PRIVATE)
-        val headline = prefs.getString("headline", "Quant") ?: "Quant"
-        val vitals = prefs.getString("vitals", "Open to record") ?: "Open to record"
+    ): ListenableFuture<TileBuilders.Tile> = Futures.immediateFuture(tileAt(System.currentTimeMillis()))
 
+    internal fun tileAt(now: Long): TileBuilders.Tile {
+        val status = WatchStatus.read(this, now)
+        val timeline = TimelineBuilders.Timeline.Builder()
+            .addTimelineEntry(entry("Open for status").build())
+
+        if (status != null) {
+            val validity = TimelineBuilders.TimeInterval.Builder()
+                .setStartMillis(status.observedAt)
+                .setEndMillis(status.expiresAt)
+                .build()
+            timeline.addTimelineEntry(entry(status.state.label).setValidity(validity).build())
+        }
+
+        return TileBuilders.Tile.Builder()
+            .setResourcesVersion("1")
+            .setFreshnessIntervalMillis(5 * 60 * 1000L)
+            .setTileTimeline(timeline.build())
+            .build()
+    }
+
+    private fun entry(label: String): TimelineBuilders.TimelineEntry.Builder {
         val column = LayoutElementBuilders.Column.Builder()
             .setWidth(DimensionBuilders.expand())
-            .addContent(LayoutElementBuilders.Text.Builder().setText(headline).build())
-            .addContent(LayoutElementBuilders.Text.Builder().setText(vitals).build())
+            .addContent(LayoutElementBuilders.Text.Builder().setText("Quant").build())
+            .addContent(LayoutElementBuilders.Text.Builder().setText(label).build())
             .build()
 
-        val timeline = TimelineBuilders.Timeline.Builder()
-            .addTimelineEntry(
-                TimelineBuilders.TimelineEntry.Builder()
-                    .setLayout(LayoutElementBuilders.Layout.Builder().setRoot(column).build())
-                    .build(),
-            )
-            .build()
-
-        val tile = TileBuilders.Tile.Builder()
-            .setResourcesVersion("1")
-            .setFreshnessIntervalMillis(15 * 60 * 1000L)
-            .setTileTimeline(timeline)
-            .build()
-        return Futures.immediateFuture(tile)
+        return TimelineBuilders.TimelineEntry.Builder()
+            .setLayout(LayoutElementBuilders.Layout.Builder().setRoot(column).build())
     }
 
     override fun onTileResourcesRequest(

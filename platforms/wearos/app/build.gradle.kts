@@ -70,11 +70,19 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
+    // Wear OS provides these classes on the device.
+    val wearSdk = androidComponents.sdkComponents.sdkDirectory.map {
+        it.file("platforms/android-${android.compileSdk}/optional/wear-sdk.jar")
+    }
+    testRuntimeOnly(files(wearSdk))
+
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.google.guava:guava:33.3.1-android")
     implementation("androidx.wear:wear:1.3.0")
     implementation("androidx.wear.protolayout:protolayout:1.2.1")
-    implementation("androidx.wear.tiles:tiles:1.4.0")
+    implementation("androidx.wear.tiles:tiles:1.5.0")
     implementation("androidx.wear.watchface:watchface-complications-data-source-ktx:1.2.1")
     file("../../../.leptoskit/wearos/plugin-dependencies.txt").readLines().forEach {
         implementation(it)

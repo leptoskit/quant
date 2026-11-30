@@ -16,6 +16,7 @@
     <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY"/>
 
     <application
+        android:name="dev.leptoskit.quant.wearos.WearApplication"
         android:label="Quant"
         android:theme="@style/QuantWearTheme"
         android:enableOnBackInvokedCallback="true"
@@ -58,7 +59,7 @@
                 android:value="SHORT_TEXT"/>
             <meta-data
                 android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
-                android:value="900"/>
+                android:value="300"/>
         </service>
     </application>
 </manifest>

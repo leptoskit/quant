@@ -37,6 +37,7 @@ use crate::worker::Shared;
 pub fn start(
 	host: &mut WasmHost<HeadlessBackend>,
 	config: Config,
+	shared: Shared,
 ) -> Result<Box<dyn AppService>, Error> {
 	let methods = [
 		MethodId(phone::WATCH),
@@ -48,7 +49,7 @@ pub fn start(
 	for method in methods {
 		bridge.grant(plugin, method, true)?;
 	}
-	let shared = Arc::new(Shared::default());
+	let shared = Arc::new(shared);
 	let (jobs, thread) = worker::spawn(config, Arc::clone(&shared)).map_err(|_| Error::Native)?;
 	Ok(Box::new(Service {
 		shared,

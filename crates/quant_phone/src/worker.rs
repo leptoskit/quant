@@ -189,6 +189,8 @@ pub struct Request {
 #[derive(Default)]
 pub struct Shared {
 	inner: Mutex<Inner>,
+	#[cfg(any(test, all(target_os = "android", feature = "watch")))]
+	wear_status: Option<Mutex<crate::wear_status::Publisher>>,
 }
 
 #[derive(Default)]
@@ -202,6 +204,14 @@ struct Inner {
 }
 
 impl Shared {
+	#[cfg(any(test, all(target_os = "android", feature = "watch")))]
+	pub(crate) fn with_wear_status(cache: &std::path::Path) -> Self {
+		Self {
+			wear_status: Some(Mutex::new(crate::wear_status::Publisher::new(cache))),
+			..Self::default()
+		}
+	}
+
 	fn lock(&self) -> MutexGuard<'_, Inner> {
 		self.inner
 			.lock()
@@ -250,6 +260,14 @@ impl Shared {
 	}
 
 	fn update(&self, mut next: Snapshot) {
+		#[cfg(any(test, all(target_os = "android", feature = "watch")))]
+		if let Some(status) = &self.wear_status {
+			status
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner)
+				.publish(&next, Timestamp::now());
+		}
+
 		let changed = {
 			let mut inner = self.lock();
 			next.version = inner.snapshot.version;
@@ -2510,6 +2528,48 @@ fn companion_problem(error: &ClientError, capability: CompanionCapability) -> St
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn wear_os_worker_publishes_and_clears_recording_status() {
+		let data = tempfile::tempdir().unwrap();
+		let cache = tempfile::tempdir().unwrap();
+		let status = cache.path().join("quant-watch-status-v1");
+		let fixtures = std::env::var_os("QUANT_WEAR_STATUS_FIXTURES");
+		let mut worker = Worker::new(
+			Config::for_app(data.path().to_path_buf()),
+			Arc::new(Shared::with_wear_status(cache.path())),
+		);
+		worker.publish();
+		assert!(!status.exists());
+
+		worker.link = Link::Ready;
+		worker.storage = Storage::Open;
+		worker.latest_heart_rate_bpm = Some(191);
+		worker.steps_today = 12_345;
+		for (collecting, state) in [(true, "recording"), (false, "paused")] {
+			worker.saved.collecting = collecting;
+			worker.publish();
+			let bytes = std::fs::read_to_string(&status).unwrap();
+			let (wire, millis) = bytes.split_once(' ').unwrap();
+			assert_eq!(wire, state);
+			assert!(millis.parse::<i64>().unwrap() > 0);
+
+			if let Some(fixtures) = &fixtures {
+				std::fs::write(std::path::Path::new(fixtures).join(state), bytes).unwrap();
+			}
+		}
+
+		worker.forget().unwrap();
+		worker.publish();
+		assert!(!status.exists());
+
+		worker.link = Link::Ready;
+		worker.publish();
+		assert!(status.exists());
+		worker.storage = Storage::Locked;
+		worker.publish();
+		assert!(!status.exists());
+	}
 
 	#[test]
 	fn only_pinned_pairing_links_are_accepted() {
