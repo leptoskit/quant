@@ -2,6 +2,8 @@ use std::fs;
 use std::io::Read;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use jiff::Timestamp;
 use quant_core::MediaRef;
@@ -20,6 +22,7 @@ use crate::micros;
 pub struct MediaStore {
 	dir: PathBuf,
 	sealer: MediaSealer,
+	shards: [AtomicBool; 256],
 }
 
 fn valid_hash(hash: &str) -> bool {
@@ -29,12 +32,25 @@ fn valid_hash(hash: &str) -> bool {
 			.all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+fn shard_index(hash: &str) -> usize {
+	let hex_nibble = |b: u8| -> usize {
+		match b {
+			b'0'..=b'9' => usize::from(b - b'0'),
+			b'a'..=b'f' => usize::from(b - b'a' + 10),
+			_ => 0,
+		}
+	};
+	let bytes = hash.as_bytes();
+	(hex_nibble(bytes[0]) << 4) | hex_nibble(bytes[1])
+}
+
 impl MediaStore {
 	/// Media under `dir`, sealed with the vault's media key.
 	pub fn new(dir: PathBuf, key: &VaultKey) -> Self {
 		Self {
 			dir,
 			sealer: MediaSealer::new(key),
+			shards: std::array::from_fn(|_| AtomicBool::new(false)),
 		}
 	}
 
@@ -53,7 +69,11 @@ impl MediaStore {
 			return Ok(media);
 		}
 		let parent = path.parent().expect("media paths have a parent");
-		fs::create_dir_all(parent)?;
+		let shard = shard_index(&media.hash);
+		if !self.shards[shard].load(Ordering::Relaxed) {
+			fs::create_dir_all(parent)?;
+			self.shards[shard].store(true, Ordering::Relaxed);
+		}
 		let sealed = self.sealer.seal(&media.hash, bytes);
 		let temp = parent.join(format!(".{}.tmp", media.hash));
 		{
@@ -65,14 +85,14 @@ impl MediaStore {
 		Ok(media)
 	}
 
-	/// Open stored media.
+	/// Open stored media, decrypting in place inside the read buffer.
 	pub fn get(&self, hash: &str) -> Result<Vec<u8>> {
 		let sealed = match fs::read(self.path(hash)?) {
 			Ok(sealed) => sealed,
 			Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(StoreError::NotFound),
 			Err(e) => return Err(e.into()),
 		};
-		Ok(self.sealer.open(hash, &sealed)?)
+		Ok(self.sealer.open_in_place(hash, sealed)?)
 	}
 
 	/// Open media with a hard allocation limit before reading or decrypting it.
@@ -92,15 +112,14 @@ impl MediaStore {
 		if sealed_len > u64::try_from(cap).unwrap_or(u64::MAX) {
 			return Err(too_large());
 		}
-		// The bounded size is known; allocate once instead of repeatedly
-		// growing and copying the encrypted audio buffer.
+		// The bounded size is known; allocate once and decrypt in place.
 		let mut sealed = Vec::with_capacity(usize::try_from(sealed_len).map_err(|_| too_large())?);
 		file.take(u64::try_from(cap.saturating_add(1)).unwrap_or(u64::MAX))
 			.read_to_end(&mut sealed)?;
 		if sealed.len() > cap {
 			return Err(too_large());
 		}
-		let plain = self.sealer.open(hash, &sealed)?;
+		let plain = self.sealer.open_in_place(hash, sealed)?;
 		if plain.len() > max_bytes {
 			return Err(too_large());
 		}
@@ -120,28 +139,30 @@ impl MediaStore {
 impl Store {
 	/// Remember that media was stored and when it should be swept.
 	pub fn note_media(&self, media: &MediaRef, expires: Option<Timestamp>) -> Result<()> {
-		self.conn().execute(
-			"INSERT INTO media (hash, mime, size, stored_us, expires_us) VALUES (?1, ?2, ?3, ?4, \
-			 ?5)
-			 ON CONFLICT (hash) DO UPDATE SET expires_us = CASE
-				WHEN excluded.expires_us IS NULL OR media.expires_us IS NULL THEN NULL
-				ELSE max(media.expires_us, excluded.expires_us) END",
-			params![
+		self.conn()
+			.prepare_cached(
+				"INSERT INTO media (hash, mime, size, stored_us, expires_us) VALUES (?1, ?2, ?3, \
+				 ?4, ?5)
+				 ON CONFLICT (hash) DO UPDATE SET expires_us = CASE
+					WHEN excluded.expires_us IS NULL OR media.expires_us IS NULL THEN NULL
+					ELSE max(media.expires_us, excluded.expires_us) END",
+			)?
+			.execute(params![
 				media.hash,
 				media.mime,
 				i64::try_from(media.size).unwrap_or(i64::MAX),
 				micros(Timestamp::now()),
 				expires.map(micros),
-			],
-		)?;
+			])?;
 		Ok(())
 	}
 
 	/// Whether media with `hash` is still held.
 	pub fn has_media(&self, hash: &str) -> Result<bool> {
 		Ok(self
-			.conn()
-			.query_row("SELECT 1 FROM media WHERE hash = ?1", [hash], |_| Ok(()))
+			.read_conn()
+			.prepare_cached("SELECT 1 FROM media WHERE hash = ?1")?
+			.query_row([hash], |_| Ok(()))
 			.optional()?
 			.is_some())
 	}
@@ -149,16 +170,26 @@ impl Store {
 	/// The media type of held media.
 	pub fn media_mime(&self, hash: &str) -> Result<Option<String>> {
 		Ok(self
-			.conn()
-			.query_row("SELECT mime FROM media WHERE hash = ?1", [hash], |r| {
-				r.get(0)
-			})
+			.read_conn()
+			.prepare_cached("SELECT mime FROM media WHERE hash = ?1")?
+			.query_row([hash], |r| r.get(0))
 			.optional()?)
+	}
+
+	/// The `(mime, size)` metadata of held media in one lookup, so callers can
+	/// check byte budgets before reading and decrypting the blob.
+	pub fn media_meta(&self, hash: &str) -> Result<Option<(String, u64)>> {
+		let row: Option<(String, i64)> = self
+			.read_conn()
+			.prepare_cached("SELECT mime, size FROM media WHERE hash = ?1")?
+			.query_row([hash], |r| Ok((r.get(0)?, r.get(1)?)))
+			.optional()?;
+		Ok(row.map(|(mime, size)| (mime, u64::try_from(size).unwrap_or(0))))
 	}
 
 	/// Hashes of media past its expiry at `now`.
 	pub fn expired_media(&self, now: Timestamp) -> Result<Vec<String>> {
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement = conn.prepare_cached(
 			"SELECT hash FROM media WHERE expires_us IS NOT NULL AND expires_us <= ?1 LIMIT 10000",
 		)?;
@@ -170,10 +201,10 @@ impl Store {
 	/// outlives the buffer chunks it was joined from, even if a chunk's
 	/// content was identical.
 	pub fn set_media_expiry(&self, hash: &str, expires: Option<Timestamp>) -> Result<()> {
-		let changed = self.conn().execute(
-			"UPDATE media SET expires_us = ?2 WHERE hash = ?1",
-			params![hash, expires.map(micros)],
-		)?;
+		let changed = self
+			.conn()
+			.prepare_cached("UPDATE media SET expires_us = ?2 WHERE hash = ?1")?
+			.execute(params![hash, expires.map(micros)])?;
 		if changed == 0 {
 			return Err(StoreError::NotFound);
 		}
@@ -184,7 +215,25 @@ impl Store {
 	/// agents see that something was captured even once the pixels are gone.
 	pub fn forget_media(&self, hash: &str) -> Result<()> {
 		self.conn()
-			.execute("DELETE FROM media WHERE hash = ?1", [hash])?;
+			.prepare_cached("DELETE FROM media WHERE hash = ?1")?
+			.execute([hash])?;
+		Ok(())
+	}
+
+	/// Forget a batch of media hashes in one transaction.
+	pub fn forget_media_batch(&self, hashes: &[String]) -> Result<()> {
+		if hashes.is_empty() {
+			return Ok(());
+		}
+		let mut conn = self.conn();
+		let tx = conn.transaction()?;
+		{
+			let mut delete = tx.prepare_cached("DELETE FROM media WHERE hash = ?1")?;
+			for hash in hashes {
+				delete.execute([hash.as_str()])?;
+			}
+		}
+		tx.commit()?;
 		Ok(())
 	}
 }

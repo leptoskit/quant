@@ -3,14 +3,19 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::RwLock;
+use std::time::Duration;
+use std::time::Instant;
 
 use jiff::SignedDuration;
 use jiff::Timestamp;
+use quant_access::Grant;
 use quant_access::Limiter;
 use quant_access::auth::RequestVerifier;
 use quant_api::CaptureStatus;
 use quant_api::SessionSource;
 use quant_core::Class;
+use quant_core::ClientId;
+use quant_core::DeviceId;
 use quant_core::MediaRef;
 use quant_core::Record;
 use quant_core::SeriesBatch;
@@ -19,6 +24,7 @@ use quant_core::SinkError;
 use quant_core::StreamId;
 use quant_core::StreamSpec;
 use quant_core::builtin_streams;
+use quant_store::Client;
 use quant_store::Vault;
 
 /// How long an owner session lasts.
@@ -26,6 +32,20 @@ pub const OWNER_SESSION: SignedDuration = SignedDuration::from_mins(15);
 
 /// How long an owner-device challenge stays usable.
 pub const CHALLENGE_TTL: SignedDuration = SignedDuration::from_secs(60);
+
+/// How often `last_seen_us` is persisted per client/device. The first request
+/// always writes immediately; repeats inside this window skip the extra write
+/// transaction.
+const TOUCH_DEBOUNCE: Duration = Duration::from_secs(30);
+
+/// Bounded in-memory cache of `(Client, Option<Grant>)`, keyed by `ClientId`
+/// and tagged with `Store::access_epoch()` so any client or grant mutation
+/// invalidates stale entries immediately.
+#[derive(Default)]
+struct ClientCache {
+	epoch: u64,
+	entries: HashMap<ClientId, (Client, Option<Grant>)>,
+}
 
 /// Everything the daemon shares between requests and capture.
 pub struct State {
@@ -39,6 +59,12 @@ pub struct State {
 	pub verifier: Mutex<RequestVerifier>,
 	/// Owner sessions and unlock throttling.
 	pub owner: Mutex<OwnerGate>,
+	/// Epoch-coherent cache of paired clients and their active grants.
+	client_cache: RwLock<ClientCache>,
+	/// Last time each client's `last_seen_us` was written to SQLite.
+	client_last_touched: Mutex<HashMap<ClientId, Instant>>,
+	/// Last time each device's `(name, platform)` row was updated in SQLite.
+	device_last_touched: Mutex<HashMap<DeviceId, (String, String, Instant)>>,
 	/// Capture sources by name.
 	pub capture: Mutex<BTreeMap<String, CaptureStatus>>,
 	/// This machine's capture sources.
@@ -170,12 +196,19 @@ impl State {
 			specs.insert(spec.id.clone(), spec);
 		}
 		let relay_key = quant_relay::RelayKey::from_vault(vault.key());
+		let epoch = vault.store.access_epoch();
 		let state = Self {
 			vault,
 			specs: RwLock::new(specs),
 			limiter: Mutex::new(Limiter::new()),
 			verifier: Mutex::new(RequestVerifier::new()),
 			owner: Mutex::new(OwnerGate::default()),
+			client_cache: RwLock::new(ClientCache {
+				epoch,
+				entries: HashMap::new(),
+			}),
+			client_last_touched: Mutex::new(HashMap::new()),
+			device_last_touched: Mutex::new(HashMap::new()),
 			capture: Mutex::new(BTreeMap::new()),
 			capture_control: crate::capture::Control::default(),
 			started_at: Timestamp::now(),
@@ -209,6 +242,94 @@ impl State {
 		lock(&self.owner)
 	}
 
+	/// Look up a paired client and its active grant from the epoch-coherent
+	/// in-memory cache, falling back to SQLite only on miss or after a client
+	/// or grant mutation.
+	pub fn cached_client_and_grant(
+		&self,
+		id: ClientId,
+	) -> Result<Option<(Client, Option<Grant>)>, quant_store::StoreError> {
+		let epoch = self.vault.store.access_epoch();
+		{
+			let cache = self
+				.client_cache
+				.read()
+				.unwrap_or_else(std::sync::PoisonError::into_inner);
+			if cache.epoch == epoch
+				&& let Some(hit) = cache.entries.get(&id)
+			{
+				return Ok(Some(hit.clone()));
+			}
+		}
+		let Some(client) = self.vault.store.client(id)? else {
+			return Ok(None);
+		};
+		let grant = self.vault.store.active_grant(id)?;
+		let entry = (client, grant);
+		let after_epoch = self.vault.store.access_epoch();
+		if after_epoch == epoch {
+			let mut cache = self
+				.client_cache
+				.write()
+				.unwrap_or_else(std::sync::PoisonError::into_inner);
+			if cache.epoch != epoch {
+				cache.entries.clear();
+				cache.epoch = epoch;
+			}
+			cache.entries.insert(id, entry.clone());
+		}
+		Ok(Some(entry))
+	}
+
+	/// Persist a client's `last_seen_us` immediately on first request and at
+	/// most once every [`TOUCH_DEBOUNCE`] thereafter, keeping read requests off
+	/// the SQLite write lock.
+	pub fn touch_client_debounced(&self, id: ClientId) -> Result<(), quant_store::StoreError> {
+		let now = Instant::now();
+		{
+			let mut touched = lock(&self.client_last_touched);
+			if let Some(prev) = touched.get(&id)
+				&& now.duration_since(*prev) < TOUCH_DEBOUNCE
+			{
+				return Ok(());
+			}
+			touched.insert(id, now);
+		}
+		if let Err(err) = self.vault.store.touch_client(id) {
+			lock(&self.client_last_touched).remove(&id);
+			return Err(err);
+		}
+		Ok(())
+	}
+
+	/// Persist a device's `(name, platform, last_seen_us)` immediately on first
+	/// ingest or when its metadata changes, and at most once per
+	/// [`TOUCH_DEBOUNCE`] otherwise.
+	pub fn touch_device_debounced(
+		&self,
+		device: DeviceId,
+		name: &str,
+		platform: &str,
+	) -> Result<(), quant_store::StoreError> {
+		let now = Instant::now();
+		{
+			let mut touched = lock(&self.device_last_touched);
+			if let Some((prev_name, prev_platform, prev_at)) = touched.get(&device)
+				&& prev_name == name
+				&& prev_platform == platform
+				&& now.duration_since(*prev_at) < TOUCH_DEBOUNCE
+			{
+				return Ok(());
+			}
+			touched.insert(device, (name.to_owned(), platform.to_owned(), now));
+		}
+		if let Err(err) = self.vault.store.touch_device(device, name, platform) {
+			lock(&self.device_last_touched).remove(&device);
+			return Err(err);
+		}
+		Ok(())
+	}
+
 	/// The spec for `stream`, or for the nearest registered parent.
 	pub fn spec(&self, stream: &StreamId) -> Option<StreamSpec> {
 		let specs = self
@@ -217,7 +338,7 @@ impl State {
 			.unwrap_or_else(std::sync::PoisonError::into_inner);
 		let mut name = stream.as_str();
 		loop {
-			if let Some(spec) = StreamId::new(name).ok().and_then(|id| specs.get(&id)) {
+			if let Some(spec) = specs.get(name) {
 				return Some(spec.clone());
 			}
 			name = name.rsplit_once('.')?.0;
@@ -244,14 +365,41 @@ impl State {
 	/// The sensitivity classes of `stream`, from its own spec or the nearest
 	/// registered parent.
 	pub fn classes(&self, stream: &StreamId) -> Vec<Class> {
-		self.spec(stream).map_or_else(Vec::new, |spec| spec.classes)
+		let specs = self
+			.specs
+			.read()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		let mut name = stream.as_str();
+		loop {
+			if let Some(spec) = specs.get(name) {
+				return spec.classes.clone();
+			}
+			let Some((parent, _)) = name.rsplit_once('.') else {
+				return Vec::new();
+			};
+			name = parent;
+		}
 	}
 
 	/// Whether a grant denying `deny` may see `stream` at all.
 	pub fn class_denied(&self, stream: &StreamId, deny: &[Class]) -> bool {
-		self.classes(stream)
-			.iter()
-			.any(|class| deny.contains(class))
+		if deny.is_empty() {
+			return false;
+		}
+		let specs = self
+			.specs
+			.read()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		let mut name = stream.as_str();
+		loop {
+			if let Some(spec) = specs.get(name) {
+				return spec.classes.iter().any(|class| deny.contains(class));
+			}
+			let Some((parent, _)) = name.rsplit_once('.') else {
+				return false;
+			};
+			name = parent;
+		}
 	}
 
 	/// Register a custom stream.

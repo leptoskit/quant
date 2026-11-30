@@ -43,6 +43,13 @@ fn authorize(state: &State, caller: &Caller, streams: &[&StreamId], action: &str
 	Ok(())
 }
 
+fn unique_streams<'a>(iter: impl Iterator<Item = &'a StreamId>) -> Vec<&'a StreamId> {
+	let mut streams: Vec<&'a StreamId> = iter.collect();
+	streams.sort_unstable();
+	streams.dedup();
+	streams
+}
+
 fn targets(streams: &[&StreamId]) -> String {
 	let mut names: Vec<&str> = streams.iter().map(|s| s.as_str()).collect();
 	names.sort_unstable();
@@ -85,19 +92,17 @@ pub async fn records(
 			record.text = None;
 		}
 	}
-	let streams: Vec<&StreamId> = body.records.iter().map(|r| &r.stream).collect();
+	let streams = unique_streams(body.records.iter().map(|r| &r.stream));
 	authorize(&state, caller, &streams, "ingest.records")?;
 	// Claims are not records: nothing may ingest into the stream that
 	// serves them.
-	if body
-		.records
-		.iter()
-		.any(|record| record.stream.as_str() == crate::memory::PROFILE)
-	{
+	if streams.iter().any(|s| s.as_str() == crate::memory::PROFILE) {
 		return Err(Error::Forbidden(quant_access::Denied::OutOfScope));
 	}
+	let mut checked_media = std::collections::HashSet::new();
 	for record in &body.records {
 		if let Some(media) = &record.media
+			&& checked_media.insert(media.hash.as_str())
 			&& !state.vault.store.has_media(&media.hash)?
 		{
 			return Err(Error::Invalid(format!(
@@ -108,7 +113,7 @@ pub async fn records(
 	}
 	if let Some(device) = body.records.first().map(|r| r.device) {
 		let name = body.device_name.as_deref().unwrap_or(&caller.client.name);
-		state.vault.store.touch_device(
+		state.touch_device_debounced(
 			device,
 			name,
 			body.platform.as_deref().unwrap_or("unknown"),
@@ -139,7 +144,7 @@ pub async fn series(AxumState(state): Shared, request: SignedSeries) -> ApiResul
 			"at most {MAX_BATCH} batches per request"
 		)));
 	}
-	let streams: Vec<&StreamId> = body.batches.iter().map(|b| &b.stream).collect();
+	let streams = unique_streams(body.batches.iter().map(|b| &b.stream));
 	authorize(&state, caller, &streams, "ingest.series")?;
 	for batch in &body.batches {
 		batch
@@ -148,22 +153,14 @@ pub async fn series(AxumState(state): Shared, request: SignedSeries) -> ApiResul
 	}
 	if let Some(device) = body.batches.first().map(|b| b.device) {
 		let name = body.device_name.as_deref().unwrap_or(&caller.client.name);
-		state.vault.store.touch_device(
+		state.touch_device_debounced(
 			device,
 			name,
 			body.platform.as_deref().unwrap_or("unknown"),
 		)?;
 	}
-	let mut answer = Ingested::default();
-	let mut rows = 0;
-	for batch in &body.batches {
-		if state.vault.store.insert_series(batch)? {
-			answer.stored += 1;
-			rows += batch.len() as u64;
-		} else {
-			answer.duplicate += 1;
-		}
-	}
+	let (stored, duplicate, rows) = state.vault.store.insert_series_batch(&body.batches)?;
+	let answer = Ingested { stored, duplicate };
 	state.vault.store.audit(AuditEvent::new(
 		caller.actor(),
 		"ingest.series",

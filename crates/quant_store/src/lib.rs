@@ -26,7 +26,10 @@ mod schema;
 mod series;
 mod vault;
 
+use std::collections::HashMap;
+use std::ops::Deref;
 use std::path::Path;
+use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 
@@ -44,6 +47,7 @@ use quant_crypto::VaultKey;
 pub use questions::*;
 pub use records::*;
 use rusqlite::Connection;
+use rusqlite::OpenFlags;
 pub use series::*;
 pub use vault::*;
 
@@ -80,8 +84,36 @@ pub enum StoreError {
 	Json(#[from] serde_json::Error),
 }
 
+impl From<rusqlite::types::FromSqlError> for StoreError {
+	fn from(err: rusqlite::types::FromSqlError) -> Self {
+		Self::Sqlite(rusqlite::Error::FromSqlConversionFailure(
+			0,
+			rusqlite::types::Type::Null,
+			Box::new(err),
+		))
+	}
+}
+
 /// A result from the store.
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
+
+/// Number of read-only WAL `SQLCipher` connections pooled alongside the writer
+/// for on-disk vaults so concurrent queries never block each other or writers.
+const READ_POOL_SIZE: usize = 4;
+
+/// ASCII range bounds `(lo, hi)` matching every child stream `<stream>.*`
+/// using the `BINARY` B-tree index instead of an unindexed `LIKE`.
+/// Since `'/' == '.' + 1` in ASCII, `col >= "<stream>." AND col < "<stream>/"`
+/// is an exact match for `<stream>.*`.
+pub(crate) fn stream_prefix_bounds(stream: &str) -> (String, String) {
+	let mut lo = String::with_capacity(stream.len() + 1);
+	lo.push_str(stream);
+	lo.push('.');
+	let mut hi = String::with_capacity(stream.len() + 1);
+	hi.push_str(stream);
+	hi.push('/');
+	(lo, hi)
+}
 
 /// Which streams a query covers: the union of whole families and single
 /// streams (with their children). Built by the daemon from what a grant
@@ -139,6 +171,24 @@ impl Selector {
 			})
 	}
 
+	/// A compact canonical cache key for this selector.
+	pub(crate) fn cache_key(&self) -> String {
+		if self.all {
+			return "*".to_owned();
+		}
+		let mut key = String::new();
+		for f in &self.families {
+			key.push_str(f.as_str());
+			key.push(',');
+		}
+		key.push('|');
+		for s in &self.streams {
+			key.push_str(s.as_str());
+			key.push(',');
+		}
+		key
+	}
+
 	/// A SQL condition over the `stream` and `family` columns (prefixed with
 	/// `prefix`, such as `"r."`), pushing its parameters onto `params`.
 	pub(crate) fn sql(&self, prefix: &str, params: &mut Vec<rusqlite::types::Value>) -> String {
@@ -149,22 +199,122 @@ impl Selector {
 			return "0".into();
 		}
 		let mut clauses = Vec::new();
-		for family in &self.families {
-			params.push(family.as_str().to_owned().into());
+		if self.families.len() == 1 {
+			params.push(self.families[0].as_str().to_owned().into());
 			clauses.push(format!("{prefix}family = ?"));
+		} else if self.families.len() > 1 {
+			let placeholders = vec!["?"; self.families.len()].join(", ");
+			for family in &self.families {
+				params.push(family.as_str().to_owned().into());
+			}
+			clauses.push(format!("{prefix}family IN ({placeholders})"));
 		}
 		for stream in &self.streams {
+			let (lo, hi) = stream_prefix_bounds(stream.as_str());
 			params.push(stream.as_str().to_owned().into());
-			params.push(format!("{}.%", stream.as_str()).into());
-			clauses.push(format!("({prefix}stream = ? OR {prefix}stream LIKE ?)"));
+			params.push(lo.into());
+			params.push(hi.into());
+			clauses.push(format!(
+				"({prefix}stream = ? OR ({prefix}stream >= ? AND {prefix}stream < ?))"
+			));
 		}
 		format!("({})", clauses.join(" OR "))
+	}
+}
+
+struct ReadPool {
+	conns: Mutex<Vec<Connection>>,
+	ready: Condvar,
+}
+
+impl ReadPool {
+	fn open(path: &Path, key: &VaultKey, size: usize) -> Result<Self> {
+		let pragma = key.sqlcipher_pragma();
+		let mut conns = Vec::with_capacity(size);
+		let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+		for _ in 0..size {
+			let conn = Connection::open_with_flags(path, flags)?;
+			conn.execute_batch(&format!(
+				"PRAGMA key = \"{}\";
+				 PRAGMA cipher_memory_security = OFF;
+				 PRAGMA query_only = ON;
+				 PRAGMA temp_store = MEMORY;
+				 PRAGMA cache_size = -16000;
+				 PRAGMA busy_timeout = 5000;",
+				pragma.as_str()
+			))?;
+			conn.set_prepared_statement_cache_capacity(256);
+			conns.push(conn);
+		}
+		Ok(Self {
+			conns: Mutex::new(conns),
+			ready: Condvar::new(),
+		})
+	}
+
+	fn checkout(&self) -> Connection {
+		let mut guard = self
+			.conns
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		loop {
+			if let Some(conn) = guard.pop() {
+				return conn;
+			}
+			guard = self
+				.ready
+				.wait(guard)
+				.unwrap_or_else(std::sync::PoisonError::into_inner);
+		}
+	}
+
+	fn checkin(&self, conn: Connection) {
+		let mut guard = self
+			.conns
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		guard.push(conn);
+		self.ready.notify_one();
+	}
+}
+
+/// Borrowed SQLite connection from either the WAL read pool or the writer.
+pub(crate) enum ConnGuard<'a> {
+	Writer(MutexGuard<'a, Connection>),
+	Reader {
+		pool: &'a ReadPool,
+		conn: Option<Connection>,
+	},
+}
+
+impl Deref for ConnGuard<'_> {
+	type Target = Connection;
+
+	fn deref(&self) -> &Connection {
+		match self {
+			ConnGuard::Writer(guard) => guard,
+			ConnGuard::Reader { conn, .. } => conn.as_ref().expect("reader connection present"),
+		}
+	}
+}
+
+impl Drop for ConnGuard<'_> {
+	fn drop(&mut self) {
+		if let ConnGuard::Reader { pool, conn } = self
+			&& let Some(conn) = conn.take()
+		{
+			pool.checkin(conn);
+		}
 	}
 }
 
 /// An open vault database.
 pub struct Store {
 	conn: Mutex<Connection>,
+	readers: Option<ReadPool>,
+	pub(crate) audit_tip: Mutex<Option<(i64, String)>>,
+	pub(crate) pending_floor: Mutex<HashMap<(String, String), i64>>,
+	access_epoch: std::sync::atomic::AtomicU64,
 }
 
 pub(crate) fn micros(t: Timestamp) -> i64 {
@@ -179,17 +329,30 @@ impl Store {
 	/// Open (or create) the database at `path` with the vault key.
 	pub fn open(path: &Path, key: &VaultKey) -> Result<Self> {
 		let conn = Connection::open(path)?;
-		Self::init(conn, key)
+		Self::init(conn, key, Some(path), false)
+	}
+
+	/// Open (or create) a lightweight device spool database at `path` with
+	/// FTS triggers disabled and smaller page cache.
+	pub fn open_spool(path: &Path, key: &VaultKey) -> Result<Self> {
+		let conn = Connection::open(path)?;
+		Self::init(conn, key, None, true)
 	}
 
 	/// An in-memory, still encrypted store, for tests.
 	pub fn open_in_memory(key: &VaultKey) -> Result<Self> {
-		Self::init(Connection::open_in_memory()?, key)
+		Self::init(Connection::open_in_memory()?, key, None, false)
 	}
 
-	fn init(conn: Connection, key: &VaultKey) -> Result<Self> {
+	fn init(
+		conn: Connection,
+		key: &VaultKey,
+		reader_path: Option<&Path>,
+		spool: bool,
+	) -> Result<Self> {
 		conn.execute_batch(&format!(
-			"PRAGMA key = \"{}\";",
+			"PRAGMA key = \"{}\";
+			 PRAGMA cipher_memory_security = OFF;",
 			key.sqlcipher_pragma().as_str()
 		))?;
 		// A wrong key only shows when the first page is read.
@@ -201,19 +364,58 @@ impl Store {
 		{
 			return Err(StoreError::WrongKey);
 		}
-		conn.execute_batch(
-			"PRAGMA journal_mode = WAL;
-			 PRAGMA synchronous = NORMAL;
-			 PRAGMA foreign_keys = ON;
-			 PRAGMA secure_delete = ON;
-			 PRAGMA temp_store = MEMORY;
-			 PRAGMA cache_size = -16000;
-			 PRAGMA busy_timeout = 5000;",
-		)?;
+		if spool {
+			conn.execute_batch(
+				"PRAGMA journal_mode = WAL;
+				 PRAGMA synchronous = NORMAL;
+				 PRAGMA foreign_keys = ON;
+				 PRAGMA secure_delete = OFF;
+				 PRAGMA temp_store = MEMORY;
+				 PRAGMA cache_size = -8000;
+				 PRAGMA journal_size_limit = 16777216;
+				 PRAGMA wal_autocheckpoint = 4000;
+				 PRAGMA busy_timeout = 5000;",
+			)?;
+		} else {
+			conn.execute_batch(
+				"PRAGMA journal_mode = WAL;
+				 PRAGMA synchronous = NORMAL;
+				 PRAGMA foreign_keys = ON;
+				 PRAGMA secure_delete = FAST;
+				 PRAGMA temp_store = MEMORY;
+				 PRAGMA cache_size = -64000;
+				 PRAGMA journal_size_limit = 67108864;
+				 PRAGMA wal_autocheckpoint = 4000;
+				 PRAGMA busy_timeout = 5000;",
+			)?;
+		}
 		schema::migrate(&conn)?;
+		if spool {
+			schema::drop_spool_fts_triggers(&conn)?;
+		}
+		let _ = conn.execute_batch("PRAGMA optimize=0x10002;");
+		conn.set_prepared_statement_cache_capacity(256);
+		let readers = match reader_path {
+			Some(path) => Some(ReadPool::open(path, key, READ_POOL_SIZE)?),
+			None => None,
+		};
 		Ok(Self {
 			conn: Mutex::new(conn),
+			readers,
+			audit_tip: Mutex::new(None),
+			pending_floor: Mutex::new(HashMap::new()),
+			access_epoch: std::sync::atomic::AtomicU64::new(0),
 		})
+	}
+
+	/// Generation counter incremented on every client or grant mutation.
+	pub fn access_epoch(&self) -> u64 {
+		self.access_epoch.load(std::sync::atomic::Ordering::Acquire)
+	}
+
+	pub(crate) fn bump_access_epoch(&self) {
+		self.access_epoch
+			.fetch_add(1, std::sync::atomic::Ordering::Release);
 	}
 
 	pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
@@ -222,10 +424,28 @@ impl Store {
 			.unwrap_or_else(std::sync::PoisonError::into_inner)
 	}
 
+	pub(crate) fn read_conn(&self) -> ConnGuard<'_> {
+		if let Some(pool) = &self.readers {
+			// When the writer is idle, reuse its hot 64 MB decrypted SQLCipher
+			// page cache instead of re-decrypting pages in a cold reader pool.
+			// When the writer is busy, spill immediately to the WAL read pool
+			// so concurrent readers never stall behind writes.
+			if let Ok(guard) = self.conn.try_lock() {
+				return ConnGuard::Writer(guard);
+			}
+			ConnGuard::Reader {
+				pool,
+				conn: Some(pool.checkout()),
+			}
+		} else {
+			ConnGuard::Writer(self.conn())
+		}
+	}
+
 	/// Run SQLite's integrity check.
 	pub fn integrity_check(&self) -> Result<bool> {
 		let ok: String = self
-			.conn()
+			.read_conn()
 			.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
 		Ok(ok == "ok")
 	}

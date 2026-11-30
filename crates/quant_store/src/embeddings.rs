@@ -7,6 +7,8 @@
 //! vector is a run of little-endian f32s, L2-normalised, and is never served
 //! to clients: it is only ever compared on this machine.
 
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 use std::collections::HashMap;
 use std::hash::Hash;
 
@@ -36,7 +38,7 @@ use crate::records::record_from_row;
 /// descending; ties keep the smaller item first so the order is
 /// deterministic.
 pub fn rrf_fuse<T: Ord + Hash + Clone>(a: &[T], b: &[T], k: u32) -> Vec<(T, f64)> {
-	let mut scores: HashMap<T, f64> = HashMap::new();
+	let mut scores: HashMap<T, f64> = HashMap::with_capacity(a.len() + b.len());
 	for (index, item) in a.iter().enumerate() {
 		*scores.entry(item.clone()).or_default() += 1.0 / (f64::from(k) + index as f64 + 1.0);
 	}
@@ -44,7 +46,7 @@ pub fn rrf_fuse<T: Ord + Hash + Clone>(a: &[T], b: &[T], k: u32) -> Vec<(T, f64)
 		*scores.entry(item.clone()).or_default() += 1.0 / (f64::from(k) + index as f64 + 1.0);
 	}
 	let mut fused: Vec<(T, f64)> = scores.into_iter().collect();
-	fused.sort_by(|(a, sa), (b, sb)| sb.total_cmp(sa).then_with(|| a.cmp(b)));
+	fused.sort_unstable_by(|(a, sa), (b, sb)| sb.total_cmp(sa).then_with(|| a.cmp(b)));
 	fused
 }
 
@@ -66,18 +68,14 @@ pub fn space_hash(model: &str, dims: usize, chunking: u32) -> String {
 
 /// The L2 norm of `vector`.
 pub fn l2_norm(vector: &[f32]) -> f32 {
-	let mut s0 = 0.0_f32;
-	let mut s1 = 0.0_f32;
-	let mut s2 = 0.0_f32;
-	let mut s3 = 0.0_f32;
-	let (chunks, rem) = vector.as_chunks::<4>();
-	for chunk in chunks {
-		s0 += chunk[0] * chunk[0];
-		s1 += chunk[1] * chunk[1];
-		s2 += chunk[2] * chunk[2];
-		s3 += chunk[3] * chunk[3];
+	let mut acc = [0.0_f32; 8];
+	let (chunks, rem) = vector.as_chunks::<8>();
+	for c in chunks {
+		for k in 0..8 {
+			acc[k] += c[k] * c[k];
+		}
 	}
-	let mut sum = (s0 + s1) + (s2 + s3);
+	let mut sum = (acc[0] + acc[1]) + (acc[2] + acc[3]) + (acc[4] + acc[5]) + (acc[6] + acc[7]);
 	for &x in rem {
 		sum += x * x;
 	}
@@ -100,119 +98,69 @@ pub fn l2_normalize(vector: &mut [f32]) {
 /// lengths compare only their shared prefix; a zero-length side scores 0.
 pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
 	let len = a.len().min(b.len());
-	let a = &a[..len];
-	let b = &b[..len];
-
-	let mut dot0 = 0.0_f32;
-	let mut dot1 = 0.0_f32;
-	let mut dot2 = 0.0_f32;
-	let mut dot3 = 0.0_f32;
-	let mut aa0 = 0.0_f32;
-	let mut aa1 = 0.0_f32;
-	let mut aa2 = 0.0_f32;
-	let mut aa3 = 0.0_f32;
-	let mut bb0 = 0.0_f32;
-	let mut bb1 = 0.0_f32;
-	let mut bb2 = 0.0_f32;
-	let mut bb3 = 0.0_f32;
-
-	let (a_chunks, a_rem) = a.as_chunks::<4>();
-	let (b_chunks, b_rem) = b.as_chunks::<4>();
-
+	let (a_chunks, a_rem) = a[..len].as_chunks::<8>();
+	let (b_chunks, b_rem) = b[..len].as_chunks::<8>();
+	let mut dot = [0.0_f32; 8];
+	let mut aa = [0.0_f32; 8];
+	let mut bb = [0.0_f32; 8];
 	for (ac, bc) in a_chunks.iter().zip(b_chunks.iter()) {
-		dot0 += ac[0] * bc[0];
-		dot1 += ac[1] * bc[1];
-		dot2 += ac[2] * bc[2];
-		dot3 += ac[3] * bc[3];
-		aa0 += ac[0] * ac[0];
-		aa1 += ac[1] * ac[1];
-		aa2 += ac[2] * ac[2];
-		aa3 += ac[3] * ac[3];
-		bb0 += bc[0] * bc[0];
-		bb1 += bc[1] * bc[1];
-		bb2 += bc[2] * bc[2];
-		bb3 += bc[3] * bc[3];
+		for k in 0..8 {
+			dot[k] += ac[k] * bc[k];
+			aa[k] += ac[k] * ac[k];
+			bb[k] += bc[k] * bc[k];
+		}
 	}
-
-	let mut dot = (dot0 + dot1) + (dot2 + dot3);
-	let mut aa = (aa0 + aa1) + (aa2 + aa3);
-	let mut bb = (bb0 + bb1) + (bb2 + bb3);
-
+	let mut dot_sum = (dot[0] + dot[1]) + (dot[2] + dot[3]) + (dot[4] + dot[5]) + (dot[6] + dot[7]);
+	let mut aa_sum = (aa[0] + aa[1]) + (aa[2] + aa[3]) + (aa[4] + aa[5]) + (aa[6] + aa[7]);
+	let mut bb_sum = (bb[0] + bb[1]) + (bb[2] + bb[3]) + (bb[4] + bb[5]) + (bb[6] + bb[7]);
 	for (&x, &y) in a_rem.iter().zip(b_rem.iter()) {
-		dot += x * y;
-		aa += x * x;
-		bb += y * y;
+		dot_sum += x * y;
+		aa_sum += x * x;
+		bb_sum += y * y;
 	}
-
-	if aa == 0.0 || bb == 0.0 {
+	if aa_sum == 0.0 || bb_sum == 0.0 {
 		0.0
 	} else {
-		dot / (aa.sqrt() * bb.sqrt())
+		dot_sum / (aa_sum.sqrt() * bb_sum.sqrt())
 	}
 }
 
-/// Cosine similarity between a query slice (with precomputed `query_norm` when
-/// the blob length matches `query.len()`) and a little-endian f32 SQLite blob,
-/// without allocating intermediate `Vec<u8>` or `Vec<f32>` buffers.
+/// Zero-allocation, auto-vectorizable cosine similarity between an already
+/// unit-normalized query vector and a borrowed little-endian `f32` SQLite blob.
 #[inline]
-fn cosine_le_bytes(query: &[f32], query_norm: f32, blob: &[u8]) -> f32 {
-	if blob.len() % 4 != 0 || query.is_empty() || blob.is_empty() {
+fn cosine_unit_vs_blob(unit_query: &[f32], query_nonzero: bool, blob: &[u8]) -> f32 {
+	if !query_nonzero || blob.len() % 4 != 0 {
 		return 0.0;
 	}
-	let blob_dims = blob.len() / 4;
-	let len = query.len().min(blob_dims);
-	let q = &query[..len];
-	let bytes = &blob[..len * 4];
+	let dims = unit_query.len().min(blob.len() / 4);
+	if dims == 0 {
+		return 0.0;
+	}
+	let q = &unit_query[..dims];
+	let (q_chunks, q_rem) = q.as_chunks::<8>();
+	let (b_chunks, b_rem) = blob[..dims * 4].as_chunks::<32>();
 
-	let mut dot0 = 0.0_f32;
-	let mut dot1 = 0.0_f32;
-	let mut dot2 = 0.0_f32;
-	let mut dot3 = 0.0_f32;
-	let mut bb0 = 0.0_f32;
-	let mut bb1 = 0.0_f32;
-	let mut bb2 = 0.0_f32;
-	let mut bb3 = 0.0_f32;
-
-	let (q_chunks, q_rem) = q.as_chunks::<4>();
-	let (b_chunks, b_rem) = bytes.as_chunks::<16>();
-
+	let mut dot = [0.0_f32; 8];
+	let mut bb = [0.0_f32; 8];
 	for (qc, bc) in q_chunks.iter().zip(b_chunks.iter()) {
-		let y0 = f32::from_le_bytes([bc[0], bc[1], bc[2], bc[3]]);
-		let y1 = f32::from_le_bytes([bc[4], bc[5], bc[6], bc[7]]);
-		let y2 = f32::from_le_bytes([bc[8], bc[9], bc[10], bc[11]]);
-		let y3 = f32::from_le_bytes([bc[12], bc[13], bc[14], bc[15]]);
-		dot0 += qc[0] * y0;
-		dot1 += qc[1] * y1;
-		dot2 += qc[2] * y2;
-		dot3 += qc[3] * y3;
-		bb0 += y0 * y0;
-		bb1 += y1 * y1;
-		bb2 += y2 * y2;
-		bb3 += y3 * y3;
+		let floats = bc.as_chunks::<4>().0;
+		for k in 0..8 {
+			let y = f32::from_le_bytes(floats[k]);
+			dot[k] += qc[k] * y;
+			bb[k] += y * y;
+		}
 	}
-
-	let mut dot = (dot0 + dot1) + (dot2 + dot3);
-	let mut bb = (bb0 + bb1) + (bb2 + bb3);
-
-	for (&x, bc) in q_rem.iter().zip(b_rem.as_chunks::<4>().0) {
-		let y = f32::from_le_bytes(*bc);
-		dot += x * y;
-		bb += y * y;
+	let mut dot_sum = (dot[0] + dot[1]) + (dot[2] + dot[3]) + (dot[4] + dot[5]) + (dot[6] + dot[7]);
+	let mut bb_sum = (bb[0] + bb[1]) + (bb[2] + bb[3]) + (bb[4] + bb[5]) + (bb[6] + bb[7]);
+	for (&x, bytes) in q_rem.iter().zip(b_rem.as_chunks::<4>().0) {
+		let y = f32::from_le_bytes(*bytes);
+		dot_sum += x * y;
+		bb_sum += y * y;
 	}
-
-	if bb == 0.0 {
-		return 0.0;
-	}
-
-	let q_norm = if len == query.len() {
-		query_norm
-	} else {
-		l2_norm(q)
-	};
-	if q_norm == 0.0 {
+	if bb_sum == 0.0 {
 		0.0
 	} else {
-		dot / (q_norm * bb.sqrt())
+		dot_sum / bb_sum.sqrt()
 	}
 }
 
@@ -231,16 +179,65 @@ pub fn vector_from_bytes(bytes: &[u8]) -> Vec<f32> {
 	if bytes.len() % 4 != 0 {
 		return Vec::new();
 	}
-	let mut out = Vec::with_capacity(bytes.len() / 4);
-	for chunk in bytes.as_chunks::<4>().0 {
-		out.push(f32::from_le_bytes(*chunk));
+	bytes
+		.as_chunks::<4>()
+		.0
+		.iter()
+		.map(|chunk| f32::from_le_bytes(*chunk))
+		.collect()
+}
+
+/// Min-heap element keeping the *worst* of the top-K at the top so we can
+/// evict in O(log K) without allocating a full candidate vector.
+#[derive(Clone, Copy)]
+struct TopCandidate {
+	score: f32,
+	start_us: i64,
+	rowid: i64,
+}
+
+impl PartialEq for TopCandidate {
+	fn eq(&self, other: &Self) -> bool {
+		self.score.to_bits() == other.score.to_bits()
+			&& self.start_us == other.start_us
+			&& self.rowid == other.rowid
 	}
-	out
+}
+
+impl Eq for TopCandidate {}
+
+impl PartialOrd for TopCandidate {
+	fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+		Some(self.cmp(other))
+	}
+}
+
+impl Ord for TopCandidate {
+	fn cmp(&self, other: &Self) -> Ordering {
+		// Reversed so BinaryHeap (a max-heap) pops the lowest-ranked item
+		// first.
+		other
+			.score
+			.total_cmp(&self.score)
+			.then_with(|| other.start_us.cmp(&self.start_us))
+			.then_with(|| other.rowid.cmp(&self.rowid))
+	}
+}
+
+fn prepare_unit_query(vector: &[f32]) -> (Vec<f32>, bool) {
+	let norm = l2_norm(vector);
+	if norm > 0.0 && norm.is_finite() {
+		let inv = 1.0 / norm;
+		(vector.iter().map(|&x| x * inv).collect(), true)
+	} else {
+		(Vec::new(), false)
+	}
 }
 
 impl Store {
 	/// Records with text and no embedding in `space`, oldest first, at most
-	/// `limit`. Used by the backfill job to drain un-embedded texts in order.
+	/// `limit`. Uses a monotonic per-`(space, selector)` rowid floor to skip
+	/// already-embedded prefixes in O(log N) instead of rescanning the table.
 	pub fn pending_embeddings(
 		&self,
 		space: &str,
@@ -250,88 +247,144 @@ impl Store {
 		if selector.is_empty() || limit == 0 {
 			return Ok(Vec::new());
 		}
-		let mut params: Vec<Value> = vec![space.to_owned().into()];
+		let sel_key = selector.cache_key();
+		let floor = {
+			let cache = self
+				.pending_floor
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner);
+			let specific = cache
+				.get(&(space.to_owned(), sel_key.clone()))
+				.copied()
+				.unwrap_or(0);
+			let global = cache
+				.get(&(space.to_owned(), "*".to_owned()))
+				.copied()
+				.unwrap_or(0);
+			specific.max(global)
+		};
+		let mut params: Vec<Value> = vec![space.to_owned().into(), floor.into()];
 		let condition = selector.sql("r.", &mut params);
 		params.push(i64::try_from(limit).unwrap_or(i64::MAX).into());
 		let limit_index = params.len();
 		let sql = format!(
 			"SELECT r.rowid, r.text FROM records r
-			 WHERE r.text IS NOT NULL
+			 WHERE r.rowid >= ?2 AND r.text IS NOT NULL
 			 AND NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.record = r.rowid AND e.space = ?1)
 			 AND {condition}
 			 ORDER BY r.rowid LIMIT ?{limit_index}"
 		);
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement = conn.prepare_cached(&sql)?;
-		let rows = statement.query_map(params_from_iter(params), |row| {
-			Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-		})?;
-		rows.map(|row| row.map_err(Into::into)).collect()
+		let rows: Vec<(i64, String)> = statement
+			.query_map(params_from_iter(params), |row| {
+				Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+			})?
+			.collect::<rusqlite::Result<_>>()?;
+
+		// Advance monotonic floor: rowids strictly before the first unembedded
+		// row (or past max(rowid) when empty) can never become unembedded later
+		// because record rowids increase monotonically on insert.
+		let next_floor = if let Some(&(first_rowid, _)) = rows.first() {
+			first_rowid
+		} else {
+			let max_rowid: i64 = conn
+				.prepare_cached("SELECT coalesce(max(rowid), 0) FROM records")?
+				.query_row([], |r| r.get(0))?;
+			max_rowid.saturating_add(1)
+		};
+		if next_floor > floor {
+			let mut cache = self
+				.pending_floor
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner);
+			let entry = cache.entry((space.to_owned(), sel_key)).or_insert(0);
+			if next_floor > *entry {
+				*entry = next_floor;
+			}
+		}
+		Ok(rows)
 	}
 
 	/// Store the embedding vector of record `rowid` in `space`, replacing
 	/// any earlier one.
 	pub fn set_embedding(&self, space: &str, rowid: i64, bytes: &[u8]) -> Result<()> {
-		self.conn().execute(
-			"INSERT INTO embeddings (record, space, vector) VALUES (?1, ?2, ?3)
-			 ON CONFLICT (record, space) DO UPDATE SET vector = excluded.vector",
-			rusqlite::params![rowid, space, bytes],
-		)?;
+		self.conn()
+			.prepare_cached(
+				"INSERT INTO embeddings (record, space, vector) VALUES (?1, ?2, ?3)
+				 ON CONFLICT (record, space) DO UPDATE SET vector = excluded.vector",
+			)?
+			.execute(rusqlite::params![rowid, space, bytes])?;
+		Ok(())
+	}
+
+	/// Store a batch of record embeddings in `space` inside a single
+	/// transaction.
+	pub fn set_embeddings_batch(&self, space: &str, items: &[(i64, Vec<u8>)]) -> Result<()> {
+		if items.is_empty() {
+			return Ok(());
+		}
+		let mut conn = self.conn();
+		let tx = conn.transaction()?;
+		{
+			let mut stmt = tx.prepare_cached(
+				"INSERT INTO embeddings (record, space, vector) VALUES (?1, ?2, ?3)
+				 ON CONFLICT (record, space) DO UPDATE SET vector = excluded.vector",
+			)?;
+			for (rowid, bytes) in items {
+				stmt.execute(rusqlite::params![rowid, space, bytes.as_slice()])?;
+			}
+		}
+		tx.commit()?;
 		Ok(())
 	}
 
 	/// Store the embedding vector of claim `rowid` in `space`, replacing
 	/// any earlier one.
 	pub fn set_claim_embedding(&self, space: &str, rowid: i64, bytes: &[u8]) -> Result<()> {
-		self.conn().execute(
-			"INSERT INTO claim_embeddings (claim, space, vector) VALUES (?1, ?2, ?3)
-			 ON CONFLICT (claim, space) DO UPDATE SET vector = excluded.vector",
-			rusqlite::params![rowid, space, bytes],
-		)?;
+		self.conn()
+			.prepare_cached(
+				"INSERT INTO claim_embeddings (claim, space, vector) VALUES (?1, ?2, ?3)
+				 ON CONFLICT (claim, space) DO UPDATE SET vector = excluded.vector",
+			)?
+			.execute(rusqlite::params![rowid, space, bytes])?;
 		Ok(())
 	}
 
 	/// Whether any record embedding exists in `space`.
 	pub fn has_embeddings(&self, space: &str) -> Result<bool> {
-		let count: i64 = self
-			.conn()
-			.query_row(
-				"SELECT count(*) FROM (SELECT 1 FROM embeddings WHERE space = ?1 LIMIT 1)",
-				[space],
-				|row| row.get(0),
-			)
+		Ok(self
+			.read_conn()
+			.prepare_cached("SELECT 1 FROM embeddings WHERE space = ?1 LIMIT 1")?
+			.query_row([space], |_| Ok(()))
 			.optional()?
-			.unwrap_or(0);
-		Ok(count > 0)
+			.is_some())
 	}
 
 	/// Whether any claim embedding exists in `space`.
 	pub fn has_claim_embeddings(&self, space: &str) -> Result<bool> {
-		let count: i64 = self
-			.conn()
-			.query_row(
-				"SELECT count(*) FROM (SELECT 1 FROM claim_embeddings WHERE space = ?1 LIMIT 1)",
-				[space],
-				|row| row.get(0),
-			)
+		Ok(self
+			.read_conn()
+			.prepare_cached("SELECT 1 FROM claim_embeddings WHERE space = ?1 LIMIT 1")?
+			.query_row([space], |_| Ok(()))
 			.optional()?
-			.unwrap_or(0);
-		Ok(count > 0)
+			.is_some())
 	}
 
 	/// Records most similar to `vector` in `space`, within `query`'s
-	/// selector and range, best first. Vectors never leave the store; the
-	/// caller passes the query's embedding in.
+	/// selector and range, best first. Streams blobs directly from SQLite
+	/// without allocating per-vector `Vec<u8>`/`Vec<f32>` buffers and loads
+	/// only the top-K winning records in one batched query.
 	pub fn similar(
 		&self,
 		query: &RecordQuery,
 		space: &str,
 		vector: &[f32],
 	) -> Result<Vec<SearchHit>> {
-		const POOL: usize = 2_000;
 		if query.selector.is_empty() || query.limit == 0 {
 			return Ok(Vec::new());
 		}
+		let (unit_q, nonzero) = prepare_unit_query(vector);
 		let mut params: Vec<Value> = vec![
 			space.to_owned().into(),
 			crate::micros(query.range.end).into(),
@@ -339,57 +392,76 @@ impl Store {
 			crate::micros(query.range.start).into(),
 		];
 		let selector = query.selector.sql("r.", &mut params);
-		params.push(i64::try_from(POOL).unwrap_or(i64::MAX).into());
+		params.push(2_000_i64.into());
 		let limit_index = params.len();
+		// Sort only lightweight (rowid, start_us) pairs inside SQLite before
+		// joining e.vector so the temp sorter never copies megabytes of BLOBs.
 		let sql = format!(
-			"SELECT r.rowid, r.start_us, e.vector
-			 FROM records r CROSS JOIN embeddings e ON e.record = r.rowid AND e.space = ?1
-			 WHERE r.start_us < ?2 AND (r.start_us >= ?3 OR coalesce(r.end_us, r.start_us) > ?4)
-			 AND {selector}
-			 ORDER BY r.start_us DESC LIMIT ?{limit_index}"
+			"WITH top AS (
+				SELECT r.rowid, r.start_us FROM embeddings e JOIN records r ON r.rowid = e.record
+				WHERE e.space = ?1 AND r.start_us < ?2
+				  AND (r.start_us >= ?3 OR (r.end_us IS NOT NULL AND r.end_us > ?4))
+				  AND {selector}
+				ORDER BY r.start_us DESC LIMIT ?{limit_index}
+			 )
+			 SELECT top.rowid, top.start_us, e.vector
+			 FROM top JOIN embeddings e ON e.record = top.rowid AND e.space = ?1"
 		);
-		let query_norm = l2_norm(vector);
-		let conn = self.conn();
-		let mut statement = conn.prepare_cached(&sql)?;
-		let mut scored: Vec<(f32, i64, i64)> = Vec::new();
-		let mut rows = statement.query(params_from_iter(params))?;
-		while let Some(row) = rows.next()? {
-			let rowid: i64 = row.get(0)?;
-			let start_us: i64 = row.get(1)?;
-			let blob = row.get_ref(2)?.as_blob().map_err(rusqlite::Error::from)?;
-			let score = cosine_le_bytes(vector, query_norm, blob);
-			scored.push((score, rowid, start_us));
+		let conn = self.read_conn();
+		let mut heap: BinaryHeap<TopCandidate> = BinaryHeap::with_capacity(query.limit + 1);
+		{
+			let mut statement = conn.prepare_cached(&sql)?;
+			let mut rows = statement.query(params_from_iter(params))?;
+			while let Some(row) = rows.next()? {
+				let rowid: i64 = row.get(0)?;
+				let start_us: i64 = row.get(1)?;
+				let blob = row.get_ref(2)?.as_blob()?;
+				let score = cosine_unit_vs_blob(&unit_q, nonzero, blob);
+				let candidate = TopCandidate {
+					score,
+					start_us,
+					rowid,
+				};
+				if heap.len() < query.limit {
+					heap.push(candidate);
+				} else if let Some(worst) = heap.peek()
+					&& candidate < *worst
+				{
+					heap.pop();
+					heap.push(candidate);
+				}
+			}
 		}
-		drop(rows);
-		drop(statement);
-
-		let cmp = |a: &(f32, i64, i64), b: &(f32, i64, i64)| {
-			b.0.total_cmp(&a.0).then_with(|| b.2.cmp(&a.2))
-		};
-		let top = query.limit.min(scored.len());
-		if top < scored.len() {
-			scored.select_nth_unstable_by(top, cmp);
-			scored.truncate(top);
+		if heap.is_empty() {
+			return Ok(Vec::new());
 		}
-		scored.sort_by(cmp);
+		let mut winners = heap.into_vec();
+		winners.sort_unstable();
 
-		let mut fetch = conn.prepare_cached(&format!(
-			"SELECT {COLUMNS} FROM records r WHERE r.rowid = ?1"
-		))?;
-		let mut hits = Vec::with_capacity(top);
-		for &(_, rowid, _) in &scored {
-			let record: Option<Record> = fetch
-				.query_row([rowid], record_from_row)
-				.optional()?
-				.transpose()?;
-			let Some(record) = record else {
-				continue;
-			};
-			hits.push(SearchHit {
-				record,
-				snippet: String::new(),
-				rank: 0.0,
-			});
+		let placeholders = vec!["?"; winners.len()].join(", ");
+		let fetch_sql =
+			format!("SELECT {COLUMNS}, r.rowid FROM records r WHERE r.rowid IN ({placeholders})");
+		let rowids: Vec<i64> = winners.iter().map(|c| c.rowid).collect();
+		let mut by_rowid: HashMap<i64, Record> = HashMap::with_capacity(winners.len());
+		{
+			let mut stmt = conn.prepare(&fetch_sql)?;
+			let mut rows = stmt.query(params_from_iter(rowids))?;
+			while let Some(row) = rows.next()? {
+				let record = record_from_row(row)??;
+				let rowid: i64 = row.get(10)?;
+				by_rowid.insert(rowid, record);
+			}
+		}
+
+		let mut hits = Vec::with_capacity(winners.len());
+		for winner in winners {
+			if let Some(record) = by_rowid.remove(&winner.rowid) {
+				hits.push(SearchHit {
+					record,
+					snippet: String::new(),
+					rank: 0.0,
+				});
+			}
 		}
 		Ok(hits)
 	}
@@ -414,24 +486,21 @@ impl Store {
 		}
 		let keyword_ids: Vec<RecordId> = keyword.iter().map(|hit| hit.record.id).collect();
 		let similar_ids: Vec<RecordId> = similar.iter().map(|hit| hit.record.id).collect();
-		let keyword_map: HashMap<RecordId, SearchHit> = keyword
+		let mut keyword_map: HashMap<RecordId, SearchHit> = keyword
 			.into_iter()
 			.map(|hit| (hit.record.id, hit))
 			.collect();
-		let similar_map: HashMap<RecordId, SearchHit> = similar
+		let mut similar_map: HashMap<RecordId, SearchHit> = similar
 			.into_iter()
 			.map(|hit| (hit.record.id, hit))
 			.collect();
-		let mut hits = Vec::new();
+		let mut hits = Vec::with_capacity(query.limit);
 		for (id, _) in rrf_fuse(&keyword_ids, &similar_ids, 60) {
-			let hit = if keyword_map.contains_key(&id) {
-				&keyword_map[&id]
-			} else {
-				&similar_map[&id]
-			};
-			hits.push(hit.clone());
-			if hits.len() >= query.limit {
-				break;
+			if let Some(hit) = keyword_map.remove(&id).or_else(|| similar_map.remove(&id)) {
+				hits.push(hit);
+				if hits.len() >= query.limit {
+					break;
+				}
 			}
 		}
 		Ok(hits)
@@ -449,65 +518,71 @@ impl Store {
 		if limit == 0 {
 			return Ok(Vec::new());
 		}
+		let (unit_q, nonzero) = prepare_unit_query(vector);
 		let mut params: Vec<Value> = vec![space.to_owned().into()];
 		let condition = filter_sql(filter, &mut params);
 		params.push(2_000_i64.into());
 		let limit_index = params.len();
-		// Sort and limit lightweight `(rowid, updated_at_us)` pairs before
-		// looking up the embedding blobs so SQLite never spills multi-kilobyte
-		// vectors into a temporary B-tree sorter.
 		let sql = format!(
-			"WITH candidates AS MATERIALIZED (
-				SELECT c.rowid AS claim_rowid
-				FROM claim_embeddings ce
+			"WITH top AS (
+				SELECT c.rowid, c.updated_at_us FROM claim_embeddings ce
 				JOIN claims c ON c.rowid = ce.claim
 				WHERE ce.space = ?1 AND {condition}
-				ORDER BY c.updated_at_us DESC
-				LIMIT ?{limit_index}
+				ORDER BY c.updated_at_us DESC LIMIT ?{limit_index}
 			 )
-			 SELECT candidates.claim_rowid, ce.vector
-			 FROM candidates
-			 JOIN claim_embeddings ce ON ce.claim = candidates.claim_rowid AND ce.space = ?1"
+			 SELECT top.rowid, top.updated_at_us, ce.vector
+			 FROM top JOIN claim_embeddings ce ON ce.claim = top.rowid AND ce.space = ?1"
 		);
-		let query_norm = l2_norm(vector);
-		let conn = self.conn();
-		let mut statement = conn.prepare_cached(&sql)?;
-		let mut scored: Vec<(f32, usize, i64)> = Vec::new();
-		let mut rows = statement.query(params_from_iter(params))?;
-		while let Some(row) = rows.next()? {
-			let rowid: i64 = row.get(0)?;
-			let blob = row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
-			let score = cosine_le_bytes(vector, query_norm, blob);
-			let ord = scored.len();
-			scored.push((score, ord, rowid));
-		}
-		drop(rows);
-		drop(statement);
-
-		let cmp = |a: &(f32, usize, i64), b: &(f32, usize, i64)| {
-			b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1))
-		};
-		let top = limit.min(scored.len());
-		if top < scored.len() {
-			scored.select_nth_unstable_by(top, cmp);
-			scored.truncate(top);
-		}
-		scored.sort_by(cmp);
-
-		let mut fetch = conn.prepare_cached(&format!(
-			"SELECT {CLAIM_COLUMNS} FROM claims c WHERE c.rowid = ?1"
-		))?;
-		let mut claims: Vec<Claim> = Vec::with_capacity(top);
-		for &(_, _, rowid) in &scored {
-			if let Some(claim) = fetch
-				.query_row([rowid], claim_from_row)
-				.optional()?
-				.transpose()?
-			{
-				claims.push(claim);
+		let conn = self.read_conn();
+		let mut heap: BinaryHeap<TopCandidate> = BinaryHeap::with_capacity(limit + 1);
+		{
+			let mut statement = conn.prepare_cached(&sql)?;
+			let mut rows = statement.query(params_from_iter(params))?;
+			while let Some(row) = rows.next()? {
+				let rowid: i64 = row.get(0)?;
+				let updated: i64 = row.get(1)?;
+				let blob = row.get_ref(2)?.as_blob()?;
+				let score = cosine_unit_vs_blob(&unit_q, nonzero, blob);
+				let candidate = TopCandidate {
+					score,
+					start_us: updated,
+					rowid,
+				};
+				if heap.len() < limit {
+					heap.push(candidate);
+				} else if let Some(worst) = heap.peek()
+					&& candidate < *worst
+				{
+					heap.pop();
+					heap.push(candidate);
+				}
 			}
 		}
-		drop(fetch);
+		if heap.is_empty() {
+			return Ok(Vec::new());
+		}
+		let mut winners = heap.into_vec();
+		winners.sort_unstable();
+
+		let placeholders = vec!["?"; winners.len()].join(", ");
+		let fetch_sql = format!(
+			"SELECT {CLAIM_COLUMNS}, c.rowid FROM claims c WHERE c.rowid IN ({placeholders})"
+		);
+		let rowids: Vec<i64> = winners.iter().map(|c| c.rowid).collect();
+		let mut by_rowid: HashMap<i64, Claim> = HashMap::with_capacity(winners.len());
+		{
+			let mut stmt = conn.prepare(&fetch_sql)?;
+			let mut rows = stmt.query(params_from_iter(rowids))?;
+			while let Some(row) = rows.next()? {
+				let claim = claim_from_row(row)??;
+				let rowid: i64 = row.get(15)?;
+				by_rowid.insert(rowid, claim);
+			}
+		}
+		let mut claims: Vec<Claim> = winners
+			.into_iter()
+			.filter_map(|w| by_rowid.remove(&w.rowid))
+			.collect();
 		attach_evidence(&conn, &mut claims)?;
 		Ok(claims)
 	}

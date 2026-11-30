@@ -175,15 +175,69 @@ impl AuditEvent {
 	}
 }
 
+static AUDIT_HASHER: std::sync::LazyLock<blake3::Hasher> =
+	std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("quant audit chain v1"));
+
+thread_local! {
+	static AUDIT_HASH_BUF: std::cell::RefCell<Vec<u8>> =
+		std::cell::RefCell::new(Vec::with_capacity(512));
+}
+
+#[derive(Serialize)]
+struct UnsealedEntryRef<'a> {
+	seq: u64,
+	at: Timestamp,
+	actor: &'a Actor,
+	action: &'a str,
+	target: &'a str,
+	outcome: &'a Outcome,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	purpose: &'a Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	question: &'a Option<QuestionId>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	model: &'a Option<String>,
+	#[serde(skip_serializing_if = "serde_json::Value::is_null")]
+	detail: &'a serde_json::Value,
+	prev: &'a str,
+	hash: &'static str,
+}
+
 impl AuditEntry {
+	fn hash_bytes(&self) -> blake3::Hash {
+		let unsealed = UnsealedEntryRef {
+			seq: self.seq,
+			at: self.at,
+			actor: &self.actor,
+			action: &self.action,
+			target: &self.target,
+			outcome: &self.outcome,
+			purpose: &self.purpose,
+			question: &self.question,
+			model: &self.model,
+			detail: &self.detail,
+			prev: &self.prev,
+			hash: "",
+		};
+		AUDIT_HASH_BUF.with(|cell| {
+			let mut buf = cell.borrow_mut();
+			buf.clear();
+			serde_json::to_writer(&mut *buf, &unsealed).expect("audit entries serialize");
+			let mut hasher = AUDIT_HASHER.clone();
+			hasher.update(&buf);
+			hasher.finalize()
+		})
+	}
+
 	/// The hash this entry should carry.
 	pub fn compute_hash(&self) -> String {
-		let mut unsealed = self.clone();
-		unsealed.hash = String::new();
-		let bytes = serde_json::to_vec(&unsealed).expect("audit entries serialize");
-		let mut hasher = blake3::Hasher::new_derive_key("quant audit chain v1");
-		hasher.update(&bytes);
-		hasher.finalize().to_hex().to_string()
+		self.hash_bytes().to_hex().to_string()
+	}
+
+	/// Check whether `self.hash` matches this entry's contents without
+	/// allocating a hex string.
+	pub fn verify_hash(&self) -> bool {
+		self.hash_bytes().to_hex().as_str() == self.hash
 	}
 }
 
@@ -201,28 +255,57 @@ pub enum ChainBreak {
 	Gap(u64),
 }
 
+/// Streaming audit chain verifier with O(1) memory overhead.
+pub struct ChainVerifier {
+	prev: String,
+	expected_seq: Option<u64>,
+	count: u64,
+}
+
+impl ChainVerifier {
+	/// Start verifying a chain after `prev` (`GENESIS` from the beginning).
+	pub fn new(prev: &str) -> Self {
+		Self {
+			prev: prev.to_owned(),
+			expected_seq: None,
+			count: 0,
+		}
+	}
+
+	/// Feed the next entry in sequence order.
+	pub fn push(&mut self, entry: &AuditEntry) -> Result<(), ChainBreak> {
+		if let Some(seq) = self.expected_seq
+			&& entry.seq != seq
+		{
+			return Err(ChainBreak::Gap(entry.seq));
+		}
+		if entry.prev != self.prev {
+			return Err(ChainBreak::Unlinked(entry.seq));
+		}
+		if !entry.verify_hash() {
+			return Err(ChainBreak::Altered(entry.seq));
+		}
+		self.prev.clone_from(&entry.hash);
+		self.expected_seq = Some(entry.seq + 1);
+		self.count += 1;
+		Ok(())
+	}
+
+	/// How many entries have verified so far.
+	pub fn count(&self) -> u64 {
+		self.count
+	}
+}
+
 /// Verify a run of consecutive entries. `prev` is the hash before the first
 /// one (`GENESIS` when starting from the beginning).
 pub fn verify_chain<'a>(
 	prev: &str,
 	entries: impl IntoIterator<Item = &'a AuditEntry>,
 ) -> Result<(), ChainBreak> {
-	let mut prev = prev.to_owned();
-	let mut expected_seq = None;
+	let mut verifier = ChainVerifier::new(prev);
 	for entry in entries {
-		if let Some(seq) = expected_seq
-			&& entry.seq != seq
-		{
-			return Err(ChainBreak::Gap(entry.seq));
-		}
-		if entry.prev != prev {
-			return Err(ChainBreak::Unlinked(entry.seq));
-		}
-		if entry.compute_hash() != entry.hash {
-			return Err(ChainBreak::Altered(entry.seq));
-		}
-		prev.clone_from(&entry.hash);
-		expected_seq = Some(entry.seq + 1);
+		verifier.push(entry)?;
 	}
 	Ok(())
 }

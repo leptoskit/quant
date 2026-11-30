@@ -82,20 +82,68 @@ impl FromStr for Family {
 	type Err = CoreError;
 
 	fn from_str(s: &str) -> Result<Self, Self::Err> {
-		Family::ALL
-			.into_iter()
-			.find(|family| family.as_str() == s)
-			.ok_or_else(|| CoreError::UnknownFamily(s.to_owned()))
+		match s {
+			"screen" => Ok(Family::Screen),
+			"audio" => Ok(Family::Audio),
+			"apps" => Ok(Family::Apps),
+			"input" => Ok(Family::Input),
+			"health" => Ok(Family::Health),
+			"motion" => Ok(Family::Motion),
+			"location" => Ok(Family::Location),
+			"device" => Ok(Family::Device),
+			"comms" => Ok(Family::Comms),
+			"sensor" => Ok(Family::Sensor),
+			"memory" => Ok(Family::Memory),
+			_ => Err(CoreError::UnknownFamily(s.to_owned())),
+		}
 	}
 }
 
 /// A stream name such as `health.heart_rate` or `sensor.vest.ecg`: a family
 /// followed by one or more lowercase segments.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(try_from = "String")]
 pub struct StreamId {
 	name: String,
 	family: Family,
+}
+
+impl PartialEq for StreamId {
+	fn eq(&self, other: &Self) -> bool {
+		self.name == other.name
+	}
+}
+
+impl Eq for StreamId {}
+
+impl std::hash::Hash for StreamId {
+	fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+		self.name.hash(state);
+	}
+}
+
+impl PartialOrd for StreamId {
+	fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+		Some(self.cmp(other))
+	}
+}
+
+impl Ord for StreamId {
+	fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+		self.name.cmp(&other.name)
+	}
+}
+
+impl std::borrow::Borrow<str> for StreamId {
+	fn borrow(&self) -> &str {
+		&self.name
+	}
+}
+
+impl Serialize for StreamId {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		serializer.serialize_str(&self.name)
+	}
 }
 
 impl StreamId {
@@ -104,15 +152,19 @@ impl StreamId {
 		let name = name.into();
 		let mut segments = name.split('.');
 		let family = segments.next().unwrap_or_default();
-		let rest: Vec<&str> = segments.collect();
-		let valid_segment = |segment: &str| {
-			!segment.is_empty()
-				&& segment.len() <= 48
-				&& segment
+		let mut count = 0usize;
+		for segment in segments {
+			if segment.is_empty()
+				|| segment.len() > 48
+				|| !segment
 					.bytes()
 					.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-		};
-		if rest.is_empty() || !rest.iter().all(|s| valid_segment(s)) {
+			{
+				return Err(CoreError::InvalidStream(name));
+			}
+			count += 1;
+		}
+		if count == 0 {
 			return Err(CoreError::InvalidStream(name));
 		}
 		let family = family.parse()?;
@@ -255,256 +307,260 @@ impl StreamSpec {
 
 /// The streams Quant understands out of the box.
 pub fn builtin_streams() -> Vec<StreamSpec> {
-	vec![
-		StreamSpec::event(
-			"screen.frame",
-			"A screenshot moment: focused app, window title, URL, and the text read off the \
-			 screen.",
-		)
-		.media_hours(24 * 7)
-		.summarise_by(&["app"]),
-		StreamSpec::event(
-			"audio.transcript",
-			"A transcribed span of speech heard by a device microphone.",
-		)
-		.media_hours(24)
-		.summarise_by(&["source", "speaker"])
-		.sensitive(&[Class::Others]),
-		StreamSpec::event(
-			"audio.buffer",
-			"One rolling-buffer chunk of encoded audio (a minute, by default), kept for the last \
-			 day so a moment can be saved after it happened.",
-		)
-		.media_hours(24)
-		.summarise_by(&["source"])
-		.sensitive(&[Class::Others]),
-		StreamSpec::event(
-			"audio.ambient",
-			"A phone microphone segment, normally five minutes. Transcribed automatically; silent \
-			 segments stay on the phone.",
-		)
-		.media_hours(24 * 7)
-		.summarise_by(&["source"])
-		.sensitive(&[Class::Others]),
-		StreamSpec::event(
-			"audio.clip",
-			"A saved moment of audio: rolling-buffer chunks joined into one file, kept until the \
-			 owner deletes it.",
-		)
-		.sensitive(&[Class::Others]),
-		StreamSpec::event("apps.focus", "A span of time one app and window had focus.")
+	static BUILTINS: std::sync::LazyLock<Vec<StreamSpec>> = std::sync::LazyLock::new(|| {
+		vec![
+			StreamSpec::event(
+				"screen.frame",
+				"A screenshot moment: focused app, window title, URL, and the text read off the \
+				 screen.",
+			)
+			.media_hours(24 * 7)
 			.summarise_by(&["app"]),
-		StreamSpec::series(
-			"input.activity",
-			&[("keys", "count"), ("clicks", "count"), ("scroll", "count")],
-			"Keyboard and pointer activity per interval. Counts only, never content.",
-		),
-		StreamSpec::series(
-			"health.heart_rate",
-			&[("bpm", "bpm")],
-			"Heart rate samples from a watch, strap, or phone.",
-		)
-		.sensitive(&[Class::Health]),
-		StreamSpec::series(
-			"health.hrv",
-			&[("rmssd", "ms")],
-			"Heart rate variability (RMSSD).",
-		)
-		.sensitive(&[Class::Health]),
-		StreamSpec::series(
-			"health.hrv_sdnn",
-			&[("sdnn", "ms")],
-			"Heart rate variability (SDNN, as reported by Apple Watch / HealthKit).",
-		)
-		.sensitive(&[Class::Health]),
-		StreamSpec::series(
-			"health.spo2",
-			&[("percent", "%")],
-			"Blood oxygen saturation.",
-		)
-		.sensitive(&[Class::Health]),
-		StreamSpec::series(
-			"health.steps",
-			&[("steps", "count")],
-			"Steps counted per interval.",
-		)
-		.sensitive(&[Class::Health]),
-		StreamSpec::event(
-			"health.sleep",
-			"A sleep stage span: awake, light, deep, rem, asleep, or in_bed.",
-		)
-		.summarise_by(&["stage"])
-		.sensitive(&[Class::Health]),
-		StreamSpec::event("health.workout", "An exercise session.")
-			.summarise_by(&["activity"])
+			StreamSpec::event(
+				"audio.transcript",
+				"A transcribed span of speech heard by a device microphone.",
+			)
+			.media_hours(24)
+			.summarise_by(&["source", "speaker"])
+			.sensitive(&[Class::Others]),
+			StreamSpec::event(
+				"audio.buffer",
+				"One rolling-buffer chunk of encoded audio (a minute, by default), kept for the \
+				 last day so a moment can be saved after it happened.",
+			)
+			.media_hours(24)
+			.summarise_by(&["source"])
+			.sensitive(&[Class::Others]),
+			StreamSpec::event(
+				"audio.ambient",
+				"A phone microphone segment, normally five minutes. Transcribed automatically; \
+				 silent segments stay on the phone.",
+			)
+			.media_hours(24 * 7)
+			.summarise_by(&["source"])
+			.sensitive(&[Class::Others]),
+			StreamSpec::event(
+				"audio.clip",
+				"A saved moment of audio: rolling-buffer chunks joined into one file, kept until \
+				 the owner deletes it.",
+			)
+			.sensitive(&[Class::Others]),
+			StreamSpec::event("apps.focus", "A span of time one app and window had focus.")
+				.summarise_by(&["app"]),
+			StreamSpec::series(
+				"input.activity",
+				&[("keys", "count"), ("clicks", "count"), ("scroll", "count")],
+				"Keyboard and pointer activity per interval. Counts only, never content.",
+			),
+			StreamSpec::series(
+				"health.heart_rate",
+				&[("bpm", "bpm")],
+				"Heart rate samples from a watch, strap, or phone.",
+			)
 			.sensitive(&[Class::Health]),
-		StreamSpec::series(
-			"health.resting_heart_rate",
-			&[("bpm", "bpm")],
-			"Resting heart rate samples from a watch or health store.",
-		)
-		.sensitive(&[Class::Health]),
-		StreamSpec::series(
-			"health.respiratory_rate",
-			&[("breaths_per_min", "brpm")],
-			"Breaths per minute recorded during sleep or rest.",
-		)
-		.sensitive(&[Class::Health]),
-		StreamSpec::series(
-			"health.skin_temperature",
-			&[("celsius", "C")],
-			"Wrist or skin temperature readings in degrees Celsius.",
-		)
-		.sensitive(&[Class::Health]),
-		StreamSpec::series(
-			"health.active_calories",
-			&[("kcal", "kcal")],
-			"Active energy burned per interval.",
-		)
-		.sensitive(&[Class::Health]),
-		StreamSpec::series(
-			"health.distance",
-			&[("meters", "m")],
-			"Distance travelled per interval.",
-		)
-		.sensitive(&[Class::Health]),
-		StreamSpec::series(
-			"health.floors",
-			&[("floors", "count")],
-			"Floors or flights climbed per interval.",
-		)
-		.sensitive(&[Class::Health]),
-		StreamSpec::series(
-			"health.stress",
-			&[("score", "score")],
-			"Wearable stress score.",
-		)
-		.sensitive(&[Class::Health]),
-		StreamSpec::event(
-			"health.body_composition",
-			"Body composition measurement (body fat, muscle mass, body water) from a watch or \
-			 scale.",
-		)
-		.summarise_by(&["source"])
-		.sensitive(&[Class::Health]),
-		StreamSpec::event(
-			"health.ecg",
-			"Single-lead electrocardiogram classification and average heart rate from a watch.",
-		)
-		.summarise_by(&["classification"])
-		.sensitive(&[Class::Health]),
-		StreamSpec::series(
-			"motion.accelerometer",
-			&[("x", "m/s2"), ("y", "m/s2"), ("z", "m/s2")],
-			"Raw acceleration including gravity.",
-		),
-		StreamSpec::series(
-			"motion.gyroscope",
-			&[("x", "rad/s"), ("y", "rad/s"), ("z", "rad/s")],
-			"Rotation rate.",
-		),
-		StreamSpec::series(
-			"motion.orientation",
-			&[("pitch", "deg"), ("roll", "deg"), ("yaw", "deg")],
-			"Device or body orientation.",
-		),
-		StreamSpec::series(
-			"motion.barometer",
-			&[("hpa", "hPa")],
-			"Barometric pressure readings for elevation changes.",
-		),
-		StreamSpec::event(
-			"motion.posture",
-			"A span spent lying, sitting, standing, walking, running, or in a vehicle.",
-		)
-		.summarise_by(&["posture"]),
-		StreamSpec::event(
-			"motion.gait",
-			"A derived walking bout: cadence, steps, stride regularity, and intensity.",
-		)
-		.summarise_by(&["placement"]),
-		StreamSpec::series(
-			"location.fix",
-			&[
-				("lat", "deg"),
-				("lon", "deg"),
-				("accuracy", "m"),
-				("altitude", "m"),
-			],
-			"Position fixes.",
-		)
-		.sensitive(&[Class::Location]),
-		StreamSpec::event("location.visit", "A stay at one place.")
-			.summarise_by(&["place"])
+			StreamSpec::series(
+				"health.hrv",
+				&[("rmssd", "ms")],
+				"Heart rate variability (RMSSD).",
+			)
+			.sensitive(&[Class::Health]),
+			StreamSpec::series(
+				"health.hrv_sdnn",
+				&[("sdnn", "ms")],
+				"Heart rate variability (SDNN, as reported by Apple Watch / HealthKit).",
+			)
+			.sensitive(&[Class::Health]),
+			StreamSpec::series(
+				"health.spo2",
+				&[("percent", "%")],
+				"Blood oxygen saturation.",
+			)
+			.sensitive(&[Class::Health]),
+			StreamSpec::series(
+				"health.steps",
+				&[("steps", "count")],
+				"Steps counted per interval.",
+			)
+			.sensitive(&[Class::Health]),
+			StreamSpec::event(
+				"health.sleep",
+				"A sleep stage span: awake, light, deep, rem, asleep, or in_bed.",
+			)
+			.summarise_by(&["stage"])
+			.sensitive(&[Class::Health]),
+			StreamSpec::event("health.workout", "An exercise session.")
+				.summarise_by(&["activity"])
+				.sensitive(&[Class::Health]),
+			StreamSpec::series(
+				"health.resting_heart_rate",
+				&[("bpm", "bpm")],
+				"Resting heart rate samples from a watch or health store.",
+			)
+			.sensitive(&[Class::Health]),
+			StreamSpec::series(
+				"health.respiratory_rate",
+				&[("breaths_per_min", "brpm")],
+				"Breaths per minute recorded during sleep or rest.",
+			)
+			.sensitive(&[Class::Health]),
+			StreamSpec::series(
+				"health.skin_temperature",
+				&[("celsius", "C")],
+				"Wrist or skin temperature readings in degrees Celsius.",
+			)
+			.sensitive(&[Class::Health]),
+			StreamSpec::series(
+				"health.active_calories",
+				&[("kcal", "kcal")],
+				"Active energy burned per interval.",
+			)
+			.sensitive(&[Class::Health]),
+			StreamSpec::series(
+				"health.distance",
+				&[("meters", "m")],
+				"Distance travelled per interval.",
+			)
+			.sensitive(&[Class::Health]),
+			StreamSpec::series(
+				"health.floors",
+				&[("floors", "count")],
+				"Floors or flights climbed per interval.",
+			)
+			.sensitive(&[Class::Health]),
+			StreamSpec::series(
+				"health.stress",
+				&[("score", "score")],
+				"Wearable stress score.",
+			)
+			.sensitive(&[Class::Health]),
+			StreamSpec::event(
+				"health.body_composition",
+				"Body composition measurement (body fat, muscle mass, body water) from a watch or \
+				 scale.",
+			)
+			.summarise_by(&["source"])
+			.sensitive(&[Class::Health]),
+			StreamSpec::event(
+				"health.ecg",
+				"Single-lead electrocardiogram classification and average heart rate from a watch.",
+			)
+			.summarise_by(&["classification"])
+			.sensitive(&[Class::Health]),
+			StreamSpec::series(
+				"motion.accelerometer",
+				&[("x", "m/s2"), ("y", "m/s2"), ("z", "m/s2")],
+				"Raw acceleration including gravity.",
+			),
+			StreamSpec::series(
+				"motion.gyroscope",
+				&[("x", "rad/s"), ("y", "rad/s"), ("z", "rad/s")],
+				"Rotation rate.",
+			),
+			StreamSpec::series(
+				"motion.orientation",
+				&[("pitch", "deg"), ("roll", "deg"), ("yaw", "deg")],
+				"Device or body orientation.",
+			),
+			StreamSpec::series(
+				"motion.barometer",
+				&[("hpa", "hPa")],
+				"Barometric pressure readings for elevation changes.",
+			),
+			StreamSpec::event(
+				"motion.posture",
+				"A span spent lying, sitting, standing, walking, running, or in a vehicle.",
+			)
+			.summarise_by(&["posture"]),
+			StreamSpec::event(
+				"motion.gait",
+				"A derived walking bout: cadence, steps, stride regularity, and intensity.",
+			)
+			.summarise_by(&["placement"]),
+			StreamSpec::series(
+				"location.fix",
+				&[
+					("lat", "deg"),
+					("lon", "deg"),
+					("accuracy", "m"),
+					("altitude", "m"),
+				],
+				"Position fixes.",
+			)
 			.sensitive(&[Class::Location]),
-		StreamSpec::series(
-			"device.battery",
-			&[("level", "%")],
-			"Battery level of a capturing device.",
-		),
-		StreamSpec::event(
-			"device.state",
-			"Screen on/off, lock, sleep, and wake transitions.",
-		)
-		.summarise_by(&["state"]),
-		StreamSpec::event(
-			"device.wear_state",
-			"Watch on-wrist and off-body state transitions.",
-		)
-		.summarise_by(&["state"]),
-		StreamSpec::event(
-			"device.power",
-			"A change in a phone's power state: charging state, low-power mode, and thermal state \
-			 (nominal, fair, serious, critical), with the battery level at the time.",
-		)
-		.summarise_by(&["charging", "thermal"]),
-		StreamSpec::event(
-			"comms.notification",
-			"A notification shown on a device: app, title, and text.",
-		)
-		.summarise_by(&["app"])
-		.sensitive(&[Class::Others]),
-		StreamSpec::series(
-			"sensor.ble.running_cadence",
-			&[("speed_mps", "m/s"), ("cadence_spm", "spm")],
-			"Running speed and cadence from a Bluetooth GATT sensor.",
-		),
-		StreamSpec::series(
-			"sensor.ble.cycling_power",
-			&[("watts", "W")],
-			"Instantaneous cycling power from a Bluetooth GATT power meter.",
-		),
-		StreamSpec::series(
-			"sensor.ble.battery",
-			&[("level", "%")],
-			"Battery level reported by a connected Bluetooth wearable peripheral.",
-		),
-		StreamSpec::event(
-			"memory.episode",
-			"A derived span of activity: what was happening, where, and how the body was doing.",
-		)
-		.summarise_by(&["activity"])
-		// Episodes and days quote heart rate, sleep, and places, so a grant
-		// denied those classes must not read them through `memory`.
-		.sensitive(&[Class::Health, Class::Location]),
-		StreamSpec::event("memory.daily", "A derived summary of one day.")
+			StreamSpec::event("location.visit", "A stay at one place.")
+				.summarise_by(&["place"])
+				.sensitive(&[Class::Location]),
+			StreamSpec::series(
+				"device.battery",
+				&[("level", "%")],
+				"Battery level of a capturing device.",
+			),
+			StreamSpec::event(
+				"device.state",
+				"Screen on/off, lock, sleep, and wake transitions.",
+			)
+			.summarise_by(&["state"]),
+			StreamSpec::event(
+				"device.wear_state",
+				"Watch on-wrist and off-body state transitions.",
+			)
+			.summarise_by(&["state"]),
+			StreamSpec::event(
+				"device.power",
+				"A change in a phone's power state: charging state, low-power mode, and thermal \
+				 state (nominal, fair, serious, critical), with the battery level at the time.",
+			)
+			.summarise_by(&["charging", "thermal"]),
+			StreamSpec::event(
+				"comms.notification",
+				"A notification shown on a device: app, title, and text.",
+			)
+			.summarise_by(&["app"])
+			.sensitive(&[Class::Others]),
+			StreamSpec::series(
+				"sensor.ble.running_cadence",
+				&[("speed_mps", "m/s"), ("cadence_spm", "spm")],
+				"Running speed and cadence from a Bluetooth GATT sensor.",
+			),
+			StreamSpec::series(
+				"sensor.ble.cycling_power",
+				&[("watts", "W")],
+				"Instantaneous cycling power from a Bluetooth GATT power meter.",
+			),
+			StreamSpec::series(
+				"sensor.ble.battery",
+				&[("level", "%")],
+				"Battery level reported by a connected Bluetooth wearable peripheral.",
+			),
+			StreamSpec::event(
+				"memory.episode",
+				"A derived span of activity: what was happening, where, and how the body was \
+				 doing.",
+			)
+			.summarise_by(&["activity"])
+			// Episodes and days quote heart rate, sleep, and places, so a grant
+			// denied those classes must not read them through `memory`.
 			.sensitive(&[Class::Health, Class::Location]),
-		StreamSpec::event(
-			"memory.weekly",
-			"A derived summary of one local week: sleep, heart rate, steps, focus, and plain \
-			 correlations between body and behaviour.",
-		)
-		.sensitive(&[Class::Health, Class::Location]),
-		StreamSpec::event(
-			"memory.note",
-			"A note written by the owner or an authorised agent.",
-		),
-		StreamSpec::event(
-			"memory.profile",
-			"Claims about the owner: preferences, values, routines, facts, relationships, goals, \
-			 and commitments, each with evidence.",
-		),
-	]
+			StreamSpec::event("memory.daily", "A derived summary of one day.")
+				.sensitive(&[Class::Health, Class::Location]),
+			StreamSpec::event(
+				"memory.weekly",
+				"A derived summary of one local week: sleep, heart rate, steps, focus, and plain \
+				 correlations between body and behaviour.",
+			)
+			.sensitive(&[Class::Health, Class::Location]),
+			StreamSpec::event(
+				"memory.note",
+				"A note written by the owner or an authorised agent.",
+			),
+			StreamSpec::event(
+				"memory.profile",
+				"Claims about the owner: preferences, values, routines, facts, relationships, \
+				 goals, and commitments, each with evidence.",
+			),
+		]
+	});
+	BUILTINS.clone()
 }
 
 #[cfg(test)]

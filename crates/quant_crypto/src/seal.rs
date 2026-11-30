@@ -1,32 +1,38 @@
 use chacha20poly1305::KeyInit;
+use chacha20poly1305::Tag;
 use chacha20poly1305::XChaCha20Poly1305;
 use chacha20poly1305::XNonce;
-use chacha20poly1305::aead::Aead;
-use chacha20poly1305::aead::Payload;
+use chacha20poly1305::aead::AeadInPlace;
 
 use crate::CryptoError;
 use crate::VaultKey;
 
 const VERSION: u8 = 1;
 const NONCE: usize = 24;
+const TAG: usize = 16;
 
 /// Bytes added by the versioned sealing format: version, nonce, and
 /// authentication tag.
-pub const SEALED_OVERHEAD: usize = 1 + NONCE + 16;
+pub const SEALED_OVERHEAD: usize = 1 + NONCE + TAG;
 
-/// Seal `plain` under a raw 32-byte key: `version ‖ nonce ‖ ciphertext+tag`.
+/// Seal `plain` under a raw 32-byte key: `version ‖ nonce ‖ ciphertext ‖ tag`.
 /// `aad` is authenticated but not stored; opening needs the same value.
 pub(crate) fn seal_with(key: &[u8; 32], plain: &[u8], aad: &[u8]) -> Vec<u8> {
 	let cipher = XChaCha20Poly1305::new(key.into());
 	let mut nonce = [0u8; NONCE];
 	getrandom::fill(&mut nonce).expect("the OS random source is available");
-	let ciphertext = cipher
-		.encrypt(XNonce::from_slice(&nonce), Payload { msg: plain, aad })
-		.expect("XChaCha20-Poly1305 encryption cannot fail for in-memory buffers");
-	let mut out = Vec::with_capacity(1 + NONCE + ciphertext.len());
+	let mut out = Vec::with_capacity(SEALED_OVERHEAD + plain.len());
 	out.push(VERSION);
 	out.extend_from_slice(&nonce);
-	out.extend_from_slice(&ciphertext);
+	out.extend_from_slice(plain);
+	let tag = cipher
+		.encrypt_in_place_detached(
+			XNonce::from_slice(&nonce),
+			aad,
+			&mut out[1 + NONCE..1 + NONCE + plain.len()],
+		)
+		.expect("XChaCha20-Poly1305 encryption cannot fail for in-memory buffers");
+	out.extend_from_slice(tag.as_slice());
 	out
 }
 
@@ -35,16 +41,45 @@ pub(crate) fn open_with(key: &[u8; 32], sealed: &[u8], aad: &[u8]) -> Result<Vec
 	if sealed.len() < SEALED_OVERHEAD || sealed[0] != VERSION {
 		return Err(CryptoError::Malformed);
 	}
-	let (nonce, ciphertext) = sealed[1..].split_at(NONCE);
+	let nonce = &sealed[1..=NONCE];
+	let payload_end = sealed.len() - TAG;
+	let ciphertext = &sealed[1 + NONCE..payload_end];
+	let tag = Tag::from_slice(&sealed[payload_end..]);
+	let mut plain = Vec::with_capacity(ciphertext.len());
+	plain.extend_from_slice(ciphertext);
 	XChaCha20Poly1305::new(key.into())
-		.decrypt(
-			XNonce::from_slice(nonce),
-			Payload {
-				msg: ciphertext,
-				aad,
-			},
+		.decrypt_in_place_detached(XNonce::from_slice(nonce), aad, &mut plain, tag)
+		.map_err(|_| CryptoError::Tampered)?;
+	Ok(plain)
+}
+
+/// Open an owned sealed buffer in place, reusing its allocation for the
+/// returned plaintext.
+pub(crate) fn open_in_place_with(
+	key: &[u8; 32],
+	mut sealed: Vec<u8>,
+	aad: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+	if sealed.len() < SEALED_OVERHEAD || sealed[0] != VERSION {
+		return Err(CryptoError::Malformed);
+	}
+	let mut nonce = [0u8; NONCE];
+	nonce.copy_from_slice(&sealed[1..=NONCE]);
+	let payload_end = sealed.len() - TAG;
+	let mut tag = [0u8; TAG];
+	tag.copy_from_slice(&sealed[payload_end..]);
+	let plain_len = payload_end - (1 + NONCE);
+	sealed.copy_within(1 + NONCE..payload_end, 0);
+	sealed.truncate(plain_len);
+	XChaCha20Poly1305::new(key.into())
+		.decrypt_in_place_detached(
+			XNonce::from_slice(&nonce),
+			aad,
+			&mut sealed,
+			Tag::from_slice(&tag),
 		)
-		.map_err(|_| CryptoError::Tampered)
+		.map_err(|_| CryptoError::Tampered)?;
+	Ok(sealed)
 }
 
 /// Seals media (screenshots, audio) for the blob store. Each blob is bound to
@@ -70,6 +105,16 @@ impl MediaSealer {
 	/// Open media expected to hash to `hash`.
 	pub fn open(&self, hash: &str, sealed: &[u8]) -> Result<Vec<u8>, CryptoError> {
 		let plain = open_with(self.key.as_bytes(), sealed, hash.as_bytes())?;
+		if blake3::hash(&plain).to_hex().as_str() != hash {
+			return Err(CryptoError::Tampered);
+		}
+		Ok(plain)
+	}
+
+	/// Open an owned sealed media buffer in place, avoiding a second allocation
+	/// for large screenshots or audio segments.
+	pub fn open_in_place(&self, hash: &str, sealed: Vec<u8>) -> Result<Vec<u8>, CryptoError> {
+		let plain = open_in_place_with(self.key.as_bytes(), sealed, hash.as_bytes())?;
 		if blake3::hash(&plain).to_hex().as_str() != hash {
 			return Err(CryptoError::Tampered);
 		}

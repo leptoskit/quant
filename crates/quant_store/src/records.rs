@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use jiff::Timestamp;
 use quant_core::DeviceId;
 use quant_core::MediaRef;
@@ -152,26 +154,33 @@ pub(crate) const COLUMNS: &str = "r.id, r.stream, r.device, r.start_us, r.end_us
                                   r.media_hash, r.media_mime, r.media_size";
 
 pub(crate) fn record_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Record>> {
-	let id: Vec<u8> = row.get(0)?;
-	let stream: String = row.get(1)?;
-	let device: Vec<u8> = row.get(2)?;
-	let start: i64 = row.get(3)?;
-	let end: Option<i64> = row.get(4)?;
-	let text: Option<String> = row.get(5)?;
-	let data: Option<String> = row.get(6)?;
-	let media_hash: Option<String> = row.get(7)?;
-	let media_mime: Option<String> = row.get(8)?;
-	let media_size: Option<i64> = row.get(9)?;
+	record_from_row_offset(row, 0)
+}
+
+pub(crate) fn record_from_row_offset(
+	row: &Row<'_>,
+	off: usize,
+) -> rusqlite::Result<Result<Record>> {
+	let id = row.get_ref(off)?.as_blob()?;
+	let stream: String = row.get(off + 1)?;
+	let device = row.get_ref(off + 2)?.as_blob()?;
+	let start: i64 = row.get(off + 3)?;
+	let end: Option<i64> = row.get(off + 4)?;
+	let text: Option<String> = row.get(off + 5)?;
+	let data = row.get_ref(off + 6)?.as_str_or_null()?;
+	let media_hash: Option<String> = row.get(off + 7)?;
+	let media_mime: Option<String> = row.get(off + 8)?;
+	let media_size: Option<i64> = row.get(off + 9)?;
 	Ok((|| {
 		Ok(Record {
-			id: RecordId(Uuid::from_slice(&id).map_err(|_| StoreError::Corrupt("record id"))?),
+			id: RecordId(Uuid::from_slice(id).map_err(|_| StoreError::Corrupt("record id"))?),
 			stream: StreamId::new(stream).map_err(|_| StoreError::Corrupt("stream"))?,
-			device: DeviceId(Uuid::from_slice(&device).map_err(|_| StoreError::Corrupt("device"))?),
+			device: DeviceId(Uuid::from_slice(device).map_err(|_| StoreError::Corrupt("device"))?),
 			start: from_micros(start)?,
 			end: end.map(from_micros).transpose()?,
 			text,
 			data: match data {
-				Some(json) => serde_json::from_str(&json)?,
+				Some(json) => serde_json::from_str(json)?,
 				None => serde_json::Map::new(),
 			},
 			media: match (media_hash, media_mime, media_size) {
@@ -188,73 +197,193 @@ pub(crate) fn record_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Record>>
 	})())
 }
 
+fn snippet_terms(raw: &str) -> Vec<(String, bool)> {
+	let mut out = Vec::new();
+	for term in raw.split_whitespace() {
+		let (body, prefix) = match term.strip_suffix('*') {
+			Some(body) => (body, true),
+			None => (term, false),
+		};
+		let mut cur = String::new();
+		for c in body.chars() {
+			if c.is_alphanumeric() {
+				for lc in c.to_lowercase() {
+					cur.push(lc);
+				}
+			} else if !cur.is_empty() {
+				out.push((std::mem::take(&mut cur), false));
+			}
+		}
+		if !cur.is_empty() {
+			out.push((cur, prefix));
+		}
+	}
+	out
+}
+
+fn token_matches(word: &str, terms: &[(String, bool)]) -> bool {
+	if word.is_ascii() {
+		let wb = word.as_bytes();
+		return terms.iter().any(|(needle, prefix)| {
+			if !needle.is_ascii() {
+				return false;
+			}
+			let nb = needle.as_bytes();
+			if *prefix {
+				wb.len() >= nb.len() && wb[..nb.len()].eq_ignore_ascii_case(nb)
+			} else {
+				wb.eq_ignore_ascii_case(nb)
+			}
+		});
+	}
+	let lower = word.to_lowercase();
+	terms.iter().any(|(needle, prefix)| {
+		if *prefix {
+			lower.starts_with(needle.as_str())
+		} else {
+			lower == *needle
+		}
+	})
+}
+
+fn make_snippet(text: &str, terms: &[(String, bool)], max_tokens: usize) -> String {
+	if text.is_empty() {
+		return String::new();
+	}
+	let mut tokens: Vec<(usize, usize, bool)> = Vec::new();
+	let mut tok_start: Option<usize> = None;
+	for (idx, ch) in text.char_indices() {
+		if ch.is_alphanumeric() {
+			if tok_start.is_none() {
+				tok_start = Some(idx);
+			}
+		} else if let Some(s) = tok_start.take() {
+			tokens.push((s, idx, token_matches(&text[s..idx], terms)));
+		}
+	}
+	if let Some(s) = tok_start {
+		tokens.push((s, text.len(), token_matches(&text[s..], terms)));
+	}
+	if tokens.is_empty() {
+		return text.to_owned();
+	}
+	let (win_start, win_end) = if tokens.len() <= max_tokens {
+		(0, tokens.len())
+	} else {
+		let anchor = tokens.iter().position(|t| t.2).unwrap_or(0);
+		let start = anchor
+			.saturating_sub(max_tokens / 3)
+			.min(tokens.len() - max_tokens);
+		(start, start + max_tokens)
+	};
+	let span_start = tokens[win_start].0;
+	let span_end = tokens[win_end - 1].1;
+	let mut out = String::with_capacity((span_end - span_start) + 16);
+	if win_start > 0 {
+		out.push('…');
+	} else {
+		out.push_str(&text[..span_start]);
+	}
+	for i in win_start..win_end {
+		if i > win_start {
+			out.push_str(&text[tokens[i - 1].1..tokens[i].0]);
+		}
+		let (s, e, matched) = tokens[i];
+		if matched {
+			out.push('[');
+			out.push_str(&text[s..e]);
+			out.push(']');
+		} else {
+			out.push_str(&text[s..e]);
+		}
+	}
+	if win_end < tokens.len() {
+		out.push('…');
+	} else {
+		out.push_str(&text[span_end..]);
+	}
+	out
+}
+
+fn insert_records_in_tx(
+	tx: &rusqlite::Transaction<'_>,
+	records: &[Record],
+) -> Result<InsertReport> {
+	let mut report = InsertReport::default();
+	let observed = micros(Timestamp::now());
+	let mut insert = tx.prepare_cached(
+		"INSERT OR IGNORE INTO records
+		 (id, stream, family, device, start_us, end_us, observed_us, text, data, media_hash, media_mime, \
+		 media_size)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+	)?;
+	for record in records {
+		if record.end.is_some_and(|end| end < record.start) {
+			return Err(StoreError::Invalid(format!(
+				"record {} ends before it starts",
+				record.id
+			)));
+		}
+		let data = (!record.data.is_empty())
+			.then(|| serde_json::to_string(&record.data))
+			.transpose()?;
+		let changed = insert.execute(params![
+			record.id.0.as_bytes().as_slice(),
+			record.stream.as_str(),
+			record.stream.family().as_str(),
+			record.device.0.as_bytes().as_slice(),
+			micros(record.start),
+			record.end.map(micros),
+			observed,
+			record.text.as_deref().filter(|t| !t.is_empty()),
+			data,
+			record.media.as_ref().map(|m| m.hash.as_str()),
+			record.media.as_ref().map(|m| m.mime.as_str()),
+			record
+				.media
+				.as_ref()
+				.map(|m| i64::try_from(m.size).unwrap_or(i64::MAX)),
+		])?;
+		if changed == 0 {
+			report.duplicate += 1;
+		} else {
+			report.stored += 1;
+		}
+	}
+	Ok(report)
+}
+
 impl Store {
 	/// Store records, skipping ids already present.
 	pub fn insert_records(&self, records: &[Record]) -> Result<InsertReport> {
+		if records.is_empty() {
+			return Ok(InsertReport::default());
+		}
 		let mut conn = self.conn();
 		let tx = conn.transaction()?;
-		let mut report = InsertReport::default();
-		let observed = micros(Timestamp::now());
-		{
-			let mut insert = tx.prepare_cached(
-				"INSERT OR IGNORE INTO records
-				 (id, stream, family, device, start_us, end_us, observed_us, text, data, media_hash, \
-				 media_mime, media_size)
-				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-			)?;
-			for record in records {
-				if record.end.is_some_and(|end| end < record.start) {
-					return Err(StoreError::Invalid(format!(
-						"record {} ends before it starts",
-						record.id
-					)));
-				}
-				let data = (!record.data.is_empty())
-					.then(|| serde_json::to_string(&record.data))
-					.transpose()?;
-				let changed = insert.execute(params![
-					record.id.0.as_bytes().as_slice(),
-					record.stream.as_str(),
-					record.stream.family().as_str(),
-					record.device.0.as_bytes().as_slice(),
-					micros(record.start),
-					record.end.map(micros),
-					observed,
-					record.text.as_deref().filter(|t| !t.is_empty()),
-					data,
-					record.media.as_ref().map(|m| m.hash.as_str()),
-					record.media.as_ref().map(|m| m.mime.as_str()),
-					record
-						.media
-						.as_ref()
-						.map(|m| i64::try_from(m.size).unwrap_or(i64::MAX)),
-				])?;
-				if changed == 0 {
-					report.duplicate += 1;
-				} else {
-					report.stored += 1;
-				}
-			}
-		}
+		let report = insert_records_in_tx(&tx, records)?;
 		tx.commit()?;
 		Ok(report)
 	}
 
-	/// Store records, replacing any with the same id. Derived records use
-	/// stable ids so recomputing them overwrites the old version.
+	/// Store records, replacing any with the same id in a single transaction.
+	/// Derived records use stable ids so recomputing them overwrites the old
+	/// version.
 	pub fn replace_records(&self, records: &[Record]) -> Result<InsertReport> {
-		{
-			let mut conn = self.conn();
-			let tx = conn.transaction()?;
-			{
-				let mut delete = tx.prepare_cached("DELETE FROM records WHERE id = ?1")?;
-				for record in records {
-					delete.execute([record.id.0.as_bytes().as_slice()])?;
-				}
-			}
-			tx.commit()?;
+		if records.is_empty() {
+			return Ok(InsertReport::default());
 		}
-		self.insert_records(records)
+		let mut conn = self.conn();
+		let tx = conn.transaction()?;
+		{
+			let mut delete = tx.prepare_cached("DELETE FROM records WHERE id = ?1")?;
+			for record in records {
+				delete.execute([record.id.0.as_bytes().as_slice()])?;
+			}
+		}
+		let report = insert_records_in_tx(&tx, records)?;
+		tx.commit()?;
+		Ok(report)
 	}
 
 	/// Delete records Quant derived itself (from the nil device) in `stream`
@@ -266,27 +395,28 @@ impl Store {
 		source: &str,
 		from: Timestamp,
 	) -> Result<usize> {
-		Ok(self.conn().execute(
-			"DELETE FROM records WHERE stream = ?1 AND device = ?2 AND start_us >= ?3
-			 AND json_extract(data, '$.derived_from') = ?4",
-			params![
+		Ok(self
+			.conn()
+			.prepare_cached(
+				"DELETE FROM records WHERE stream = ?1 AND device = ?2 AND start_us >= ?3
+				 AND json_extract(data, '$.derived_from') = ?4",
+			)?
+			.execute(params![
 				stream.as_str(),
 				Uuid::nil().as_bytes().as_slice(),
 				micros(from),
 				source
-			],
-		)?)
+			])?)
 	}
 
 	/// Count stored records and series batches without loading their payloads.
 	/// Used for phone spool status, whose memory use must not grow with
 	/// backlog.
 	pub fn backlog_counts(&self) -> Result<(usize, usize)> {
-		let (records, batches) = self.conn().query_row(
-			"SELECT (SELECT count(*) FROM records), (SELECT count(*) FROM series)",
-			[],
-			|row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-		)?;
+		let (records, batches) = self
+			.read_conn()
+			.prepare_cached("SELECT (SELECT count(*) FROM records), (SELECT count(*) FROM series)")?
+			.query_row([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
 		Ok((
 			usize::try_from(records).unwrap_or(usize::MAX),
 			usize::try_from(batches).unwrap_or(usize::MAX),
@@ -306,10 +436,10 @@ impl Store {
 		limit: usize,
 		max_bytes: usize,
 	) -> Result<Vec<(i64, Record)>> {
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement = conn.prepare_cached(&format!(
-			"SELECT {COLUMNS}, r.rowid, coalesce(length(CAST(r.text AS BLOB)), 0) + \
-			 coalesce(length(CAST(r.data AS BLOB)), 0) FROM records r ORDER BY r.rowid LIMIT ?1"
+			"SELECT {COLUMNS}, r.rowid, coalesce(octet_length(r.text), 0) + \
+			 coalesce(octet_length(r.data), 0) FROM records r ORDER BY r.rowid LIMIT ?1"
 		))?;
 		let rows = statement.query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
 			let size: i64 = row.get(11)?;
@@ -327,6 +457,9 @@ impl Store {
 
 	/// Delete records by row number.
 	pub fn delete_record_rows(&self, rows: &[i64]) -> Result<()> {
+		if rows.is_empty() {
+			return Ok(());
+		}
 		let mut conn = self.conn();
 		let tx = conn.transaction()?;
 		{
@@ -342,25 +475,28 @@ impl Store {
 	/// Read a value from the store's key/value state.
 	pub fn meta(&self, key: &str) -> Result<Option<String>> {
 		Ok(self
-			.conn()
-			.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+			.read_conn()
+			.prepare_cached("SELECT value FROM meta WHERE key = ?1")?
+			.query_row([key], |r| r.get(0))
 			.optional()?)
 	}
 
 	/// Write a value to the store's key/value state.
 	pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
-		self.conn().execute(
-			"INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value \
-			 = excluded.value",
-			params![key, value],
-		)?;
+		self.conn()
+			.prepare_cached(
+				"INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET \
+				 value = excluded.value",
+			)?
+			.execute(params![key, value])?;
 		Ok(())
 	}
 
 	/// Remove a value from the store's key/value state.
 	pub fn remove_meta(&self, key: &str) -> Result<()> {
 		self.conn()
-			.execute("DELETE FROM meta WHERE key = ?1", [key])?;
+			.prepare_cached("DELETE FROM meta WHERE key = ?1")?
+			.execute([key])?;
 		Ok(())
 	}
 
@@ -370,108 +506,205 @@ impl Store {
 		stream: &StreamId,
 		range: TimeRange,
 	) -> Result<Vec<(StreamId, DeviceId)>> {
-		let conn = self.conn();
+		let (lo, hi) = crate::stream_prefix_bounds(stream.as_str());
+		let conn = self.read_conn();
 		let mut statement = conn.prepare_cached(
 			"SELECT DISTINCT stream, device FROM series
-			 WHERE (stream = ?1 OR stream LIKE ?2) AND start_us < ?3 AND end_us >= ?4",
+			 WHERE (stream = ?1 OR (stream >= ?2 AND stream < ?3)) AND start_us < ?4 AND end_us >= ?5",
 		)?;
-		let rows = statement.query_map(
-			params![
-				stream.as_str(),
-				format!("{}.%", stream.as_str()),
-				micros(range.end),
-				micros(range.start)
-			],
-			|r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
-		)?;
-		rows.map(|row| {
-			let (stream, device) = row?;
-			Ok((
+		let mut rows = statement.query(params![
+			stream.as_str(),
+			lo,
+			hi,
+			micros(range.end),
+			micros(range.start)
+		])?;
+		let mut out = Vec::new();
+		while let Some(row) = rows.next()? {
+			let stream: String = row.get(0)?;
+			let device = row.get_ref(1)?.as_blob()?;
+			out.push((
 				StreamId::new(stream).map_err(|_| StoreError::Corrupt("stream"))?,
-				DeviceId(Uuid::from_slice(&device).map_err(|_| StoreError::Corrupt("device"))?),
-			))
-		})
-		.collect()
+				DeviceId(Uuid::from_slice(device).map_err(|_| StoreError::Corrupt("device"))?),
+			));
+		}
+		Ok(out)
 	}
 
 	/// One record by id.
 	pub fn record(&self, id: RecordId) -> Result<Option<Record>> {
-		let conn = self.conn();
-		conn.query_row(
-			&format!("SELECT {COLUMNS} FROM records r WHERE r.id = ?1"),
-			[id.0.as_bytes().as_slice()],
-			record_from_row,
-		)
-		.optional()?
-		.transpose()
+		let conn = self.read_conn();
+		let mut statement =
+			conn.prepare_cached(&format!("SELECT {COLUMNS} FROM records r WHERE r.id = ?1"))?;
+		statement
+			.query_row([id.0.as_bytes().as_slice()], record_from_row)
+			.optional()?
+			.transpose()
+	}
+
+	/// Fetch only `(id, stream)` for a batch of record ids without decoding
+	/// text or JSON data. Used to authorize claim evidence and question
+	/// citations in one query instead of N+1 full record reads.
+	pub fn record_streams(
+		&self,
+		ids: &[RecordId],
+	) -> Result<std::collections::HashMap<RecordId, StreamId>> {
+		if ids.is_empty() {
+			return Ok(std::collections::HashMap::new());
+		}
+		let conn = self.read_conn();
+		let mut out = std::collections::HashMap::with_capacity(ids.len());
+		for chunk in ids.chunks(500) {
+			let placeholders = vec!["?"; chunk.len()].join(", ");
+			let sql = format!("SELECT id, stream FROM records WHERE id IN ({placeholders})");
+			let params: Vec<&[u8]> = chunk.iter().map(|id| id.0.as_bytes().as_slice()).collect();
+			let mut stmt = conn.prepare(&sql)?;
+			let mut rows = stmt.query(params_from_iter(params))?;
+			while let Some(row) = rows.next()? {
+				let id = RecordId(
+					Uuid::from_slice(row.get_ref(0)?.as_blob()?)
+						.map_err(|_| StoreError::Corrupt("record id"))?,
+				);
+				let stream = StreamId::new(row.get::<_, String>(1)?)
+					.map_err(|_| StoreError::Corrupt("stream"))?;
+				out.insert(id, stream);
+			}
+		}
+		Ok(out)
 	}
 
 	/// Records matching a query. Overlapping spans count: a focus span that
 	/// started before the range but ended inside it is included.
 	pub fn records(&self, query: &RecordQuery) -> Result<Vec<Record>> {
-		Ok(self
-			.query(query)?
-			.into_iter()
-			.map(|hit| hit.record)
-			.collect())
-	}
-
-	/// Records whose text matches `query.search`, with snippets, best first.
-	pub fn search(&self, query: &RecordQuery) -> Result<Vec<SearchHit>> {
-		if query.search.as_deref().and_then(fts_query).is_none() {
-			return Ok(Vec::new());
-		}
-		self.query(query)
-	}
-
-	fn query(&self, query: &RecordQuery) -> Result<Vec<SearchHit>> {
 		if query.selector.is_empty() || query.limit == 0 {
 			return Ok(Vec::new());
 		}
+		if query.search.is_some() {
+			return Ok(self
+				.search(query)?
+				.into_iter()
+				.map(|hit| hit.record)
+				.collect());
+		}
+		let dir = if query.newest_first { "DESC" } else { "ASC" };
+		let limit = i64::try_from(query.limit).unwrap_or(i64::MAX);
+		let start = micros(query.range.start);
+		let end = micros(query.range.end);
+
+		// Partition the overlap predicate into two disjoint indexed branches:
+		// 1. Records starting inside [start, end) -> tight B-tree range scan.
+		// 2. Spans starting before start and ending after start -> partial
+		//    index `records_spans_by_end` / `records_spans_all_by_end`.
 		let mut params: Vec<Value> = Vec::new();
-		let fts = query.search.as_deref().and_then(fts_query);
-		let (from, extra, order, snippet) = if let Some(fts) = fts {
-			params.push(fts.into());
-			(
-				"records_fts f JOIN records r ON r.rowid = f.rowid",
-				"records_fts MATCH ? AND",
-				"rank".to_owned(),
-				"snippet(records_fts, 0, '[', ']', '…', 24), rank",
-			)
-		} else {
-			let order = if query.newest_first {
-				"r.start_us DESC"
-			} else {
-				"r.start_us ASC"
-			};
-			("records r", "", order.to_owned(), "NULL, 0.0")
-		};
-		params.push(micros(query.range.end).into());
-		params.push(micros(query.range.start).into());
-		params.push(micros(query.range.start).into());
-		let selector = query.selector.sql("r.", &mut params);
-		params.push(i64::try_from(query.limit).unwrap_or(i64::MAX).into());
+		params.push(start.into());
+		params.push(end.into());
+		let sel1 = query.selector.sql("r.", &mut params);
+		params.push(limit.into());
+
+		params.push(start.into());
+		params.push(start.into());
+		let sel2 = query.selector.sql("r.", &mut params);
+		params.push(limit.into());
+		params.push(limit.into());
+
 		let sql = format!(
-			"SELECT {COLUMNS}, {snippet} FROM {from}
-			 WHERE {extra} r.start_us < ? AND (r.start_us >= ? OR coalesce(r.end_us, r.start_us) > ?)
-			 AND {selector}
-			 ORDER BY {order} LIMIT ?",
+			"SELECT id, stream, device, start_us, end_us, text, data, media_hash, media_mime, \
+			 media_size FROM (
+				SELECT * FROM (
+					SELECT {COLUMNS} FROM records r
+					WHERE r.start_us >= ? AND r.start_us < ? AND {sel1}
+					ORDER BY r.start_us {dir} LIMIT ?
+				)
+				UNION ALL
+				SELECT * FROM (
+					SELECT {COLUMNS} FROM records r
+					WHERE r.start_us < ? AND r.end_us IS NOT NULL AND r.end_us > ? AND {sel2}
+					ORDER BY r.start_us {dir} LIMIT ?
+				)
+			) ORDER BY start_us {dir} LIMIT ?"
 		);
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement = conn.prepare_cached(&sql)?;
-		let rows = statement.query_map(params_from_iter(params), |row| {
-			let record = record_from_row(row)?;
-			let snippet: Option<String> = row.get(10)?;
-			let rank: f64 = row.get(11)?;
-			Ok(record.map(|record| {
-				SearchHit {
-					record,
-					snippet: snippet.unwrap_or_default(),
-					rank,
-				}
-			}))
-		})?;
+		let rows = statement.query_map(params_from_iter(params), record_from_row)?;
 		rows.map(|row| row?).collect()
+	}
+
+	/// Records whose text matches `query.search`, with snippets, best first.
+	/// Ranks via FTS5 first, then batch-fetches only the winning rows by rowid
+	/// and builds highlighted snippets in Rust without re-scanning FTS5.
+	pub fn search(&self, query: &RecordQuery) -> Result<Vec<SearchHit>> {
+		if query.selector.is_empty() || query.limit == 0 {
+			return Ok(Vec::new());
+		}
+		let Some(raw_search) = query.search.as_deref() else {
+			return Ok(Vec::new());
+		};
+		let Some(fts) = fts_query(raw_search) else {
+			return Ok(Vec::new());
+		};
+		let start = micros(query.range.start);
+		let end = micros(query.range.end);
+		let limit = i64::try_from(query.limit).unwrap_or(i64::MAX);
+
+		let mut params: Vec<Value> = vec![fts.into(), end.into(), start.into(), start.into()];
+		let selector = query.selector.sql("r.", &mut params);
+		params.push(limit.into());
+
+		// Stage 1: rank matching rowids without computing snippets or decoding
+		// JSON payloads for rows that will be discarded by LIMIT.
+		let rank_sql = format!(
+			"SELECT r.rowid, f.rank FROM records_fts f JOIN records r ON r.rowid = f.rowid
+			 WHERE records_fts MATCH ? AND r.start_us < ?
+			 AND (r.start_us >= ? OR (r.end_us IS NOT NULL AND r.end_us > ?))
+			 AND {selector}
+			 ORDER BY f.rank LIMIT ?"
+		);
+		let conn = self.read_conn();
+		let winners: Vec<(i64, f64)> = {
+			let mut statement = conn.prepare_cached(&rank_sql)?;
+			let rows = statement.query_map(params_from_iter(params), |row| {
+				Ok((row.get::<_, i64>(0)?, row.get::<_, f64>(1)?))
+			})?;
+			rows.collect::<rusqlite::Result<_>>()?
+		};
+		if winners.is_empty() {
+			return Ok(Vec::new());
+		}
+
+		// Stage 2: batch-fetch winning records by integer primary key (rowid).
+		let mut by_rowid: HashMap<i64, Record> = HashMap::with_capacity(winners.len());
+		for chunk in winners.chunks(500) {
+			let placeholders = std::iter::repeat_n("?", chunk.len())
+				.collect::<Vec<_>>()
+				.join(",");
+			let sql = format!(
+				"SELECT r.rowid, {COLUMNS} FROM records r WHERE r.rowid IN ({placeholders})"
+			);
+			let mut stmt = conn.prepare_cached(&sql)?;
+			let mut rows = stmt.query(params_from_iter(chunk.iter().map(|(id, _)| *id)))?;
+			while let Some(row) = rows.next()? {
+				let rowid: i64 = row.get(0)?;
+				let record = record_from_row_offset(row, 1)??;
+				by_rowid.insert(rowid, record);
+			}
+		}
+
+		let terms = snippet_terms(raw_search);
+		let mut hits = Vec::with_capacity(winners.len());
+		for (rowid, rank) in winners {
+			if let Some(record) = by_rowid.remove(&rowid) {
+				let snippet = record
+					.text
+					.as_deref()
+					.map_or_else(String::new, |t| make_snippet(t, &terms, 24));
+				hits.push(SearchHit {
+					record,
+					snippet,
+					rank,
+				});
+			}
+		}
+		Ok(hits)
 	}
 
 	/// How much each selected stream holds in `range`, records and series
@@ -494,7 +727,7 @@ impl Store {
 				FROM series WHERE start_us >= ? AND start_us < ? AND {series_selector} GROUP BY stream
 			) GROUP BY stream ORDER BY stream"
 		);
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement = conn.prepare_cached(&sql)?;
 		let rows = statement.query_map(params_from_iter(params), |row| {
 			Ok((
@@ -530,7 +763,7 @@ impl Store {
 		// that cited purged records are deleted with them, owner claims are
 		// not.
 		let had_evidence: Vec<i64> = {
-			let mut statement = tx.prepare("SELECT DISTINCT claim FROM claim_evidence")?;
+			let mut statement = tx.prepare_cached("SELECT DISTINCT claim FROM claim_evidence")?;
 			let rows = statement.query_map([], |r| r.get(0))?;
 			rows.map(|row| row.map_err(Into::into))
 				.collect::<Result<_>>()?
@@ -683,69 +916,144 @@ impl Store {
 			.unwrap_or(i64::MAX)
 			.max(1_000_000);
 		let (start, end) = (micros(range.start), micros(range.end));
-		let group = group_by.map_or_else(
+		let group_expr = group_by.map_or_else(
 			|| "NULL".to_owned(),
 			|key| format!("json_extract(data, '$.{key}')"),
 		);
-		let sql = format!(
-			"SELECT (max(start_us, ?1) - ?1) / ?3 AS slot, {group} AS grp, count(*),
-				sum(max(0, min(coalesce(end_us, start_us), ?2) - max(start_us, ?1)))
-			 FROM records
-			 WHERE (stream = ?4 OR stream LIKE ?5) AND start_us < ?2 AND coalesce(end_us, start_us) >= ?1
-			 GROUP BY slot, grp ORDER BY slot, 4 DESC"
-		);
-		let conn = self.conn();
-		let mut statement = conn.prepare_cached(&sql)?;
-		let rows = statement.query_map(
-			params![
-				start,
-				end,
-				width,
-				stream.as_str(),
-				format!("{}.%", stream.as_str())
-			],
-			|row| {
-				let group: Option<rusqlite::types::Value> = row.get(1)?;
-				Ok((
-					row.get::<_, i64>(0)?,
-					group,
-					row.get::<_, i64>(2)?,
-					row.get::<_, i64>(3)?,
-				))
-			},
-		)?;
-		rows.map(|row| {
-			let (slot, group, count, covered) = row?;
-			let group = group.and_then(|value| {
-				match value {
-					rusqlite::types::Value::Text(text) => Some(text),
-					rusqlite::types::Value::Integer(n) => Some(n.to_string()),
-					rusqlite::types::Value::Real(n) => Some(n.to_string()),
-					_ => None,
+		let range_group_clause = if group_by.is_some() {
+			"GROUP BY slot, grp"
+		} else {
+			"GROUP BY slot"
+		};
+		let straddle_group_clause = if group_by.is_some() {
+			"GROUP BY grp"
+		} else {
+			""
+		};
+
+		let mut buckets: HashMap<(i64, Option<String>), (u64, i64)> = HashMap::new();
+		let mut fold = |mut rows: rusqlite::Rows<'_>| -> Result<()> {
+			while let Some(row) = rows.next()? {
+				let count = u64::try_from(row.get::<_, i64>(2)?).unwrap_or(0);
+				if count == 0 {
+					continue;
 				}
-			});
-			#[allow(clippy::cast_precision_loss)]
-			let seconds = covered as f64 / 1_000_000.0;
-			Ok(DurationBucket {
-				start: from_micros(start + slot * width)?,
-				group,
-				count: u64::try_from(count).unwrap_or(0),
-				seconds,
+				let slot: i64 = row.get(0)?;
+				let group = match row.get_ref(1)? {
+					rusqlite::types::ValueRef::Text(bytes) => {
+						Some(
+							std::str::from_utf8(bytes)
+								.map_err(|_| StoreError::Corrupt("group"))?
+								.to_owned(),
+						)
+					}
+					rusqlite::types::ValueRef::Integer(n) => Some(n.to_string()),
+					rusqlite::types::ValueRef::Real(n) => Some(n.to_string()),
+					_ => None,
+				};
+				let covered: i64 = row.get::<_, Option<i64>>(3)?.unwrap_or(0);
+				let entry = buckets.entry((slot, group)).or_insert((0, 0));
+				entry.0 += count;
+				entry.1 += covered;
+			}
+			Ok(())
+		};
+
+		let conn = self.read_conn();
+
+		// 1. Exact stream, records starting inside [start, end).
+		// Uses records_stream_time_cover directly without UNION ALL temp
+		// materialization.
+		let exact_in_sql = format!(
+			"SELECT (start_us - ?1) / ?3 AS slot, {group_expr} AS grp, count(*),
+				sum(max(0, min(coalesce(end_us, start_us), ?2) - start_us))
+			 FROM records
+			 WHERE stream = ?4 AND start_us >= ?1 AND start_us < ?2
+			 {range_group_clause}"
+		);
+		{
+			let mut stmt = conn.prepare_cached(&exact_in_sql)?;
+			fold(stmt.query(params![start, end, width, stream.as_str()])?)?;
+		}
+
+		// 2. Exact stream, spans straddling `start` (uses
+		//    records_spans_by_stream_end).
+		let exact_straddle_sql = format!(
+			"SELECT 0 AS slot, {group_expr} AS grp, count(*),
+				sum(max(0, min(end_us, ?2) - ?1))
+			 FROM records
+			 WHERE stream = ?3 AND start_us < ?1 AND end_us IS NOT NULL AND end_us >= ?1
+			 {straddle_group_clause}"
+		);
+		{
+			let mut stmt = conn.prepare_cached(&exact_straddle_sql)?;
+			fold(stmt.query(params![start, end, stream.as_str()])?)?;
+		}
+
+		// 3. Child streams (`stream.*`), only if any exist in the table.
+		let (lo, hi) = crate::stream_prefix_bounds(stream.as_str());
+		let has_children = conn
+			.prepare_cached("SELECT 1 FROM records WHERE stream >= ?1 AND stream < ?2 LIMIT 1")?
+			.query_row(params![&lo, &hi], |_| Ok(()))
+			.optional()?
+			.is_some();
+		if has_children {
+			let child_in_sql = format!(
+				"SELECT (start_us - ?1) / ?3 AS slot, {group_expr} AS grp, count(*),
+					sum(max(0, min(coalesce(end_us, start_us), ?2) - start_us))
+				 FROM records
+				 WHERE stream >= ?4 AND stream < ?5 AND start_us >= ?1 AND start_us < ?2
+				 {range_group_clause}"
+			);
+			{
+				let mut stmt = conn.prepare_cached(&child_in_sql)?;
+				fold(stmt.query(params![start, end, width, &lo, &hi])?)?;
+			}
+
+			let child_straddle_sql = format!(
+				"SELECT 0 AS slot, {group_expr} AS grp, count(*),
+					sum(max(0, min(end_us, ?2) - ?1))
+				 FROM records
+				 WHERE stream >= ?3 AND stream < ?4
+				   AND start_us < ?1 AND end_us IS NOT NULL AND end_us >= ?1
+				 {straddle_group_clause}"
+			);
+			{
+				let mut stmt = conn.prepare_cached(&child_straddle_sql)?;
+				fold(stmt.query(params![start, end, &lo, &hi])?)?;
+			}
+		}
+
+		let mut entries: Vec<(i64, Option<String>, u64, i64)> = buckets
+			.into_iter()
+			.map(|((slot, group), (count, covered))| (slot, group, count, covered))
+			.collect();
+		entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.3.cmp(&a.3)));
+
+		entries
+			.into_iter()
+			.map(|(slot, group, count, covered)| {
+				#[allow(clippy::cast_precision_loss)]
+				let seconds = covered as f64 / 1_000_000.0;
+				Ok(DurationBucket {
+					start: from_micros(start + slot * width)?,
+					group,
+					count,
+					seconds,
+				})
 			})
-		})
-		.collect()
+			.collect()
 	}
 
 	/// The stream and time of the earliest record referencing media `hash`.
 	pub fn media_owner(&self, hash: &str) -> Result<Option<(StreamId, Timestamp)>> {
 		let row: Option<(String, i64)> = self
-			.conn()
-			.query_row(
+			.read_conn()
+			.prepare_cached(
 				"SELECT stream, start_us FROM records WHERE media_hash = ?1 ORDER BY start_us \
 				 LIMIT 1",
-				[hash],
-				|r| Ok((r.get(0)?, r.get(1)?)),
-			)
+			)?
+			.query_row([hash], |r| Ok((r.get(0)?, r.get(1)?)))
 			.optional()?;
 		row.map(|(stream, start)| {
 			Ok((
@@ -758,38 +1066,44 @@ impl Store {
 
 	/// Remember a custom stream's spec.
 	pub fn register_stream(&self, spec: &quant_core::StreamSpec) -> Result<()> {
-		self.conn().execute(
-			"INSERT INTO streams (id, spec) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET spec = \
-			 excluded.spec",
-			params![spec.id.as_str(), serde_json::to_string(spec)?],
-		)?;
+		self.conn()
+			.prepare_cached(
+				"INSERT INTO streams (id, spec) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET \
+				 spec = excluded.spec",
+			)?
+			.execute(params![spec.id.as_str(), serde_json::to_string(spec)?])?;
 		Ok(())
 	}
 
 	/// Custom stream specs.
 	pub fn custom_streams(&self) -> Result<Vec<quant_core::StreamSpec>> {
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement = conn.prepare_cached("SELECT spec FROM streams ORDER BY id")?;
-		let rows = statement.query_map([], |r| r.get::<_, String>(0))?;
-		rows.map(|spec| Ok(serde_json::from_str(&spec?)?)).collect()
+		let mut rows = statement.query([])?;
+		let mut out = Vec::new();
+		while let Some(row) = rows.next()? {
+			out.push(serde_json::from_str(row.get_ref(0)?.as_str()?)?);
+		}
+		Ok(out)
 	}
 
 	/// Record that `device` was heard from.
 	pub fn touch_device(&self, device: DeviceId, name: &str, platform: &str) -> Result<()> {
 		let now = micros(Timestamp::now());
-		self.conn().execute(
-			"INSERT INTO devices (id, name, platform, first_seen_us, last_seen_us) VALUES (?1, \
-			 ?2, ?3, ?4, ?4)
-			 ON CONFLICT (id) DO UPDATE SET name = excluded.name, platform = excluded.platform, \
-			 last_seen_us = excluded.last_seen_us",
-			params![device.0.as_bytes().as_slice(), name, platform, now],
-		)?;
+		self.conn()
+			.prepare_cached(
+				"INSERT INTO devices (id, name, platform, first_seen_us, last_seen_us) VALUES \
+				 (?1, ?2, ?3, ?4, ?4)
+				 ON CONFLICT (id) DO UPDATE SET name = excluded.name, platform = excluded.platform, \
+				 last_seen_us = excluded.last_seen_us",
+			)?
+			.execute(params![device.0.as_bytes().as_slice(), name, platform, now])?;
 		Ok(())
 	}
 
 	/// The last recorded `(name, platform)` for `device`, if any.
 	pub fn device_info(&self, device: DeviceId) -> Result<Option<(String, String)>> {
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut stmt = conn.prepare_cached("SELECT name, platform FROM devices WHERE id = ?1")?;
 		let mut rows = stmt.query(params![device.0.as_bytes().as_slice()])?;
 		let Some(row) = rows.next()? else {

@@ -83,6 +83,8 @@ pub struct SignedSeries {
 pub struct SignedAny {
 	/// Who sent it.
 	pub client: Client,
+	/// Its live grant, if approved.
+	pub grant: Option<Grant>,
 }
 
 /// A signed request with a raw body.
@@ -113,7 +115,6 @@ fn header_accepts_series_bin(parts: &Parts) -> bool {
 
 fn maybe_decompress<'a>(parts: &Parts, raw: &'a [u8]) -> Result<std::borrow::Cow<'a, [u8]>, Error> {
 	use std::io::Read;
-
 	if raw.is_empty() || !header_is_gzip(parts) {
 		return Ok(std::borrow::Cow::Borrowed(raw));
 	}
@@ -129,21 +130,22 @@ fn maybe_decompress<'a>(parts: &Parts, raw: &'a [u8]) -> Result<std::borrow::Cow
 	Ok(std::borrow::Cow::Owned(out))
 }
 
-fn verify(state: &State, parts: &Parts, body: &[u8]) -> Result<Client, Error> {
+fn verify(state: &State, parts: &Parts, body: &[u8]) -> Result<(Client, Option<Grant>), Error> {
 	let headers =
 		SignedHeaders::from_lookup(|name| parts.headers.get(name).and_then(|v| v.to_str().ok()))?;
 	let path = parts
 		.uri
 		.path_and_query()
 		.map_or_else(|| parts.uri.path(), |p| p.as_str());
-	let client = state
-		.vault
-		.store
-		.client(headers.client)?
+	let (client, grant) = state
+		.cached_client_and_grant(headers.client)?
 		.ok_or_else(|| Error::Unauthenticated("unknown client".into()))?;
+	let now = Timestamp::now();
 	// Agents sign scheme V2 only, so their purpose travels inside the
-	// signature; other clients may still present a V1 signature.
-	state.verifier().verify(
+	// signature; other clients may still present a V1 signature. Run Ed25519
+	// and BLAKE3 outside the replay-table mutex so concurrent requests verify
+	// in parallel, then record the nonce under the short lock.
+	quant_access::auth::verify_signature(
 		&client.public_key,
 		&headers,
 		Verify {
@@ -152,14 +154,22 @@ fn verify(state: &State, parts: &Parts, body: &[u8]) -> Result<Client, Error> {
 			body,
 			allow_legacy: client.kind != ClientKind::Agent,
 		},
-		Timestamp::now(),
+		now,
 	)?;
-	Ok(client)
+	state
+		.verifier()
+		.record_nonce(headers.client, &headers.nonce, headers.timestamp, now)?;
+	Ok((client, grant))
 }
 
-fn admit(state: &State, client: Client, meta: RequestMeta, path: &str) -> Result<Caller, Error> {
+fn admit(
+	state: &State,
+	client: Client,
+	grant: Option<Grant>,
+	meta: RequestMeta,
+	path: &str,
+) -> Result<Caller, Error> {
 	let now = Timestamp::now();
-	let grant = state.vault.store.active_grant(client.id)?;
 	let Some(grant) = grant else {
 		return Err(Error::Unauthenticated(
 			"this client has no live grant; ask the owner to approve it".into(),
@@ -189,7 +199,7 @@ fn admit(state: &State, client: Client, meta: RequestMeta, path: &str) -> Result
 		)?;
 		return Err(Error::Forbidden(denied));
 	}
-	state.vault.store.touch_client(caller.client.id)?;
+	state.touch_client_debounced(caller.client.id)?;
 	check_purpose(state, &caller, path)?;
 	Ok(caller)
 }
@@ -239,13 +249,10 @@ fn check_purpose(state: &State, caller: &Caller, path: &str) -> Result<(), Error
 	// reads; anything else answers as unknown, so one agent cannot write
 	// into another's trail or probe for live ids.
 	if let Some(question) = caller.meta.question.as_deref().and_then(|q| q.parse().ok()) {
-		let ok = state.vault.store.question(question)?.is_some_and(|q| {
-			q.client == caller.client.id
-				&& matches!(
-					q.status,
-					quant_store::QuestionStatus::Open | quant_store::QuestionStatus::Answered
-				)
-		});
+		let ok = state
+			.vault
+			.store
+			.question_accepts_reads(question, caller.client.id)?;
 		if !ok {
 			return Err(Error::Invalid("unknown question".into()));
 		}
@@ -265,9 +272,9 @@ impl<T: DeserializeOwned + Send> FromRequest<Arc<State>> for Signed<T> {
 	async fn from_request(request: Request, state: &Arc<State>) -> Result<Self, Self::Rejection> {
 		let (parts, body) = request.into_parts();
 		let bytes = read_body(body).await?;
-		let client = verify(state, &parts, &bytes)?;
+		let (client, grant) = verify(state, &parts, &bytes)?;
 		let meta = meta_of(&parts);
-		let caller = admit(state, client, meta, parts.uri.path())?;
+		let caller = admit(state, client, grant, meta, parts.uri.path())?;
 		let accepts_series_bin = header_accepts_series_bin(&parts);
 		let decoded = maybe_decompress(&parts, &bytes)?;
 		let json: &[u8] = if decoded.is_empty() {
@@ -290,9 +297,9 @@ impl FromRequest<Arc<State>> for SignedSeries {
 	async fn from_request(request: Request, state: &Arc<State>) -> Result<Self, Self::Rejection> {
 		let (parts, body) = request.into_parts();
 		let bytes = read_body(body).await?;
-		let client = verify(state, &parts, &bytes)?;
+		let (client, grant) = verify(state, &parts, &bytes)?;
 		let meta = meta_of(&parts);
-		let caller = admit(state, client, meta, parts.uri.path())?;
+		let caller = admit(state, client, grant, meta, parts.uri.path())?;
 		let decoded = maybe_decompress(&parts, &bytes)?;
 		let is_bin = parts
 			.headers
@@ -314,8 +321,8 @@ impl FromRequest<Arc<State>> for SignedAny {
 	async fn from_request(request: Request, state: &Arc<State>) -> Result<Self, Self::Rejection> {
 		let (parts, body) = request.into_parts();
 		let bytes = read_body(body).await?;
-		let client = verify(state, &parts, &bytes)?;
-		Ok(SignedAny { client })
+		let (client, grant) = verify(state, &parts, &bytes)?;
+		Ok(SignedAny { client, grant })
 	}
 }
 
@@ -325,9 +332,9 @@ impl FromRequest<Arc<State>> for SignedBytes {
 	async fn from_request(request: Request, state: &Arc<State>) -> Result<Self, Self::Rejection> {
 		let (parts, body) = request.into_parts();
 		let bytes = read_body(body).await?;
-		let client = verify(state, &parts, &bytes)?;
+		let (client, grant) = verify(state, &parts, &bytes)?;
 		let meta = meta_of(&parts);
-		let caller = admit(state, client, meta, parts.uri.path())?;
+		let caller = admit(state, client, grant, meta, parts.uri.path())?;
 		Ok(SignedBytes {
 			caller,
 			body: bytes,

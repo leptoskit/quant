@@ -55,7 +55,7 @@ use crate::query::deny;
 use crate::questions::MAX_ANSWER;
 use crate::questions::MAX_CITATIONS;
 use crate::questions::MAX_QUESTION;
-use crate::questions::citation_readable;
+use crate::questions::citations_readable;
 use crate::questions::clean;
 use crate::state::State;
 
@@ -114,27 +114,31 @@ fn status_out(status: MessageStatus) -> CompanionMessageStatus {
 }
 
 /// A message shaped for serving: sanitised, and redacted unless the reader's
-/// grant is unredacted.
-fn shape(message: &Message, redact_text: bool) -> CompanionMessageView {
+/// grant is unredacted. Mutates owned strings in place to avoid extra heap
+/// allocations on clean text.
+fn shape(mut message: Message, redact_text: bool) -> CompanionMessageView {
+	redact::prepare_in_place(&mut message.requester_name, redact_text);
+	redact::prepare_in_place(&mut message.recipient_name, redact_text);
+	redact::prepare_in_place(&mut message.question, redact_text);
+	if let Some(purpose) = &mut message.purpose {
+		redact::prepare_in_place(purpose, redact_text);
+	}
+	if let Some(answer) = &mut message.answer {
+		redact::prepare_in_place(answer, redact_text);
+	}
 	CompanionMessageView {
 		id: message.id,
 		from: message.requester,
-		from_name: redact::prepare(&message.requester_name, redact_text),
+		from_name: message.requester_name,
 		to: message.recipient,
-		to_name: redact::prepare(&message.recipient_name, redact_text),
+		to_name: message.recipient_name,
 		submitted_at: message.submitted_at,
-		question: redact::prepare(&message.question, redact_text),
-		purpose: message
-			.purpose
-			.as_deref()
-			.map(|purpose| redact::prepare(purpose, redact_text)),
+		question: message.question,
+		purpose: message.purpose,
 		status: status_out(message.status),
-		answer: message
-			.answer
-			.as_deref()
-			.map(|answer| redact::prepare(answer, redact_text)),
+		answer: message.answer,
 		answered_at: message.answered_at,
-		citations: message.citations.clone(),
+		citations: message.citations,
 	}
 }
 
@@ -197,18 +201,6 @@ fn dedupe_key(raw: &str) -> Option<String> {
 		.then(|| key.to_owned())
 }
 
-/// Whether the addressed agent still holds a live grant and may be chosen.
-/// Store failures propagate rather than looking like an absent agent.
-fn target_live(state: &State, client: &Client, now: Timestamp) -> ApiResult<bool> {
-	if client.kind != ClientKind::Agent || client.status != ClientStatus::Active {
-		return Ok(false);
-	}
-	let Some(grant) = state.vault.store.active_grant(client.id)? else {
-		return Ok(false);
-	};
-	Ok(grant.check_live(now).is_ok())
-}
-
 /// `GET /v1/companion/agents`: the approved agents this companion may address.
 pub async fn agents(
 	AxumState(state): Shared,
@@ -218,9 +210,17 @@ pub async fn agents(
 	companion_caller(caller)
 		.map_err(|error| deny(&state, caller, "companion.agents", "", error))?;
 	let now = Timestamp::now();
+	let clients = state.vault.store.clients()?;
+	let grants = state.vault.store.active_grants_map()?;
 	let mut agents = Vec::new();
-	for client in state.vault.store.clients()? {
-		if client.id != caller.client.id && target_live(&state, &client, now)? {
+	for client in clients {
+		if client.id != caller.client.id
+			&& client.kind == ClientKind::Agent
+			&& client.status == ClientStatus::Active
+			&& grants
+				.get(&client.id)
+				.is_some_and(|grant| grant.check_live(now).is_ok())
+		{
 			agents.push(agent_view(client));
 		}
 	}
@@ -274,7 +274,7 @@ pub async fn send(
 	// match, both sides' current grants, and the hourly cap in one
 	// transaction with the insert. The recipient lookup here only supplies
 	// the name kept with the message; the store decides eligibility again.
-	let Some(target) = state.vault.store.client(body.to)? else {
+	let Some((target, _)) = state.cached_client_and_grant(body.to)? else {
 		audit_with_purpose(
 			&state,
 			caller,
@@ -287,15 +287,16 @@ pub async fn send(
 		return Err(Error::NotFound);
 	};
 
+	let question_chars = question.chars().count();
 	let message = Message {
 		id: QuestionId::new(),
 		requester: caller.client.id,
 		requester_name: caller.client.name.clone(),
 		recipient: target.id,
-		recipient_name: target.name.clone(),
+		recipient_name: target.name,
 		grant: caller.grant.id,
 		submitted_at: now,
-		question: question.clone(),
+		question,
 		purpose: purpose.clone(),
 		dedupe,
 		status: MessageStatus::Open,
@@ -348,10 +349,10 @@ pub async fn send(
 			"retry": !submission.created,
 			"from": caller.client.id,
 			"to": stored.recipient,
-			"question_chars": question.chars().count(),
+			"question_chars": question_chars,
 		}),
 	)?;
-	Ok(Json(shape(&stored, !caller.grant.unredacted)))
+	Ok(Json(shape(stored, !caller.grant.unredacted)))
 }
 
 /// `GET /v1/companion/messages`: the requester's own submissions, newest
@@ -376,10 +377,11 @@ pub async fn sent(
 		allowed(),
 		serde_json::json!({ "count": messages.len() }),
 	)?;
+	let redact_text = !caller.grant.unredacted;
 	Ok(Json(
 		messages
-			.iter()
-			.map(|message| shape(message, !caller.grant.unredacted))
+			.into_iter()
+			.map(|message| shape(message, redact_text))
 			.collect(),
 	))
 }
@@ -421,7 +423,7 @@ pub async fn message(
 		allowed(),
 		serde_json::json!({ "status": status_out(message.status) }),
 	)?;
-	Ok(Json(shape(&message, !caller.grant.unredacted)))
+	Ok(Json(shape(message, !caller.grant.unredacted)))
 }
 
 /// `GET /v1/inbox`: open messages addressed to this agent, oldest first.
@@ -447,10 +449,11 @@ pub async fn inbox(
 		allowed(),
 		serde_json::json!({ "count": messages.len() }),
 	)?;
+	let redact_text = !caller.grant.unredacted;
 	Ok(Json(
 		messages
-			.iter()
-			.map(|message| shape(message, !caller.grant.unredacted))
+			.into_iter()
+			.map(|message| shape(message, redact_text))
 			.collect(),
 	))
 }
@@ -513,7 +516,7 @@ pub async fn answer(
 					allowed(),
 					serde_json::json!({ "retry": true }),
 				)?;
-				return Ok(Json(shape(&message, !caller.grant.unredacted)));
+				return Ok(Json(shape(message, !caller.grant.unredacted)));
 			}
 			audit(
 				&state,
@@ -542,11 +545,7 @@ pub async fn answer(
 	// Every citation must name a record this agent's grant can read, or the
 	// whole reply fails as not found, exactly like an answer to its own
 	// question.
-	if !body
-		.citations
-		.iter()
-		.all(|record| citation_readable(&state, caller, *record))
-	{
+	if !citations_readable(&state, caller, &body.citations) {
 		audit(
 			&state,
 			caller,
@@ -574,5 +573,5 @@ pub async fn answer(
 			"answer_chars": answer.chars().count(),
 		}),
 	)?;
-	Ok(Json(shape(&answered.message, !caller.grant.unredacted)))
+	Ok(Json(shape(answered.message, !caller.grant.unredacted)))
 }

@@ -115,27 +115,27 @@ impl Client {
 }
 
 fn client_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Client>> {
-	let id: Vec<u8> = row.get(0)?;
+	let id = row.get_ref(0)?.as_blob()?;
 	let name: String = row.get(1)?;
-	let kind: String = row.get(2)?;
-	let key: String = row.get(3)?;
-	let status: String = row.get(4)?;
-	let requested: String = row.get(5)?;
+	let kind = row.get_ref(2)?.as_str()?;
+	let key = row.get_ref(3)?.as_str()?;
+	let status = row.get_ref(4)?.as_str()?;
+	let requested = row.get_ref(5)?.as_str()?;
 	let created: i64 = row.get(6)?;
 	let seen: Option<i64> = row.get(7)?;
-	let agent: Option<String> = row.get(8)?;
+	let agent = row.get_ref(8)?.as_str_or_null()?;
 	Ok((|| {
 		Ok(Client {
-			id: ClientId(Uuid::from_slice(&id).map_err(|_| StoreError::Corrupt("client id"))?),
+			id: ClientId(Uuid::from_slice(id).map_err(|_| StoreError::Corrupt("client id"))?),
 			name,
-			kind: ClientKind::parse(&kind)?,
+			kind: ClientKind::parse(kind)?,
 			agent: agent
-				.map(|json| serde_json::from_str(&json))
+				.map(serde_json::from_str)
 				.transpose()
 				.map_err(|_| StoreError::Corrupt("client agent identity"))?,
 			public_key: key.parse().map_err(|_| StoreError::Corrupt("client key"))?,
-			status: ClientStatus::parse(&status)?,
-			requested: serde_json::from_str(&requested)?,
+			status: ClientStatus::parse(status)?,
+			requested: serde_json::from_str(requested)?,
 			created_at: from_micros(created)?,
 			last_seen: seen.map(from_micros).transpose()?,
 		})
@@ -148,11 +148,10 @@ const CLIENT_COLUMNS: &str =
 /// A client by id on `conn`, so a caller already holding a transaction can
 /// read it without taking the store lock again.
 pub(crate) fn client_at(conn: &rusqlite::Connection, id: ClientId) -> Result<Option<Client>> {
-	conn.query_row(
-		&format!("SELECT {CLIENT_COLUMNS} FROM clients WHERE id = ?1"),
-		[id.0.as_bytes().as_slice()],
-		client_from_row,
-	)
+	conn.prepare_cached(&format!(
+		"SELECT {CLIENT_COLUMNS} FROM clients WHERE id = ?1"
+	))?
+	.query_row([id.0.as_bytes().as_slice()], client_from_row)
 	.optional()?
 	.transpose()
 }
@@ -163,15 +162,14 @@ pub(crate) fn active_grant_at(
 	conn: &rusqlite::Connection,
 	client: ClientId,
 ) -> Result<Option<Grant>> {
-	let body: Option<String> = conn
-		.query_row(
-			"SELECT body FROM grants WHERE client = ?1 AND revoked = 0 ORDER BY rowid DESC LIMIT 1",
-			[client.0.as_bytes().as_slice()],
-			|r| r.get(0),
-		)
-		.optional()?;
-	body.map(|b| serde_json::from_str(&b).map_err(Into::into))
-		.transpose()
+	let mut stmt = conn.prepare_cached(
+		"SELECT body FROM grants WHERE client = ?1 AND revoked = 0 ORDER BY rowid DESC LIMIT 1",
+	)?;
+	let mut rows = stmt.query([client.0.as_bytes().as_slice()])?;
+	let Some(row) = rows.next()? else {
+		return Ok(None);
+	};
+	Ok(Some(serde_json::from_str(row.get_ref(0)?.as_str()?)?))
 }
 
 /// Most clients that may wait for approval at once, so an unauthenticated
@@ -205,11 +203,10 @@ impl Store {
 		if let Some(existing) = self.client_by_key(&public_key)? {
 			return Ok(existing);
 		}
-		let pending: i64 = self.conn().query_row(
-			"SELECT count(*) FROM clients WHERE status = 'pending'",
-			[],
-			|r| r.get(0),
-		)?;
+		let pending: i64 = self
+			.read_conn()
+			.prepare_cached("SELECT count(*) FROM clients WHERE status = 'pending'")?
+			.query_row([], |r| r.get(0))?;
 		if usize::try_from(pending).unwrap_or(usize::MAX) >= MAX_PENDING {
 			return Err(StoreError::Invalid(
 				"too many pairing requests are waiting".into(),
@@ -244,12 +241,12 @@ impl Store {
 			created_at: from_micros(micros(now))?,
 			last_seen: None,
 		};
-		self.conn().execute(
-			&format!(
+		self.conn()
+			.prepare_cached(&format!(
 				"INSERT INTO clients ({CLIENT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, \
 				 ?8)"
-			),
-			params![
+			))?
+			.execute(params![
 				client.id.0.as_bytes().as_slice(),
 				client.name,
 				client.kind.as_str(),
@@ -262,31 +259,36 @@ impl Store {
 					.as_ref()
 					.map(serde_json::to_string)
 					.transpose()?,
-			],
-		)?;
+			])?;
+		self.bump_access_epoch();
 		Ok(client)
 	}
 
 	/// A client by id.
 	pub fn client(&self, id: ClientId) -> Result<Option<Client>> {
-		client_at(&self.conn(), id)
+		self.read_conn()
+			.prepare_cached(&format!(
+				"SELECT {CLIENT_COLUMNS} FROM clients WHERE id = ?1"
+			))?
+			.query_row([id.0.as_bytes().as_slice()], client_from_row)
+			.optional()?
+			.transpose()
 	}
 
 	/// A client by public key.
 	pub fn client_by_key(&self, key: &PublicKey) -> Result<Option<Client>> {
-		self.conn()
-			.query_row(
-				&format!("SELECT {CLIENT_COLUMNS} FROM clients WHERE public_key = ?1"),
-				[key.to_string()],
-				client_from_row,
-			)
+		self.read_conn()
+			.prepare_cached(&format!(
+				"SELECT {CLIENT_COLUMNS} FROM clients WHERE public_key = ?1"
+			))?
+			.query_row([key.to_string()], client_from_row)
 			.optional()?
 			.transpose()
 	}
 
 	/// Every client, newest first.
 	pub fn clients(&self) -> Result<Vec<Client>> {
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement = conn.prepare_cached(&format!(
 			"SELECT {CLIENT_COLUMNS} FROM clients ORDER BY created_us DESC"
 		))?;
@@ -294,40 +296,72 @@ impl Store {
 		rows.map(|row| row?).collect()
 	}
 
+	/// Count `(pending, active)` clients directly in SQL without loading rows.
+	pub fn client_status_counts(&self) -> Result<(usize, usize)> {
+		let (pending, active) = self
+			.read_conn()
+			.prepare_cached(
+				"SELECT
+					coalesce(sum(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0),
+					coalesce(sum(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0)
+				 FROM clients",
+			)?
+			.query_row([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+		Ok((
+			usize::try_from(pending).unwrap_or(0),
+			usize::try_from(active).unwrap_or(0),
+		))
+	}
+
 	/// Find a pending client by the start of its id or by its pairing code.
 	pub fn find_pending(&self, needle: &str) -> Result<Option<Client>> {
 		let needle = needle.trim().to_ascii_uppercase();
-		Ok(self.clients()?.into_iter().find(|client| {
-			client.status == ClientStatus::Pending
-				&& (client.pairing_code() == needle
-					|| client.pairing_code().replace('-', "") == needle.replace('-', "")
-					|| client
-						.id
-						.to_string()
-						.to_ascii_uppercase()
-						.starts_with(&needle))
-		}))
+		let needle_compact = needle.replace('-', "");
+		let conn = self.read_conn();
+		let mut stmt = conn.prepare_cached(&format!(
+			"SELECT {CLIENT_COLUMNS} FROM clients WHERE status = 'pending' ORDER BY created_us \
+			 DESC"
+		))?;
+		let rows = stmt.query_map([], client_from_row)?;
+		for row in rows {
+			let client = row??;
+			let code = client.pairing_code();
+			if code == needle
+				|| code.replace('-', "") == needle_compact
+				|| client
+					.id
+					.to_string()
+					.to_ascii_uppercase()
+					.starts_with(&needle)
+			{
+				return Ok(Some(client));
+			}
+		}
+		Ok(None)
 	}
 
 	/// Change a client's status.
 	pub fn set_client_status(&self, id: ClientId, status: ClientStatus) -> Result<()> {
-		let changed = self.conn().execute(
-			"UPDATE clients SET status = ?2 WHERE id = ?1",
-			params![id.0.as_bytes().as_slice(), status.as_str()],
-		)?;
+		let changed = self
+			.conn()
+			.prepare_cached("UPDATE clients SET status = ?2 WHERE id = ?1")?
+			.execute(params![id.0.as_bytes().as_slice(), status.as_str()])?;
 		if changed == 0 {
 			Err(StoreError::NotFound)
 		} else {
+			self.bump_access_epoch();
 			Ok(())
 		}
 	}
 
 	/// Note that a client just made a request.
 	pub fn touch_client(&self, id: ClientId) -> Result<()> {
-		self.conn().execute(
-			"UPDATE clients SET last_seen_us = ?2 WHERE id = ?1",
-			params![id.0.as_bytes().as_slice(), micros(Timestamp::now())],
-		)?;
+		self.conn()
+			.prepare_cached("UPDATE clients SET last_seen_us = ?2 WHERE id = ?1")?
+			.execute(params![
+				id.0.as_bytes().as_slice(),
+				micros(Timestamp::now())
+			])?;
 		Ok(())
 	}
 
@@ -339,30 +373,25 @@ impl Store {
 		let revoked_at = serde_json::to_value(Timestamp::now())?;
 		let previous: Vec<(Vec<u8>, String)> = {
 			let mut statement =
-				tx.prepare("SELECT id, body FROM grants WHERE client = ?1 AND revoked = 0")?;
+				tx.prepare_cached("SELECT id, body FROM grants WHERE client = ?1 AND revoked = 0")?;
 			let rows = statement.query_map([client], |r| Ok((r.get(0)?, r.get(1)?)))?;
 			rows.collect::<rusqlite::Result<_>>()?
 		};
 		for (id, body) in previous {
 			let mut old: serde_json::Value = serde_json::from_str(&body)?;
 			old["revoked_at"] = revoked_at.clone();
-			tx.execute(
-				"UPDATE grants SET revoked = 1, body = ?2 WHERE id = ?1",
-				params![id, serde_json::to_string(&old)?],
-			)?;
+			tx.prepare_cached("UPDATE grants SET revoked = 1, body = ?2 WHERE id = ?1")?
+				.execute(params![id, serde_json::to_string(&old)?])?;
 		}
-		tx.execute(
-			"INSERT INTO grants (id, client, body, revoked) VALUES (?1, ?2, ?3, 0)",
-			params![
+		tx.prepare_cached("INSERT INTO grants (id, client, body, revoked) VALUES (?1, ?2, ?3, 0)")?
+			.execute(params![
 				grant.id.0.as_bytes().as_slice(),
 				client,
 				serde_json::to_string(grant)?
-			],
-		)?;
-		let changed = tx.execute(
-			"UPDATE clients SET status = 'active' WHERE id = ?1",
-			[client],
-		)?;
+			])?;
+		let changed = tx
+			.prepare_cached("UPDATE clients SET status = 'active' WHERE id = ?1")?
+			.execute([client])?;
 		if changed == 0 {
 			return Err(StoreError::NotFound);
 		}
@@ -370,41 +399,67 @@ impl Store {
 		// any open messages the client left waiting. Read and write scopes
 		// never restore it.
 		if !grant.scopes.can_companion() {
-			tx.execute(
+			tx.prepare_cached(
 				"UPDATE companion_messages SET status = 'abandoned'
 				 WHERE status = 'open' AND requester = ?1",
-				[client],
-			)?;
+			)?
+			.execute([client])?;
 		}
 		tx.commit()?;
+		self.bump_access_epoch();
 		Ok(())
 	}
 
 	/// The live grant a client holds, if any.
 	pub fn active_grant(&self, client: ClientId) -> Result<Option<Grant>> {
-		active_grant_at(&self.conn(), client)
+		active_grant_at(&self.read_conn(), client)
+	}
+
+	/// Map of every client's latest live grant in one query (avoids N+1 lookups
+	/// in `GET /v1/owner/clients`).
+	pub fn active_grants_map(&self) -> Result<std::collections::HashMap<ClientId, Grant>> {
+		let conn = self.read_conn();
+		let mut stmt = conn.prepare_cached(
+			"SELECT client, body FROM grants WHERE revoked = 0 ORDER BY rowid ASC",
+		)?;
+		let mut rows = stmt.query([])?;
+		let mut out = std::collections::HashMap::new();
+		while let Some(row) = rows.next()? {
+			let client = ClientId(
+				Uuid::from_slice(row.get_ref(0)?.as_blob()?)
+					.map_err(|_| StoreError::Corrupt("client id"))?,
+			);
+			let grant: Grant = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
+			out.insert(client, grant);
+		}
+		Ok(out)
 	}
 
 	/// Every grant, live and revoked, newest first.
 	pub fn grants(&self) -> Result<Vec<Grant>> {
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement = conn.prepare_cached("SELECT body FROM grants ORDER BY rowid DESC")?;
-		let rows = statement.query_map([], |r| r.get::<_, String>(0))?;
-		rows.map(|body| Ok(serde_json::from_str(&body?)?)).collect()
+		let mut rows = statement.query([])?;
+		let mut out = Vec::new();
+		while let Some(row) = rows.next()? {
+			out.push(serde_json::from_str(row.get_ref(0)?.as_str()?)?);
+		}
+		Ok(out)
 	}
 
 	/// Replace a grant's terms (its scopes, limits, lookback, or expiry).
 	pub fn update_grant(&self, grant: &Grant) -> Result<()> {
-		let changed = self.conn().execute(
-			"UPDATE grants SET body = ?2 WHERE id = ?1 AND revoked = 0",
-			params![
+		let changed = self
+			.conn()
+			.prepare_cached("UPDATE grants SET body = ?2 WHERE id = ?1 AND revoked = 0")?
+			.execute(params![
 				grant.id.0.as_bytes().as_slice(),
 				serde_json::to_string(grant)?
-			],
-		)?;
+			])?;
 		if changed == 0 {
 			Err(StoreError::NotFound)
 		} else {
+			self.bump_access_epoch();
 			Ok(())
 		}
 	}
@@ -414,11 +469,8 @@ impl Store {
 		let mut conn = self.conn();
 		let tx = conn.transaction()?;
 		let body: String = tx
-			.query_row(
-				"SELECT body FROM grants WHERE id = ?1",
-				[id.0.as_bytes().as_slice()],
-				|r| r.get(0),
-			)
+			.prepare_cached("SELECT body FROM grants WHERE id = ?1")?
+			.query_row([id.0.as_bytes().as_slice()], |r| r.get(0))
 			.optional()?
 			.ok_or(StoreError::NotFound)?;
 		let mut grant: Grant = serde_json::from_str(&body)?;
@@ -426,23 +478,23 @@ impl Store {
 			grant.revoked_at = Some(Timestamp::now());
 			grant.epoch += 1;
 		}
-		tx.execute(
-			"UPDATE grants SET revoked = 1, body = ?2 WHERE id = ?1",
-			params![id.0.as_bytes().as_slice(), serde_json::to_string(&grant)?],
-		)?;
-		tx.execute(
-			"UPDATE clients SET status = 'revoked' WHERE id = ?1",
-			[grant.client.0.as_bytes().as_slice()],
-		)?;
+		tx.prepare_cached("UPDATE grants SET revoked = 1, body = ?2 WHERE id = ?1")?
+			.execute(params![
+				id.0.as_bytes().as_slice(),
+				serde_json::to_string(&grant)?
+			])?;
+		tx.prepare_cached("UPDATE clients SET status = 'revoked' WHERE id = ?1")?
+			.execute([grant.client.0.as_bytes().as_slice()])?;
 		// Revoking either side of a conversation closes its unanswered
 		// messages: the requester can no longer read a reply, and the agent
 		// should not answer into a revoked grant.
-		tx.execute(
+		tx.prepare_cached(
 			"UPDATE companion_messages SET status = 'abandoned'
 			 WHERE status = 'open' AND (requester = ?1 OR recipient = ?1)",
-			[grant.client.0.as_bytes().as_slice()],
-		)?;
+		)?
+		.execute([grant.client.0.as_bytes().as_slice()])?;
 		tx.commit()?;
+		self.bump_access_epoch();
 		Ok(grant)
 	}
 }

@@ -133,40 +133,40 @@ const COLUMNS: &str = "m.id, m.requester, m.recipient, m.grant, m.submitted_us, 
                        recipient.name";
 
 fn message_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Message>> {
-	let id: Vec<u8> = row.get(0)?;
-	let requester: Vec<u8> = row.get(1)?;
-	let recipient: Vec<u8> = row.get(2)?;
-	let grant: Vec<u8> = row.get(3)?;
+	let id = row.get_ref(0)?.as_blob()?;
+	let requester = row.get_ref(1)?.as_blob()?;
+	let recipient = row.get_ref(2)?.as_blob()?;
+	let grant = row.get_ref(3)?.as_blob()?;
 	let submitted: i64 = row.get(4)?;
 	let question: String = row.get(5)?;
 	let purpose: Option<String> = row.get(6)?;
 	let dedupe: String = row.get(7)?;
-	let status: String = row.get(8)?;
+	let status = row.get_ref(8)?.as_str()?;
 	let answer: Option<String> = row.get(9)?;
 	let answered: Option<i64> = row.get(10)?;
 	let requester_name: String = row.get(11)?;
 	let recipient_name: String = row.get(12)?;
 	Ok((|| {
 		Ok(Message {
-			id: QuestionId(Uuid::from_slice(&id).map_err(|_| StoreError::Corrupt("message id"))?),
+			id: QuestionId(Uuid::from_slice(id).map_err(|_| StoreError::Corrupt("message id"))?),
 			requester: ClientId(
-				Uuid::from_slice(&requester)
+				Uuid::from_slice(requester)
 					.map_err(|_| StoreError::Corrupt("message requester"))?,
 			),
 			requester_name,
 			recipient: ClientId(
-				Uuid::from_slice(&recipient)
+				Uuid::from_slice(recipient)
 					.map_err(|_| StoreError::Corrupt("message recipient"))?,
 			),
 			recipient_name,
 			grant: GrantId(
-				Uuid::from_slice(&grant).map_err(|_| StoreError::Corrupt("message grant"))?,
+				Uuid::from_slice(grant).map_err(|_| StoreError::Corrupt("message grant"))?,
 			),
 			submitted_at: from_micros(submitted)?,
 			question,
 			purpose,
 			dedupe,
-			status: MessageStatus::parse(&status)?,
+			status: MessageStatus::parse(status)?,
 			answer,
 			answered_at: answered.map(from_micros).transpose()?,
 			citations: Vec::new(),
@@ -175,19 +175,79 @@ fn message_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Message>> {
 }
 
 fn attach_citations(conn: &Connection, messages: &mut [Message]) -> Result<()> {
-	let mut statement = conn.prepare_cached(
-		"SELECT r.id FROM companion_citations cc JOIN records r ON r.rowid = cc.record
-		 WHERE cc.message IN (SELECT rowid FROM companion_messages WHERE id = ?1)",
-	)?;
-	for message in messages {
-		let rows = statement.query_map([message.id.0.as_bytes().as_slice()], |row| {
-			row.get::<_, Vec<u8>>(0)
-		})?;
-		for record in rows {
-			let record = record?;
-			message.citations.push(RecordId(
-				Uuid::from_slice(&record).map_err(|_| StoreError::Corrupt("cited record"))?,
+	const CHUNK: usize = 400;
+	if messages.is_empty() {
+		return Ok(());
+	}
+	// Only answered messages ever carry citations.
+	let answered_indices: Vec<usize> = messages
+		.iter()
+		.enumerate()
+		.filter_map(|(i, m)| (m.status == MessageStatus::Answered).then_some(i))
+		.collect();
+	if answered_indices.is_empty() {
+		return Ok(());
+	}
+	if answered_indices.len() == 1 {
+		let idx = answered_indices[0];
+		let mut statement = conn.prepare_cached(
+			"SELECT r.id FROM companion_citations cc JOIN records r ON r.rowid = cc.record
+			 WHERE cc.message = (SELECT rowid FROM companion_messages WHERE id = ?1)",
+		)?;
+		let mut rows = statement.query([messages[idx].id.0.as_bytes().as_slice()])?;
+		while let Some(row) = rows.next()? {
+			let record = row.get_ref(0)?.as_blob()?;
+			messages[idx].citations.push(RecordId(
+				Uuid::from_slice(record).map_err(|_| StoreError::Corrupt("cited record"))?,
 			));
+		}
+		return Ok(());
+	}
+	let mut by_id: std::collections::HashMap<[u8; 16], usize> =
+		std::collections::HashMap::with_capacity(answered_indices.len());
+	for &idx in &answered_indices {
+		by_id.insert(*messages[idx].id.0.as_bytes(), idx);
+	}
+	let mut chunk_ids: Vec<[u8; 16]> = Vec::with_capacity(answered_indices.len().min(CHUNK));
+	for start in (0..answered_indices.len()).step_by(CHUNK) {
+		let end = (start + CHUNK).min(answered_indices.len());
+		chunk_ids.clear();
+		chunk_ids.extend(
+			answered_indices[start..end]
+				.iter()
+				.map(|&idx| *messages[idx].id.0.as_bytes()),
+		);
+		let mut sql = String::with_capacity(160 + chunk_ids.len() * 2);
+		sql.push_str(
+			"SELECT m.id, r.id FROM companion_citations cc
+			 JOIN companion_messages m ON m.rowid = cc.message
+			 JOIN records r ON r.rowid = cc.record
+			 WHERE m.id IN (",
+		);
+		for i in 0..chunk_ids.len() {
+			if i > 0 {
+				sql.push(',');
+			}
+			sql.push('?');
+		}
+		sql.push(')');
+		let mut statement = conn.prepare_cached(&sql)?;
+		let mut rows = statement.query(rusqlite::params_from_iter(
+			chunk_ids.iter().map(<[u8; 16]>::as_slice),
+		))?;
+		while let Some(row) = rows.next()? {
+			let msg_bytes: [u8; 16] = row
+				.get_ref(0)?
+				.as_blob()?
+				.try_into()
+				.map_err(|_| StoreError::Corrupt("message id"))?;
+			let rec_id = RecordId(
+				Uuid::from_slice(row.get_ref(1)?.as_blob()?)
+					.map_err(|_| StoreError::Corrupt("cited record"))?,
+			);
+			if let Some(&idx) = by_id.get(&msg_bytes) {
+				messages[idx].citations.push(rec_id);
+			}
 		}
 	}
 	Ok(())
@@ -197,16 +257,13 @@ fn attach_citations(conn: &Connection, messages: &mut [Message]) -> Result<()> {
 /// already holds. Used both inside a transaction and by the public reads.
 fn message_at(conn: &Connection, id: QuestionId) -> Result<Option<Message>> {
 	let found = conn
-		.query_row(
-			&format!(
-				"SELECT {COLUMNS} FROM companion_messages m
-				 JOIN clients requester ON requester.id = m.requester
-				 JOIN clients recipient ON recipient.id = m.recipient
-				 WHERE m.id = ?1"
-			),
-			[id.0.as_bytes().as_slice()],
-			message_from_row,
-		)
+		.prepare_cached(&format!(
+			"SELECT {COLUMNS} FROM companion_messages m
+			 JOIN clients requester ON requester.id = m.requester
+			 JOIN clients recipient ON recipient.id = m.recipient
+			 WHERE m.id = ?1"
+		))?
+		.query_row([id.0.as_bytes().as_slice()], message_from_row)
 		.optional()?
 		.transpose()?;
 	if let Some(mut message) = found {
@@ -313,31 +370,93 @@ impl Store {
 	/// late, and an expired sender must not leave a replyable question
 	/// behind.
 	pub fn abandon_stale_messages(&self, now: Timestamp) -> Result<u64> {
+		let cutoff = micros(now - MESSAGE_WINDOW);
+		// Fast read-only preflight on the WAL read pool: avoid opening a
+		// writer-blocking `BEGIN IMMEDIATE` transaction on every inbox or
+		// history poll when there are no stale messages or lapsed grants.
+		{
+			let read = self.read_conn();
+			let has_open: bool = read
+				.prepare_cached("SELECT 1 FROM companion_messages WHERE status = 'open' LIMIT 1")?
+				.query_row([], |_| Ok(()))
+				.optional()?
+				.is_some();
+			if !has_open {
+				return Ok(0);
+			}
+			let has_expired_msg: bool = read
+				.prepare_cached(
+					"SELECT 1 FROM companion_messages
+					 WHERE status = 'open' AND submitted_us < ?1 LIMIT 1",
+				)?
+				.query_row([cutoff], |_| Ok(()))
+				.optional()?
+				.is_some();
+			if !has_expired_msg {
+				let mut any_lapsed = false;
+				let clients: Vec<[u8; 16]> = {
+					let mut statement = read.prepare_cached(
+						"SELECT requester FROM companion_messages WHERE status = 'open'
+						 UNION
+						 SELECT recipient FROM companion_messages WHERE status = 'open'",
+					)?;
+					let mut rows = statement.query([])?;
+					let mut out = Vec::new();
+					while let Some(row) = rows.next()? {
+						let bytes: [u8; 16] = row
+							.get_ref(0)?
+							.as_blob()?
+							.try_into()
+							.map_err(|_| StoreError::Corrupt("message client"))?;
+						out.push(bytes);
+					}
+					out
+				};
+				for bytes in clients {
+					let client = ClientId(Uuid::from_bytes(bytes));
+					if !conversation_live(&read, client, now)? {
+						any_lapsed = true;
+						break;
+					}
+				}
+				if !any_lapsed {
+					return Ok(0);
+				}
+			}
+		}
+
 		let mut conn = self.conn();
 		let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-		let cutoff = micros(now - MESSAGE_WINDOW);
-		let mut changed = tx.execute(
-			"UPDATE companion_messages SET status = 'abandoned'
-			 WHERE status = 'open' AND submitted_us < ?1",
-			[cutoff],
-		)?;
+		let mut changed = tx
+			.prepare_cached(
+				"UPDATE companion_messages SET status = 'abandoned'
+				 WHERE status = 'open' AND submitted_us < ?1",
+			)?
+			.execute([cutoff])?;
 		// Only the distinct clients of still-open messages are checked, not
 		// one grant read per message: the conversation sides are bounded by
 		// the clients that have ever messaged.
-		let clients: Vec<Vec<u8>> = {
-			let mut statement = tx.prepare(
+		let clients: Vec<[u8; 16]> = {
+			let mut statement = tx.prepare_cached(
 				"SELECT requester FROM companion_messages WHERE status = 'open'
 				 UNION
 				 SELECT recipient FROM companion_messages WHERE status = 'open'",
 			)?;
-			let rows = statement.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
-			rows.collect::<rusqlite::Result<_>>()?
+			let mut rows = statement.query([])?;
+			let mut out = Vec::new();
+			while let Some(row) = rows.next()? {
+				let bytes: [u8; 16] = row
+					.get_ref(0)?
+					.as_blob()?
+					.try_into()
+					.map_err(|_| StoreError::Corrupt("message client"))?;
+				out.push(bytes);
+			}
+			out
 		};
 		let mut lapsed = Vec::new();
 		for bytes in clients {
-			let client = ClientId(
-				Uuid::from_slice(&bytes).map_err(|_| StoreError::Corrupt("message client"))?,
-			);
+			let client = ClientId(Uuid::from_bytes(bytes));
 			if !conversation_live(&tx, client, now)? {
 				lapsed.push(bytes);
 			}
@@ -349,7 +468,7 @@ impl Store {
 				 WHERE status = 'open'
 				   AND (requester IN ({placeholders}) OR recipient IN ({placeholders}))"
 			);
-			let bound = lapsed.iter().chain(lapsed.iter()).cloned();
+			let bound = lapsed.iter().chain(lapsed.iter()).map(<[u8; 16]>::as_slice);
 			changed += tx.execute(&sql, rusqlite::params_from_iter(bound))?;
 		}
 		tx.commit()?;
@@ -368,9 +487,11 @@ impl Store {
 		let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 		let (id, created) = {
 			let existing: Option<ExistingSubmission> = tx
-				.query_row(
+				.prepare_cached(
 					"SELECT id, recipient, question, purpose
 					 FROM companion_messages WHERE requester = ?1 AND dedupe = ?2",
+				)?
+				.query_row(
 					params![
 						message.requester.0.as_bytes().as_slice(),
 						message.dedupe.as_str()
@@ -409,38 +530,40 @@ impl Store {
 					live_requester(&tx, message.requester, message.grant, message.submitted_at)?;
 				live_recipient(&tx, message.recipient, message.submitted_at)?;
 				let since = micros(message.submitted_at - SignedDuration::from_hours(1));
-				let recent: i64 = tx.query_row(
-					"SELECT count(*) FROM companion_messages
-					 WHERE grant = ?1 AND submitted_us >= ?2",
-					params![message.grant.0.as_bytes().as_slice(), since],
-					|row| row.get(0),
-				)?;
+				let recent: i64 = tx
+					.prepare_cached(
+						"SELECT count(*) FROM companion_messages
+						 WHERE grant = ?1 AND submitted_us >= ?2",
+					)?
+					.query_row(
+						params![message.grant.0.as_bytes().as_slice(), since],
+						|row| row.get(0),
+					)?;
 				if u64::try_from(recent).unwrap_or(u64::MAX) >= grant.limits.questions_per_hour {
 					return Err(StoreError::Denied(Denied::RateLimited));
 				}
-				tx.execute(
+				tx.prepare_cached(
 					"INSERT INTO companion_messages
 					 (id, requester, recipient, grant, submitted_us, question, purpose,
 					  dedupe, status, answer, answered_us)
 					 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL, NULL)",
-					params![
-						message.id.0.as_bytes().as_slice(),
-						message.requester.0.as_bytes().as_slice(),
-						message.recipient.0.as_bytes().as_slice(),
-						message.grant.0.as_bytes().as_slice(),
-						micros(message.submitted_at),
-						message.question,
-						message.purpose,
-						message.dedupe,
-						message.status.as_str(),
-					],
-				)?;
+				)?
+				.execute(params![
+					message.id.0.as_bytes().as_slice(),
+					message.requester.0.as_bytes().as_slice(),
+					message.recipient.0.as_bytes().as_slice(),
+					message.grant.0.as_bytes().as_slice(),
+					micros(message.submitted_at),
+					message.question,
+					message.purpose,
+					message.dedupe,
+					message.status.as_str(),
+				])?;
 				(message.id, true)
 			}
 		};
+		let stored = message_at(&tx, id)?.ok_or(StoreError::NotFound)?;
 		tx.commit()?;
-		drop(conn);
-		let stored = self.message(id)?.ok_or(StoreError::NotFound)?;
 		Ok(Submission {
 			message: stored,
 			created,
@@ -449,20 +572,20 @@ impl Store {
 
 	/// One message by id, with its citations.
 	pub fn message(&self, id: QuestionId) -> Result<Option<Message>> {
-		message_at(&self.conn(), id)
+		message_at(&self.read_conn(), id)
 	}
 
 	/// A requester's message by its idempotency key.
 	pub fn message_by_dedupe(&self, requester: ClientId, dedupe: &str) -> Result<Option<Message>> {
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let found = conn
+			.prepare_cached(&format!(
+				"SELECT {COLUMNS} FROM companion_messages m
+				 JOIN clients requester ON requester.id = m.requester
+				 JOIN clients recipient ON recipient.id = m.recipient
+				 WHERE m.requester = ?1 AND m.dedupe = ?2"
+			))?
 			.query_row(
-				&format!(
-					"SELECT {COLUMNS} FROM companion_messages m
-					 JOIN clients requester ON requester.id = m.requester
-					 JOIN clients recipient ON recipient.id = m.recipient
-					 WHERE m.requester = ?1 AND m.dedupe = ?2"
-				),
 				params![requester.0.as_bytes().as_slice(), dedupe],
 				message_from_row,
 			)
@@ -512,7 +635,7 @@ impl Store {
 			 JOIN clients recipient ON recipient.id = m.recipient
 			 WHERE {condition} {order}"
 		);
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement = conn.prepare_cached(&sql)?;
 		let rows = statement.query_map(
 			params![client, i64::try_from(limit).unwrap_or(i64::MAX)],
@@ -547,19 +670,18 @@ impl Store {
 		let mut conn = self.conn();
 		let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 		let row: Option<StoredReply> = tx
-			.query_row(
+			.prepare_cached(
 				"SELECT requester, recipient, status, answer
 				 FROM companion_messages WHERE id = ?1",
-				[id.0.as_bytes().as_slice()],
-				|row| {
-					Ok(StoredReply {
-						requester: row.get(0)?,
-						recipient: row.get(1)?,
-						status: row.get(2)?,
-						answer: row.get(3)?,
-					})
-				},
-			)
+			)?
+			.query_row([id.0.as_bytes().as_slice()], |row| {
+				Ok(StoredReply {
+					requester: row.get(0)?,
+					recipient: row.get(1)?,
+					status: row.get(2)?,
+					answer: row.get(3)?,
+				})
+			})
 			.optional()?;
 		let Some(row) = row else {
 			return Err(StoreError::NotFound);
@@ -596,25 +718,24 @@ impl Store {
 		if !conversation_live(&tx, requester, now)? || !conversation_live(&tx, recipient, now)? {
 			return Err(StoreError::NotFound);
 		}
-		let changed = tx.execute(
-			"UPDATE companion_messages SET answer = ?3, answered_us = ?4, status = 'answered'
-			 WHERE id = ?1 AND recipient = ?2 AND status = 'open'",
-			params![
+		let changed = tx
+			.prepare_cached(
+				"UPDATE companion_messages SET answer = ?3, answered_us = ?4, status = 'answered'
+				 WHERE id = ?1 AND recipient = ?2 AND status = 'open'",
+			)?
+			.execute(params![
 				id.0.as_bytes().as_slice(),
 				recipient.0.as_bytes().as_slice(),
 				answer,
 				micros(now)
-			],
-		)?;
+			])?;
 		if changed == 0 {
 			return Err(StoreError::NotFound);
 		}
-		{
-			let rowid: i64 = tx.query_row(
-				"SELECT rowid FROM companion_messages WHERE id = ?1",
-				[id.0.as_bytes().as_slice()],
-				|row| row.get(0),
-			)?;
+		if !citations.is_empty() {
+			let rowid: i64 = tx
+				.prepare_cached("SELECT rowid FROM companion_messages WHERE id = ?1")?
+				.query_row([id.0.as_bytes().as_slice()], |row| row.get(0))?;
 			let mut insert = tx.prepare_cached(
 				"INSERT INTO companion_citations (message, record)
 				 SELECT ?1, rowid FROM records WHERE id = ?2",
@@ -637,11 +758,15 @@ impl Store {
 
 	/// How many companion messages `grant` submitted at or after `since`.
 	pub fn message_count(&self, grant: GrantId, since: Timestamp) -> Result<u64> {
-		let count: i64 = self.conn().query_row(
-			"SELECT count(*) FROM companion_messages WHERE grant = ?1 AND submitted_us >= ?2",
-			params![grant.0.as_bytes().as_slice(), micros(since)],
-			|row| row.get(0),
-		)?;
+		let count: i64 = self
+			.read_conn()
+			.prepare_cached(
+				"SELECT count(*) FROM companion_messages WHERE grant = ?1 AND submitted_us >= ?2",
+			)?
+			.query_row(
+				params![grant.0.as_bytes().as_slice(), micros(since)],
+				|row| row.get(0),
+			)?;
 		Ok(u64::try_from(count).unwrap_or(0))
 	}
 }

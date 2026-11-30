@@ -118,74 +118,53 @@ pub(crate) const COLUMNS: &str = "c.id, c.subject, c.kind, c.statement, c.topic,
 
 pub(crate) fn claim_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Claim>> {
 	let id = row.get_ref(0)?.as_blob()?;
-	let id = match Uuid::from_slice(id) {
-		Ok(uuid) => ClaimId(uuid),
-		Err(_) => return Ok(Err(StoreError::Corrupt("claim id"))),
-	};
 	let subject: String = row.get(1)?;
 	let kind = row.get_ref(2)?.as_str()?;
-	let Some(kind) = ClaimKind::parse(kind) else {
-		return Ok(Err(StoreError::Corrupt("claim kind")));
-	};
 	let statement: String = row.get(3)?;
 	let topic: Option<String> = row.get(4)?;
 	let authority = row.get_ref(5)?.as_str()?;
-	let Some(authority) = Authority::parse(authority) else {
-		return Ok(Err(StoreError::Corrupt("claim authority")));
-	};
 	let confidence: f32 = row.get(6)?;
-	let classes_str = row.get_ref(7)?.as_str()?;
-	let classes = if classes_str == "[]" {
-		Vec::new()
-	} else {
-		match serde_json::from_str(classes_str) {
-			Ok(classes) => classes,
-			Err(err) => return Ok(Err(err.into())),
-		}
-	};
+	let classes = row.get_ref(7)?.as_str()?;
 	let status = row.get_ref(8)?.as_str()?;
-	let Some(status) = ClaimStatus::parse(status) else {
-		return Ok(Err(StoreError::Corrupt("claim status")));
-	};
 	let valid_from: Option<i64> = row.get(9)?;
 	let valid_to: Option<i64> = row.get(10)?;
-	let proposed_by = match row.get_ref(11)?.as_blob_or_null()? {
-		Some(bytes) => {
-			match Uuid::from_slice(bytes) {
-				Ok(uuid) => Some(ClientId(uuid)),
-				Err(_) => return Ok(Err(StoreError::Corrupt("claim proposer"))),
-			}
-		}
-		None => None,
-	};
+	let proposed_by = row.get_ref(11)?.as_blob_or_null()?;
 	let created: i64 = row.get(12)?;
 	let updated: i64 = row.get(13)?;
-	let superseded_by = match row.get_ref(14)?.as_blob_or_null()? {
-		Some(bytes) => {
-			match Uuid::from_slice(bytes) {
-				Ok(uuid) => Some(ClaimId(uuid)),
-				Err(_) => return Ok(Err(StoreError::Corrupt("claim superseder"))),
-			}
-		}
-		None => None,
-	};
+	let superseded_by = row.get_ref(14)?.as_blob_or_null()?;
 	Ok((|| {
 		Ok(Claim {
-			id,
+			id: ClaimId(Uuid::from_slice(id).map_err(|_| StoreError::Corrupt("claim id"))?),
 			subject,
-			kind,
+			kind: ClaimKind::parse(kind).ok_or(StoreError::Corrupt("claim kind"))?,
 			statement,
 			topic,
-			authority,
+			authority: Authority::parse(authority).ok_or(StoreError::Corrupt("claim authority"))?,
 			confidence,
-			classes,
-			status,
+			classes: if classes == "[]" {
+				Vec::new()
+			} else {
+				serde_json::from_str(classes)?
+			},
+			status: ClaimStatus::parse(status).ok_or(StoreError::Corrupt("claim status"))?,
 			valid_from: valid_from.map(from_micros).transpose()?,
 			valid_to: valid_to.map(from_micros).transpose()?,
-			proposed_by,
+			proposed_by: proposed_by
+				.map(|bytes| {
+					Uuid::from_slice(bytes)
+						.map(ClientId)
+						.map_err(|_| StoreError::Corrupt("claim proposer"))
+				})
+				.transpose()?,
 			created_at: from_micros(created)?,
 			updated_at: from_micros(updated)?,
-			superseded_by,
+			superseded_by: superseded_by
+				.map(|bytes| {
+					Uuid::from_slice(bytes)
+						.map(ClaimId)
+						.map_err(|_| StoreError::Corrupt("claim superseder"))
+				})
+				.transpose()?,
 			evidence: Vec::new(),
 		})
 	})())
@@ -232,38 +211,31 @@ pub(crate) fn attach_evidence(conn: &rusqlite::Connection, claims: &mut [Claim])
 	if claims.len() == 1 {
 		let mut statement = conn.prepare_cached(
 			"SELECT r.id FROM claim_evidence ce JOIN records r ON r.rowid = ce.record
-			 WHERE ce.claim IN (SELECT rowid FROM claims WHERE id = ?1)",
+			 WHERE ce.claim = (SELECT rowid FROM claims WHERE id = ?1)",
 		)?;
 		let mut rows = statement.query([claims[0].id.0.as_bytes().as_slice()])?;
 		while let Some(row) = rows.next()? {
-			let bytes = row.get_ref(0)?.as_blob().map_err(rusqlite::Error::from)?;
+			let record = row.get_ref(0)?.as_blob()?;
 			claims[0].evidence.push(RecordId(
-				Uuid::from_slice(bytes).map_err(|_| StoreError::Corrupt("evidence record"))?,
+				Uuid::from_slice(record).map_err(|_| StoreError::Corrupt("evidence record"))?,
 			));
 		}
 		return Ok(());
 	}
-
-	let mut by_id: std::collections::HashMap<[u8; 16], usize> =
+	let mut index_by_id: std::collections::HashMap<[u8; 16], usize> =
 		std::collections::HashMap::with_capacity(claims.len());
-	for (index, claim) in claims.iter().enumerate() {
-		by_id.insert(*claim.id.0.as_bytes(), index);
+	for (i, claim) in claims.iter().enumerate() {
+		index_by_id.insert(*claim.id.0.as_bytes(), i);
 	}
-
 	let mut chunk_ids: Vec<[u8; 16]> = Vec::with_capacity(claims.len().min(CHUNK));
 	for start in (0..claims.len()).step_by(CHUNK) {
 		let end = (start + CHUNK).min(claims.len());
 		chunk_ids.clear();
-		chunk_ids.extend(
-			claims[start..end]
-				.iter()
-				.map(|claim| *claim.id.0.as_bytes()),
-		);
-
+		chunk_ids.extend(claims[start..end].iter().map(|c| *c.id.0.as_bytes()));
 		let mut sql = String::with_capacity(140 + chunk_ids.len() * 2);
 		sql.push_str(
-			"SELECT c.id, r.id FROM claims c
-			 JOIN claim_evidence ce ON ce.claim = c.rowid
+			"SELECT c.id, r.id FROM claim_evidence ce
+			 JOIN claims c ON c.rowid = ce.claim
 			 JOIN records r ON r.rowid = ce.record
 			 WHERE c.id IN (",
 		);
@@ -274,25 +246,22 @@ pub(crate) fn attach_evidence(conn: &rusqlite::Connection, claims: &mut [Claim])
 			sql.push('?');
 		}
 		sql.push(')');
-
-		let mut statement = conn.prepare_cached(&sql)?;
-		let mut rows = statement.query(rusqlite::params_from_iter(
+		let mut stmt = conn.prepare_cached(&sql)?;
+		let mut rows = stmt.query(rusqlite::params_from_iter(
 			chunk_ids.iter().map(<[u8; 16]>::as_slice),
 		))?;
 		while let Some(row) = rows.next()? {
 			let claim_bytes: [u8; 16] = row
 				.get_ref(0)?
-				.as_blob()
-				.map_err(rusqlite::Error::from)?
+				.as_blob()?
 				.try_into()
 				.map_err(|_| StoreError::Corrupt("claim id"))?;
-			let record_bytes = row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
-			let record_id = RecordId(
-				Uuid::from_slice(record_bytes)
+			let rec_id = RecordId(
+				Uuid::from_slice(row.get_ref(1)?.as_blob()?)
 					.map_err(|_| StoreError::Corrupt("evidence record"))?,
 			);
-			if let Some(&index) = by_id.get(&claim_bytes) {
-				claims[index].evidence.push(record_id);
+			if let Some(&idx) = index_by_id.get(&claim_bytes) {
+				claims[idx].evidence.push(rec_id);
 			}
 		}
 	}
@@ -309,29 +278,35 @@ impl Store {
 		let tx = conn.transaction()?;
 		let classes = serde_json::to_string(&claim.classes)?;
 		let rowid = {
-			tx.execute(
+			tx.prepare_cached(
 				"INSERT INTO claims (id, subject, kind, statement, topic, authority, confidence, \
 				 classes, status, valid_from_us, valid_to_us, proposed_by, created_at_us, \
 				 updated_at_us, superseded_by)
 				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-				params![
-					claim.id.0.as_bytes().as_slice(),
-					claim.subject,
-					claim.kind.as_str(),
-					claim.statement,
-					claim.topic,
-					claim.authority.as_str(),
-					claim.confidence,
-					classes,
-					claim.status.as_str(),
-					claim.valid_from.map(micros),
-					claim.valid_to.map(micros),
-					claim.proposed_by.map(|c| c.0.as_bytes().to_vec()),
-					micros(claim.created_at),
-					micros(claim.updated_at),
-					claim.superseded_by.map(|c| c.0.as_bytes().to_vec()),
-				],
-			)?;
+			)?
+			.execute(params![
+				claim.id.0.as_bytes().as_slice(),
+				claim.subject,
+				claim.kind.as_str(),
+				claim.statement,
+				claim.topic,
+				claim.authority.as_str(),
+				claim.confidence,
+				classes,
+				claim.status.as_str(),
+				claim.valid_from.map(micros),
+				claim.valid_to.map(micros),
+				claim
+					.proposed_by
+					.as_ref()
+					.map(|c| c.0.as_bytes().as_slice()),
+				micros(claim.created_at),
+				micros(claim.updated_at),
+				claim
+					.superseded_by
+					.as_ref()
+					.map(|c| c.0.as_bytes().as_slice()),
+			])?;
 			tx.last_insert_rowid()
 		};
 		{
@@ -353,13 +328,10 @@ impl Store {
 
 	/// One claim by id, with its evidence.
 	pub fn claim(&self, id: ClaimId) -> Result<Option<Claim>> {
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let found = conn
-			.query_row(
-				&format!("SELECT {COLUMNS} FROM claims c WHERE c.id = ?1"),
-				[id.0.as_bytes().as_slice()],
-				claim_from_row,
-			)
+			.prepare_cached(&format!("SELECT {COLUMNS} FROM claims c WHERE c.id = ?1"))?
+			.query_row([id.0.as_bytes().as_slice()], claim_from_row)
 			.optional()?
 			.transpose()?;
 		if let Some(mut claim) = found {
@@ -412,7 +384,7 @@ impl Store {
 		let sql = format!(
 			"SELECT {COLUMNS} FROM {from} WHERE {extra} {condition} ORDER BY {order} {limit}"
 		);
-		let conn = self.conn();
+		let conn = self.read_conn();
 		let mut statement = conn.prepare_cached(&sql)?;
 		let rows = statement.query_map(rusqlite::params_from_iter(params), claim_from_row)?;
 		let mut claims = Vec::new();
@@ -425,14 +397,14 @@ impl Store {
 
 	/// Change a claim's status, touching its `updated_at`.
 	pub fn set_claim_status(&self, id: ClaimId, status: ClaimStatus) -> Result<()> {
-		let changed = self.conn().execute(
-			"UPDATE claims SET status = ?2, updated_at_us = ?3 WHERE id = ?1",
-			params![
+		let changed = self
+			.conn()
+			.prepare_cached("UPDATE claims SET status = ?2, updated_at_us = ?3 WHERE id = ?1")?
+			.execute(params![
 				id.0.as_bytes().as_slice(),
 				status.as_str(),
 				micros(Timestamp::now())
-			],
-		)?;
+			])?;
 		if changed == 0 {
 			Err(StoreError::NotFound)
 		} else {
@@ -442,14 +414,14 @@ impl Store {
 
 	/// Change a claim's confidence, touching its `updated_at`.
 	pub fn set_claim_confidence(&self, id: ClaimId, confidence: f32) -> Result<()> {
-		let changed = self.conn().execute(
-			"UPDATE claims SET confidence = ?2, updated_at_us = ?3 WHERE id = ?1",
-			params![
+		let changed = self
+			.conn()
+			.prepare_cached("UPDATE claims SET confidence = ?2, updated_at_us = ?3 WHERE id = ?1")?
+			.execute(params![
 				id.0.as_bytes().as_slice(),
 				confidence,
 				micros(Timestamp::now())
-			],
-		)?;
+			])?;
 		if changed == 0 {
 			Err(StoreError::NotFound)
 		} else {
@@ -479,15 +451,17 @@ impl Store {
 
 	/// Mark `old` as superseded by `new`.
 	pub fn supersede(&self, old: ClaimId, new: ClaimId) -> Result<()> {
-		let changed = self.conn().execute(
-			"UPDATE claims SET status = 'superseded', superseded_by = ?2, updated_at_us = ?3
-			 WHERE id = ?1",
-			params![
+		let changed = self
+			.conn()
+			.prepare_cached(
+				"UPDATE claims SET status = 'superseded', superseded_by = ?2, updated_at_us = ?3
+				 WHERE id = ?1",
+			)?
+			.execute(params![
 				old.0.as_bytes().as_slice(),
 				new.0.as_bytes().as_slice(),
 				micros(Timestamp::now())
-			],
-		)?;
+			])?;
 		if changed == 0 {
 			Err(StoreError::NotFound)
 		} else {
@@ -497,11 +471,15 @@ impl Store {
 
 	/// How many proposals `client` made at or after `since`.
 	pub fn proposal_count(&self, client: ClientId, since: Timestamp) -> Result<u64> {
-		let count: i64 = self.conn().query_row(
-			"SELECT count(*) FROM claims WHERE proposed_by = ?1 AND created_at_us >= ?2",
-			params![client.0.as_bytes().as_slice(), micros(since)],
-			|r| r.get(0),
-		)?;
+		let count: i64 = self
+			.read_conn()
+			.prepare_cached(
+				"SELECT count(*) FROM claims WHERE proposed_by = ?1 AND created_at_us >= ?2",
+			)?
+			.query_row(
+				params![client.0.as_bytes().as_slice(), micros(since)],
+				|r| r.get(0),
+			)?;
 		Ok(u64::try_from(count).unwrap_or(0))
 	}
 
