@@ -288,7 +288,7 @@ jobs:
             docker run --rm --read-only --tmpfs /tmp --user 10001:10001 \
               --mount "type=volume,src=${volume},dst=/from,ro" \
               --mount "type=bind,src=${destination},dst=/to" \
-              --entrypoint sh "$image" -c 'find /from -mindepth 1 -maxdepth 1 -exec cp -a {} /to/ \;'
+              --entrypoint find "$image" /from -mindepth 1 -maxdepth 1 -exec cp -a -t /to -- {} +
           }
 
           restore_volume() {
@@ -297,7 +297,7 @@ jobs:
             docker run --rm --read-only --tmpfs /tmp --user 10001:10001 \
               --mount "type=volume,src=${volume},dst=/data" \
               --mount "type=bind,src=${source},dst=/backup,ro" \
-              --entrypoint sh "$image" -c 'find /backup -mindepth 1 -maxdepth 1 -exec cp -a {} /data/ \;'
+              --entrypoint find "$image" /backup -mindepth 1 -maxdepth 1 -exec cp -a -t /data -- {} +
           }
 
           if [ "$IMAGE_NAME" = "relay" ]; then
