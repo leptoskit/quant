@@ -46,13 +46,7 @@ const POLICY: &str = concat!(
 
 pub(super) fn router(assets: &Path, vault: &Path, address: SocketAddr) -> io::Result<Router> {
 	let build = Build::open(assets)?;
-	let vault = vault.canonicalize()?;
-	if build.path.starts_with(&vault) || vault.starts_with(&build.path) {
-		return Err(io::Error::new(
-			io::ErrorKind::InvalidInput,
-			"the product build and vault directories must be separate",
-		));
-	}
+	build.require_disjoint_vault(vault)?;
 
 	// Read the complete allowlist before opening the listener to requests.
 	// URL parameters never reach the file system.
@@ -114,18 +108,61 @@ mod tests {
 
 	use super::*;
 
+	fn assert_overlapping(build: &Path, vault: &Path) {
+		let error = router(build, vault, "127.0.0.1:7718".parse().unwrap()).unwrap_err();
+		assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+		assert!(error.to_string().contains("must be separate"));
+	}
+
 	#[test]
-	fn rejects_overlapping_build_and_vault_paths() {
+	fn rejects_equal_and_nested_build_and_vault_directories() {
 		let fixture = tempfile::tempdir().unwrap();
+		let parent = fixture.path();
+		let child = parent.join("child");
+		fs::create_dir(&child).unwrap();
+		let alias = child.join("alias");
+		symlink(parent, &alias).unwrap();
+
+		for (build, vault) in [
+			(parent, parent),
+			(parent, &child),
+			(&child, parent),
+			(&alias, &child),
+		] {
+			assert_overlapping(build, vault);
+		}
+	}
+
+	#[test]
+	fn accepts_distinct_sibling_directories() {
+		let fixture = tempfile::tempdir().unwrap();
+		let build = fixture.path().join("build");
 		let vault = fixture.path().join("vault");
 		fs::create_dir(&vault).unwrap();
-		let alias = vault.join("assets");
-		symlink(fixture.path(), &alias).unwrap();
 
-		for path in [fixture.path(), &alias] {
-			let error = router(path, &vault, "127.0.0.1:7718".parse().unwrap()).unwrap_err();
-			assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-			assert!(error.to_string().contains("must be separate"));
+		for &(_, file, _) in FILES {
+			let path = build.join(file);
+			fs::create_dir_all(path.parent().unwrap()).unwrap();
+			fs::write(path, b"fixture").unwrap();
 		}
+
+		assert!(router(&build, &vault, "127.0.0.1:7718".parse().unwrap()).is_ok());
+	}
+
+	#[test]
+	fn rejects_overlap_across_case_equivalent_spellings() {
+		let fixture = tempfile::tempdir().unwrap();
+		let parent = fixture.path().join("parent");
+		let alias = fixture.path().join("PARENT");
+		let child = parent.join("child");
+		fs::create_dir_all(&child).unwrap();
+
+		if !alias.try_exists().unwrap() {
+			return;
+		}
+
+		assert_overlapping(&alias, &parent);
+		assert_overlapping(&alias, &child);
+		assert_overlapping(&child, &alias);
 	}
 }

@@ -23,8 +23,17 @@ const READ: OFlags = OFlags::RDONLY.union(OFlags::CLOEXEC);
 const OPEN: OFlags = READ.union(OFlags::NOFOLLOW);
 const DIRECTORY: OFlags = OPEN.union(OFlags::DIRECTORY);
 
+#[cfg(target_os = "linux")]
+const SEARCH: OFlags = OFlags::PATH;
+#[cfg(target_os = "macos")]
+// Darwin's O_EXEC bit combined with O_DIRECTORY gives O_SEARCH.
+const SEARCH: OFlags = OFlags::from_bits_retain(0x4000_0000);
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const SEARCH: OFlags = OFlags::RDONLY;
+const DIRECTORY_LOOKUP: OFlags = SEARCH.union(OFlags::DIRECTORY).union(OFlags::CLOEXEC);
+
 pub(super) struct Build {
-	pub(super) path: PathBuf,
+	path: PathBuf,
 	dir: OwnedFd,
 }
 
@@ -96,6 +105,26 @@ impl Build {
 		})
 	}
 
+	/// Require separate directory trees before reading any allowlisted files.
+	pub(super) fn require_disjoint_vault(&self, vault: &Path) -> io::Result<()> {
+		// Follow the configured vault path with search access, as canonicalize
+		// did.
+		let vault_dir = fs::open(vault, DIRECTORY_LOOKUP, Mode::empty()).context(vault)?;
+		let vault_stat = fs::fstat(&vault_dir).context(vault)?;
+		let build_stat = fs::fstat(&self.dir).context(&self.path)?;
+
+		if at_or_beneath(&self.dir, build_stat, &vault_stat).context(&self.path)?
+			|| at_or_beneath(&vault_dir, vault_stat, &build_stat).context(vault)?
+		{
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidInput,
+				"the product build and vault directories must be separate",
+			));
+		}
+
+		Ok(())
+	}
+
 	/// Open each component of a fixed allowlist path relative to checked
 	/// descriptors.
 	pub(super) fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -117,6 +146,38 @@ impl Build {
 
 		unreachable!("the asset allowlist contains only nonempty relative paths")
 	}
+}
+
+/// Walk the opened directory's ancestry by identity, including the directory
+/// itself. Case-equivalent names may resolve to the same inode.
+fn at_or_beneath(dir: &OwnedFd, mut stat: Stat, ancestor: &Stat) -> io::Result<bool> {
+	let mut current = None;
+
+	loop {
+		if same_directory(&stat, ancestor) {
+			return Ok(true);
+		}
+
+		let parent = fs::openat(
+			current.as_ref().unwrap_or(dir),
+			"..",
+			DIRECTORY_LOOKUP,
+			Mode::empty(),
+		)?;
+		let parent_stat = fs::fstat(&parent)?;
+
+		if same_directory(&stat, &parent_stat) {
+			return Ok(false);
+		}
+
+		current = Some(parent);
+		stat = parent_stat;
+	}
+}
+
+/// Compare directory identities within and across filesystems.
+fn same_directory(left: &Stat, right: &Stat) -> bool {
+	left.st_dev == right.st_dev && left.st_ino == right.st_ino
 }
 
 impl Directory {
