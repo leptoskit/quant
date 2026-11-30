@@ -64,7 +64,6 @@ jobs:
           - target: ios
             runner: macos-latest
             packages: -p quant_app -p quant_model -p quant_phone
-            build: build
           - target: relay
             runner: ubuntu-latest
             packages: -p relay -p relay_db
@@ -131,7 +130,11 @@ jobs:
         # Both simulator architectures: the CLI picks one from the runner.
         run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
       - name: Build
+        if: matrix.target != 'ios'
         run: leptoskit --app-target ${{ matrix.target }} ${{ matrix.build }}
+      - name: Build and verify the iOS device app
+        if: matrix.target == 'ios'
+        run: scripts/build-ios.sh device
       - name: Run the iPhone UI test in a simulator
         if: matrix.target == 'ios'
         # The test drives the normal app through XCTest, not a manual device
@@ -139,7 +142,7 @@ jobs:
         # the gate follows the runner's Xcode instead of naming a model or UDID.
         run: |
           set -euo pipefail
-          leptoskit --app-target ios native build ios-simulator
+          scripts/build-ios.sh simulator
           # Use a separate app container and keychain identity for UI tests.
           sed -i '' 's/dev\.leptoskit\.quant/dev.leptoskit.quant.uitest/g' .leptoskit/ios/Host.xcodeproj/project.pbxproj
           /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier dev.leptoskit.quant.uitest' .leptoskit/ios/Info.plist

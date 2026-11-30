@@ -149,18 +149,23 @@ steps you can also run yourself, with an id from `leptoskit device list`:
 
 ```sh
 rustup target add aarch64-apple-ios-sim    # aarch64-apple-ios for an iPhone
-leptoskit --app-target ios native build ios-simulator
+scripts/build-ios.sh simulator
 leptoskit device install --kind ios-simulator --device UDID \
   --path .leptoskit/ios/build/Build/Products/Debug-iphonesimulator/App.app
 leptoskit device open --kind ios-simulator --device UDID --app dev.leptoskit.quant
 ```
 
-For an iPhone, `leptoskit --app-target ios build` writes the Xcode project at
+For an iPhone, `scripts/build-ios.sh device` writes the Xcode project at
 `.leptoskit/ios/Host.xcodeproj` and builds it unsigned, which a phone refuses.
 The script then builds it again signed for `QUANT_IOS_TEAM`. You can instead
 open the project in Xcode, choose a team under Signing & Capabilities and
 press Run. The project is rewritten by every build; change `platforms/ios`
 instead.
+
+Quant requires iOS 17.0. Both build commands pass that minimum to Rust and
+the native C and C++ dependencies to match Leptoskit's generated Xcode
+project. They check the linked executable and every object in the native
+archive. Objects built for an earlier iOS version can link into the app.
 
 Other commands, as for Android:
 
@@ -195,7 +200,7 @@ or erase a shared simulator to run this test:
 
 ```sh
 rustup target add aarch64-apple-ios-sim
-leptoskit --app-target ios native build ios-simulator
+scripts/build-ios.sh simulator
 xcrun simctl list devices available
 UDID=...
 sed -i '' 's/dev\.leptoskit\.quant/dev.leptoskit.quant.uitest/g' .leptoskit/ios/Host.xcodeproj/project.pbxproj
@@ -205,10 +210,9 @@ xcodebuild -project .leptoskit/ios/Host.xcodeproj -scheme App \
   CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test
 ```
 
-CI is configured to run the same test in the `application-targets` workflow. It builds the
-simulator app, chooses the newest available iPhone simulator on the runner
-rather than naming a model or UDID, and keeps the `.xcresult` bundle as an
-artifact.
+The `application-targets` workflow checks the iOS minimum on the device and
+simulator builds. It runs the same test on the newest available iPhone
+simulator and keeps the `.xcresult` bundle as an artifact.
 
 ## Pair it with your vault
 
@@ -365,10 +369,9 @@ guest can. So the app is three pieces.
   register. Generated files go to `.leptoskit/android`. On iOS the host is
   `platforms/ios`: Leptoskit's generated `App.swift`, the `Info.plist` with
   the two location usage strings, a UI test, and the same kind of Rust
-  crate. `leptoskit build` writes the Xcode project to `.leptoskit/ios` and
-  adds what the plugins declare to `Info.plist`: the `location` background
-  mode, and the background plugin's `fetch` and `processing` modes and task
-  identifiers.
+  crate. `scripts/build-ios.sh` invokes Leptoskit to write the Xcode project
+  to `.leptoskit/ios` and apply the plugins' `Info.plist` declarations for
+  background location, fetch, processing, and task identifiers.
 
 The hosts also own the inbound-link entry points, because the pinned
 Leptoskit SDK has no mobile deep-link plugin: the Android manifest declares
