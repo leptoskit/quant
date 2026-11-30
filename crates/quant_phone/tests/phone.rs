@@ -714,15 +714,7 @@ async fn concurrent_explicit_companion_requests_share_a_key_across_restart() {
 		first.command(Command::RequestStats),
 		second.command(Command::RequestStats),
 	);
-	assert!(a.ok || b.ok, "{a:?}, {b:?}");
-	// Both requests must reach the vault. Its first registration can race
-	// the unique index, but a retry must still use the winning key.
-	for reply in [a, b] {
-		assert!(
-			reply.ok || reply.error.as_deref() == Some("internal error"),
-			"{reply:?}"
-		);
-	}
+	assert!(a.ok && b.ok, "{a:?}, {b:?}");
 	let key = Identity::load(&companion_path).unwrap().key().public();
 	let store = &daemon.state.vault.store;
 	let companion = store.client_by_key(&key).unwrap().unwrap();

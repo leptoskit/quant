@@ -1,3 +1,5 @@
+use std::sync::MutexGuard;
+
 use jiff::Timestamp;
 use quant_access::audit::Actor;
 use quant_access::audit::AuditEntry;
@@ -5,7 +7,9 @@ use quant_access::audit::AuditEvent;
 use quant_access::audit::ChainBreak;
 use quant_access::audit::ChainVerifier;
 use quant_access::audit::GENESIS;
+use rusqlite::Connection;
 use rusqlite::OptionalExtension;
+use rusqlite::Transaction;
 use rusqlite::params;
 
 use crate::Result;
@@ -13,47 +17,60 @@ use crate::Store;
 use crate::from_micros;
 use crate::micros;
 
+fn append_audit(
+	conn: &Connection,
+	tip: &mut Option<(i64, String)>,
+	event: AuditEvent,
+) -> Result<AuditEntry> {
+	if tip.is_none() {
+		*tip = conn
+			.prepare_cached("SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT 1")?
+			.query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
+			.optional()?;
+	}
+	let (seq, prev) = tip
+		.as_ref()
+		.map_or((1, GENESIS), |(seq, hash)| (seq + 1, hash.as_str()));
+	let entry = event.seal(u64::try_from(seq).unwrap_or(1), Timestamp::now(), prev);
+	let actor_json = serde_json::to_string(&entry.actor)?;
+	let entry_json = serde_json::to_string(&entry)?;
+	let mut insert = conn.prepare_cached(
+		"INSERT INTO audit (seq, at_us, actor, action, entry, hash) VALUES (?1, ?2, ?3, ?4, ?5, \
+		 ?6)",
+	)?;
+	insert.execute(params![
+		seq,
+		micros(entry.at),
+		actor_json,
+		entry.action,
+		entry_json,
+		entry.hash,
+	])?;
+	*tip = Some((seq, entry.hash.clone()));
+	Ok(entry)
+}
+
 impl Store {
+	fn audit_tip(&self) -> MutexGuard<'_, Option<(i64, String)>> {
+		self.audit_tip
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+	}
+
 	/// Append an event to the audit chain.
 	pub fn audit(&self, event: AuditEvent) -> Result<AuditEntry> {
 		let conn = self.conn();
-		let mut tip = self
-			.audit_tip
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
-		let (seq, prev) = if let Some((last_seq, ref last_hash)) = *tip {
-			(last_seq + 1, last_hash.as_str())
-		} else {
-			let last: Option<(i64, String)> = conn
-				.prepare_cached("SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT 1")?
-				.query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
-				.optional()?;
-			match last {
-				Some((last_seq, last_hash)) => {
-					*tip = Some((last_seq, last_hash));
-					let (s, ref h) = *tip.as_ref().expect("just set");
-					(s + 1, h.as_str())
-				}
-				None => (1, GENESIS),
-			}
-		};
-		let entry = event.seal(u64::try_from(seq).unwrap_or(1), Timestamp::now(), prev);
-		let actor_json = serde_json::to_string(&entry.actor)?;
-		let entry_json = serde_json::to_string(&entry)?;
-		let mut insert = conn.prepare_cached(
-			"INSERT INTO audit (seq, at_us, actor, action, entry, hash) VALUES (?1, ?2, ?3, ?4, \
-			 ?5, ?6)",
-		)?;
-		insert.execute(params![
-			seq,
-			micros(entry.at),
-			actor_json,
-			entry.action,
-			entry_json,
-			entry.hash,
-		])?;
-		*tip = Some((seq, entry.hash.clone()));
-		Ok(entry)
+		append_audit(&conn, &mut self.audit_tip(), event)
+	}
+
+	/// Append an event in an immediate write transaction on this store.
+	/// Publish the cached tip only once the transaction commits.
+	pub(crate) fn audit_and_commit(&self, tx: Transaction<'_>, event: AuditEvent) -> Result<()> {
+		let mut tip = None;
+		append_audit(&tx, &mut tip, event)?;
+		tx.commit()?;
+		*self.audit_tip() = tip;
+		Ok(())
 	}
 
 	/// Audit entries at or after `since`, oldest first, at most `limit`.

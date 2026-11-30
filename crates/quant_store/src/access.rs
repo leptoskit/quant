@@ -2,11 +2,16 @@ use jiff::Timestamp;
 use quant_access::AgentIdentity;
 use quant_access::Grant;
 use quant_access::Scopes;
+use quant_access::audit::Actor;
+use quant_access::audit::AuditEvent;
+use quant_access::audit::Outcome;
 use quant_access::auth::PublicKey;
 use quant_core::ClientId;
 use quant_core::GrantId;
+use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 use rusqlite::Row;
+use rusqlite::TransactionBehavior;
 use rusqlite::params;
 use serde::Deserialize;
 use serde::Serialize;
@@ -156,6 +161,15 @@ pub(crate) fn client_at(conn: &rusqlite::Connection, id: ClientId) -> Result<Opt
 	.transpose()
 }
 
+fn client_by_key_at(conn: &Connection, key: &PublicKey) -> Result<Option<Client>> {
+	conn.prepare_cached(&format!(
+		"SELECT {CLIENT_COLUMNS} FROM clients WHERE public_key = ?1"
+	))?
+	.query_row([key.to_string()], client_from_row)
+	.optional()?
+	.transpose()
+}
+
 /// The live grant a client holds on `conn`, if any. The same read as
 /// [`Store::active_grant`], usable inside an open transaction.
 pub(crate) fn active_grant_at(
@@ -188,23 +202,45 @@ impl Store {
 		requested: &Scopes,
 		agent: Option<&AgentIdentity>,
 	) -> Result<Client> {
-		self.register_client_at(name, kind, public_key, requested, agent, Timestamp::now())
+		self.register_client_inner(name, kind, public_key, requested, agent, false)
 	}
 
-	fn register_client_at(
+	/// Record a pairing request and its audit event together. A known key
+	/// returns the existing client unchanged and adds no event. This uses the
+	/// same registration rules as [`Store::register_client`].
+	pub fn request_pairing(
 		&self,
 		name: &str,
 		kind: ClientKind,
 		public_key: PublicKey,
 		requested: &Scopes,
 		agent: Option<&AgentIdentity>,
-		now: Timestamp,
 	) -> Result<Client> {
+		self.register_client_inner(name, kind, public_key, requested, agent, true)
+	}
+
+	fn register_client_inner(
+		&self,
+		name: &str,
+		kind: ClientKind,
+		public_key: PublicKey,
+		requested: &Scopes,
+		agent: Option<&AgentIdentity>,
+		audit_request: bool,
+	) -> Result<Client> {
+		let now = Timestamp::now();
 		if let Some(existing) = self.client_by_key(&public_key)? {
 			return Ok(existing);
 		}
-		let pending: i64 = self
-			.read_conn()
+
+		let mut conn = self.conn();
+		// Recheck a missing key and the cap after taking SQLite's write lock.
+		let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+		if let Some(existing) = client_by_key_at(&tx, &public_key)? {
+			return Ok(existing);
+		}
+
+		let pending: i64 = tx
 			.prepare_cached("SELECT count(*) FROM clients WHERE status = 'pending'")?
 			.query_row([], |r| r.get(0))?;
 		if usize::try_from(pending).unwrap_or(usize::MAX) >= MAX_PENDING {
@@ -241,25 +277,29 @@ impl Store {
 			created_at: from_micros(micros(now))?,
 			last_seen: None,
 		};
-		self.conn()
-			.prepare_cached(&format!(
-				"INSERT INTO clients ({CLIENT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, \
-				 ?8)"
-			))?
-			.execute(params![
-				client.id.0.as_bytes().as_slice(),
-				client.name,
-				client.kind.as_str(),
-				client.public_key.to_string(),
-				client.status.as_str(),
-				serde_json::to_string(&client.requested)?,
-				micros(client.created_at),
-				client
-					.agent
-					.as_ref()
-					.map(serde_json::to_string)
-					.transpose()?,
-			])?;
+		tx.prepare_cached(&format!(
+			"INSERT INTO clients ({CLIENT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8)"
+		))?
+		.execute(params![
+			client.id.0.as_bytes().as_slice(),
+			client.name,
+			client.kind.as_str(),
+			client.public_key.to_string(),
+			client.status.as_str(),
+			serde_json::to_string(&client.requested)?,
+			micros(client.created_at),
+			client
+				.agent
+				.as_ref()
+				.map(serde_json::to_string)
+				.transpose()?,
+		])?;
+
+		if audit_request {
+			self.audit_and_commit(tx, pairing_request_audit(&client))?;
+		} else {
+			tx.commit()?;
+		}
 		self.bump_access_epoch();
 		Ok(client)
 	}
@@ -277,13 +317,7 @@ impl Store {
 
 	/// A client by public key.
 	pub fn client_by_key(&self, key: &PublicKey) -> Result<Option<Client>> {
-		self.read_conn()
-			.prepare_cached(&format!(
-				"SELECT {CLIENT_COLUMNS} FROM clients WHERE public_key = ?1"
-			))?
-			.query_row([key.to_string()], client_from_row)
-			.optional()?
-			.transpose()
+		client_by_key_at(&self.read_conn(), key)
 	}
 
 	/// Every client, newest first.
@@ -499,8 +533,37 @@ impl Store {
 	}
 }
 
+fn pairing_request_audit(client: &Client) -> AuditEvent {
+	AuditEvent::new(
+		Actor::Unknown {
+			claimed: Some(client.name.clone()),
+		},
+		"pair.request",
+		client.id.to_string(),
+		Outcome::Allowed {
+			records: 0,
+			bytes: 0,
+		},
+	)
+	.detail(serde_json::json!({
+		"scopes": client.requested.to_strings(),
+		"code": client.pairing_code(),
+		"agent": client.agent.as_ref().map(|agent| serde_json::json!({
+			"product": agent.product,
+			"vendor": agent.vendor,
+			"model": agent.model,
+			"version": agent.version,
+			"host": agent.host,
+			"operator": agent.operator,
+		})),
+	}))
+}
+
 #[cfg(test)]
 mod tests {
+	use std::sync::Barrier;
+	use std::thread;
+
 	use quant_access::AgentIdentity;
 	use quant_access::auth::ClientKey;
 
@@ -524,14 +587,7 @@ mod tests {
 		let key = ClientKey::generate().public();
 		let scopes = Scopes::parse(["health:summary"]).unwrap();
 		let a = store
-			.register_client_at(
-				"Claude",
-				ClientKind::Agent,
-				key,
-				&scopes,
-				Some(&agent()),
-				"2026-11-12T12:00:00.123456789Z".parse().unwrap(),
-			)
+			.register_client("Claude", ClientKind::Agent, key, &scopes, Some(&agent()))
 			.unwrap();
 		let b = store
 			.register_client(
@@ -543,6 +599,7 @@ mod tests {
 			)
 			.unwrap();
 		assert_eq!(a, b);
+		assert_eq!(store.client(a.id).unwrap().as_ref(), Some(&a));
 		assert_eq!(a.status, ClientStatus::Pending);
 		assert_eq!(
 			a.agent.as_ref().map(AgentIdentity::summary),
@@ -602,9 +659,13 @@ mod tests {
 	}
 
 	#[test]
-	fn caps_waiting_pairings() {
-		let store = store();
-		for _ in 0..MAX_PENDING {
+	fn concurrent_distinct_keys_respect_the_pending_cap() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("quant.db");
+		let key = quant_crypto::VaultKey::generate();
+		let store = Store::open(&path, &key).unwrap();
+		let other = Store::open(&path, &key).unwrap();
+		for _ in 0..MAX_PENDING - 1 {
 			store
 				.register_client(
 					"x",
@@ -615,14 +676,95 @@ mod tests {
 				)
 				.unwrap();
 		}
-		let overflow = store.register_client(
-			"x",
-			ClientKind::Cli,
-			ClientKey::generate().public(),
-			&Scopes::default(),
-			None,
-		);
-		assert!(matches!(overflow, Err(StoreError::Invalid(_))));
+
+		let attempts = 8;
+		let start = Barrier::new(attempts);
+		let admitted = thread::scope(|scope| {
+			let requests: Vec<_> = [&store, &other]
+				.into_iter()
+				.cycle()
+				.take(attempts)
+				.map(|store| {
+					let start = &start;
+					scope.spawn(move || {
+						let key = ClientKey::generate().public();
+						start.wait();
+						store.register_client("x", ClientKind::Cli, key, &Scopes::default(), None)
+					})
+				})
+				.collect();
+
+			requests
+				.into_iter()
+				.filter_map(|request| {
+					match request.join().unwrap() {
+						Ok(client) => Some(client),
+						Err(StoreError::Invalid(message)) => {
+							assert_eq!(message, "too many pairing requests are waiting");
+							None
+						}
+						Err(error) => panic!("unexpected registration error: {error}"),
+					}
+				})
+				.collect::<Vec<_>>()
+		});
+
+		assert_eq!(admitted.len(), 1);
+		assert_eq!(store.client_status_counts().unwrap(), (MAX_PENDING, 0));
+		let client = &admitted[0];
+		let retry = store
+			.register_client(
+				"retry",
+				ClientKind::Cli,
+				client.public_key,
+				&Scopes::default(),
+				None,
+			)
+			.unwrap();
+		assert_eq!(&retry, client);
+	}
+
+	#[test]
+	fn a_pairing_rolls_back_if_its_audit_event_fails() {
+		let store = store();
+		let key = ClientKey::generate().public();
+		let event = || AuditEvent::new(Actor::System, "test", "", Outcome::Failed);
+		store.audit(event()).unwrap();
+		store
+			.conn()
+			.execute_batch(
+				"CREATE TEMP TRIGGER reject_pairing_audit BEFORE INSERT ON audit
+				 WHEN NEW.action = 'pair.request'
+				 BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END;",
+			)
+			.unwrap();
+
+		let pair = || {
+			store.request_pairing(
+				"Test device",
+				ClientKind::Device,
+				key,
+				&Scopes::default(),
+				None,
+			)
+		};
+		assert!(matches!(pair(), Err(StoreError::Sqlite(_))));
+		assert_eq!(store.client_by_key(&key).unwrap(), None);
+		assert_eq!(store.access_epoch(), 0);
+		assert_eq!(store.verify_audit().unwrap(), Ok(1));
+
+		store
+			.conn()
+			.execute_batch("DROP TRIGGER reject_pairing_audit")
+			.unwrap();
+		let client = pair().unwrap();
+		assert_eq!(pair().unwrap(), client);
+		assert_eq!(store.access_epoch(), 1);
+		let entry = store.audit_tail(1).unwrap().pop().unwrap();
+		assert_eq!(entry.action, "pair.request");
+		assert_eq!(entry.target, client.id.to_string());
+		store.audit(event()).unwrap();
+		assert_eq!(store.verify_audit().unwrap(), Ok(3));
 	}
 
 	#[test]

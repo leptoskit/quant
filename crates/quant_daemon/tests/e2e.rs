@@ -245,32 +245,52 @@ async fn unpaired_and_pending_clients_see_nothing() {
 	assert_eq!(refused.code(), Some("unauthenticated"));
 }
 
-#[tokio::test]
-async fn repeated_pending_polls_file_one_pairing_request() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn concurrent_first_pairs_and_pending_polls_file_one_pairing_request() {
 	let h = start().await;
-	let mut client = Client::new(h.endpoint.clone(), Identity::generate("Poller"));
-	let first = client.pair(ClientKind::Device, &[], None).await.unwrap();
+	let identity = Identity::generate("Poller");
+	let mut requests = tokio::task::JoinSet::new();
+	let attempts = 16;
+	let barrier = Arc::new(tokio::sync::Barrier::new(attempts));
+	for _ in 0..attempts {
+		let mut client = Client::new(h.endpoint.clone(), identity.clone());
+		let barrier = Arc::clone(&barrier);
+		requests.spawn(async move {
+			barrier.wait().await;
+			client.pair(ClientKind::Device, &[], None).await
+		});
+	}
+	let first = requests.join_next().await.unwrap().unwrap().unwrap();
 	assert_eq!(first.status, ClientStatus::Pending);
+	while let Some(reply) = requests.join_next().await {
+		assert_eq!(reply.unwrap().unwrap(), first);
+	}
+
+	let mut client = Client::new(h.endpoint.clone(), identity.clone());
 	for _ in 0..4 {
 		let again = client.pair(ClientKind::Device, &[], None).await.unwrap();
-		assert_eq!(again.client, first.client);
-		assert_eq!(again.pairing_code, first.pairing_code);
-		assert_eq!(again.status, ClientStatus::Pending);
+		assert_eq!(again, first);
 	}
-	let requests = h
-		.state
-		.vault
+
+	let reopened = Vault::unlock(h.state.vault.paths.clone(), PASS).unwrap();
+	let stored = reopened
+		.store
+		.client_by_key(&identity.key().public())
+		.unwrap()
+		.unwrap();
+	assert_eq!(stored.id, first.client);
+	assert_eq!(stored.pairing_code(), first.pairing_code);
+	assert_eq!(reopened.store.clients().unwrap(), [stored]);
+	let events: Vec<_> = reopened
 		.store
 		.audit_tail(100)
 		.unwrap()
 		.into_iter()
 		.filter(|entry| entry.action == "pair.request")
-		.count();
-	assert_eq!(
-		requests, 1,
-		"a waiting client is audited once, not per poll"
-	);
-	assert_eq!(h.owner().await.clients().await.unwrap().len(), 1);
+		.collect();
+	assert_eq!(events.len(), 1, "a waiting client is audited once");
+	assert_eq!(events[0].target, first.client.to_string());
+	assert!(reopened.store.verify_audit().unwrap().is_ok());
 }
 
 #[tokio::test]
