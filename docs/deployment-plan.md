@@ -438,10 +438,12 @@ architectures whose final packages were tested.
   Exercise the installed daemon at its stable path through its LaunchAgent.
   Record which executable macOS attributes Microphone, Screen Recording and
   Speech Recognition to. Verify first-use prompts where requested, denial,
-  revocation after a grant, and approved capture and transcription. The
-  current speech backend checks authorization without requesting it. Verify
-  the authorization path before release. Repeat after a signed upgrade and
-  check pause/resume, screen lock, sleep/wake and offline recovery.
+  revocation after a grant, and approved capture and transcription. Run
+  `quant capture authorize-speech` in a terminal using the installed daemon
+  executable, then verify the LaunchAgent can transcribe a new synthetic clip.
+  Record the attribution of both invocations and confirm startup and background
+  transcription never show a Speech Recognition prompt. Repeat after a signed
+  upgrade and check pause/resume, screen lock, sleep/wake and offline recovery.
 - A previous-version vault upgrades without losing records, media, grants,
   client identities or audit continuity. Uninstall preserves owner data unless
   deletion is separately requested through the existing owner-controlled path.

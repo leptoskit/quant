@@ -72,7 +72,6 @@ fn apple(m4a: &[u8]) -> Result<String, String> {
 	use objc2_foundation::NSString;
 	use objc2_foundation::NSURL;
 	use objc2_speech::SFSpeechRecognizer;
-	use objc2_speech::SFSpeechRecognizerAuthorizationStatus;
 	use objc2_speech::SFSpeechURLRecognitionRequest;
 
 	const STARTUP: Duration = Duration::from_secs(20);
@@ -81,13 +80,8 @@ fn apple(m4a: &[u8]) -> Result<String, String> {
 	#[allow(clippy::cast_sign_loss)]
 	const PER_SECOND: Duration = Duration::from_millis(1500);
 
-	// SAFETY: plain class methods with no arguments.
-	let status = unsafe { SFSpeechRecognizer::authorizationStatus() };
-	if status != SFSpeechRecognizerAuthorizationStatus::Authorized {
-		// A daemon cannot show the system prompt itself; the owner enables
-		// Speech Recognition for it in System Settings.
-		return Err("speech recognition is not allowed for this program".to_owned());
-	}
+	crate::speech_permission::check_speech_permission()?;
+
 	// SAFETY: a fresh allocation; the default locale's recognizer, which is
 	// `nil` only when the language is unsupported.
 	let recognizer = unsafe { SFSpeechRecognizer::init(SFSpeechRecognizer::alloc()) }

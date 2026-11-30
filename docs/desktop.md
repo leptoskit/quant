@@ -75,6 +75,25 @@ speech recognition. The standalone `quant` executable embeds its own
 and separate purpose strings for Microphone and Speech Recognition. macOS
 handles the Screen Recording prompt separately.
 
+To request Apple Speech permission for saved Rewind clips and uploaded ambient
+audio, run the following in a terminal in your Mac login session. Use the same
+installed `quant` executable as the LaunchAgent. If it is outside your `PATH`,
+use its full path in place of `quant`.
+
+```sh
+quant capture authorize-speech
+```
+
+macOS prompts if it has no decision yet. The command reports the permission
+result for that invocation and exits without opening the vault or recording
+audio. If access was denied, check **System Settings → Privacy & Security →
+Speech Recognition** for the entry macOS used. If access is restricted, ask the
+Mac's administrator. Background transcription checks the current permission
+and reports failures in the transcript status. A saved clip is transcribed once
+when saved, so verify with a newly saved clip after granting permission. A
+configured Whisper model in a Whisper-enabled build uses its own local path
+without Apple Speech permission.
+
 The desktop packaging job signs the staged CLI ad hoc so its signature binds
 the plist. To inspect an expanded development or release ZIP, use the Xcode
 tools on its signed CLI:
@@ -87,12 +106,15 @@ xcrun segedit "$quant" -extract __TEXT __info_plist "$stage/Info.plist"
 plutil -lint "$stage/Info.plist"
 plutil -p "$stage/Info.plist"
 "$quant" --version
+"$quant" capture authorize-speech --help
 rm -r "$stage"
 ```
 
-The artifact checks verify the metadata and signature. Consent and permission
-persistence across updates require testing the installed daemon in a macOS user
-session. See [installed-build acceptance](deployment-plan.md#installed-build-acceptance).
+The artifact checks verify metadata, signature and command discovery. macOS may
+attribute a terminal invocation and a LaunchAgent differently. Validate the
+prompt's attribution, the installed daemon's access and permission persistence
+across signed updates in a clean macOS user session. See
+[installed-build acceptance](deployment-plan.md#installed-build-acceptance).
 
 ## Install and upgrade
 

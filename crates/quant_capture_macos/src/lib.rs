@@ -40,6 +40,8 @@ mod macos;
 pub mod privacy;
 pub mod resample;
 pub mod rewind;
+#[cfg(target_os = "macos")]
+mod speech_permission;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod transcribe;
 pub mod vad;
@@ -59,6 +61,8 @@ use quant_core::DeviceId;
 use quant_core::Sink;
 use quant_core::StreamId;
 pub use rewind::Track;
+#[cfg(target_os = "macos")]
+pub use speech_permission::authorize_speech;
 pub use transcribe::Transcribe;
 pub use transcribe::transcribe;
 
