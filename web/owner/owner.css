@@ -1,0 +1,201 @@
+:root {
+  color-scheme: dark;
+  --night: #0e0c24;
+  --panel: #17143a;
+  --raised: #1e1a4a;
+  --line: #3a3380;
+  --ink: #f4f1ff;
+  --muted: #b4aedd;
+  --violet: #9d90ff;
+  --coral: #ff947a;
+  font-family: "Avenir Next", Avenir, "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: var(--night);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input { font: inherit; }
+p, h1, h2, dl, dd, ul { margin: 0; }
+
+.console {
+  width: min(100% - 3rem, 68rem);
+  margin-inline: auto;
+  padding-bottom: 3rem;
+}
+
+.masthead, .toolbar, .brand, .actions {
+  display: flex;
+  align-items: center;
+}
+
+.masthead {
+  justify-content: space-between;
+  min-height: 5.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  gap: .6rem;
+  font-size: 1.3rem;
+  font-weight: 650;
+}
+
+.local {
+  color: var(--muted);
+  font: 0.78rem ui-monospace, monospace;
+}
+
+.local::before {
+  content: "";
+  display: inline-block;
+  width: .45rem;
+  height: .45rem;
+  margin-inline-end: .6rem;
+  border-radius: 50%;
+  background: var(--violet);
+}
+
+.access {
+  display: grid;
+  grid-template-columns: 1fr minmax(19rem, 26rem);
+  align-items: start;
+  gap: clamp(2rem, 8vw, 7rem);
+  padding-top: clamp(4rem, 12vw, 9rem);
+}
+
+.intro { max-width: 27rem; }
+
+h1 {
+  font-size: clamp(2.6rem, 7vw, 4.8rem);
+  font-weight: 650;
+  line-height: .98;
+  letter-spacing: -.06em;
+}
+
+.intro p {
+  max-width: 26ch;
+  margin-top: 1.6rem;
+  color: var(--muted);
+  font-size: 1.125rem;
+  line-height: 1.55;
+}
+
+.sign-in {
+  display: grid;
+  gap: .8rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  padding: clamp(1rem, 4vw, 2rem);
+}
+
+label { font-weight: 600; }
+
+input, button {
+  min-height: 3rem;
+  border: 1px solid var(--line);
+  border-radius: .7rem;
+  padding: .6rem .9rem;
+  color: var(--ink);
+}
+
+input {
+  width: 100%;
+  background: var(--night);
+}
+
+button {
+  background: var(--raised);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) { border-color: var(--violet); }
+button:disabled { opacity: .65; cursor: wait; }
+
+:focus-visible {
+  outline: 2px solid var(--violet);
+  outline-offset: 3px;
+}
+
+.primary {
+  border-color: transparent;
+  background: #5b4cf5;
+  color: white;
+}
+
+.primary:hover:not(:disabled) { background: #6656fa; }
+
+.notice, .status-message {
+  color: var(--muted);
+  font-size: .9rem;
+  line-height: 1.5;
+}
+
+.boot { margin: 3rem auto; width: min(100% - 3rem, 68rem); color: var(--muted); }
+
+.dashboard { padding-top: clamp(2rem, 7vw, 5rem); }
+.toolbar { justify-content: space-between; flex-wrap: wrap; gap: 1.4rem; }
+.actions { flex-wrap: wrap; gap: .65rem; }
+.overview, .status-message { margin-top: 2rem; }
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.metrics > div, .sources {
+  padding: clamp(1rem, 3vw, 1.6rem);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--panel);
+}
+
+.metrics dt, .metadata dt { color: var(--muted); }
+
+.metrics dd {
+  margin-top: .65rem;
+  font-size: clamp(2rem, 6vw, 3rem);
+  font-variant-numeric: tabular-nums;
+  color: var(--coral);
+  line-height: 1;
+}
+
+.sources { margin-top: 1rem; }
+.sources h2 { font-size: 1.25rem; }
+.sources p { margin-top: .35rem; color: var(--muted); }
+.sources p:empty { display: none; }
+.sources ul { padding: 0; list-style: none; }
+
+.sources li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .4rem 1.5rem;
+  margin-top: .9rem;
+  padding-top: .9rem;
+  border-top: 1px solid var(--line);
+}
+
+.source-count, .metadata dd { font: .85rem/1.5 ui-monospace, monospace; }
+
+.metadata {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 1rem;
+  padding-top: 1.5rem;
+}
+
+.metadata dd { margin-top: .3rem; overflow-wrap: anywhere; }
+
+@media (max-width: 43rem) {
+  .access { grid-template-columns: 1fr; }
+  .intro p { margin-top: 1rem; }
+}
+
+@media (max-width: 24rem) {
+  .console { width: calc(100% - 2rem); }
+  .metrics { gap: .6rem; }
+}

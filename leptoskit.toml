@@ -50,6 +50,23 @@ assets = "assets/app"
 web = "web/app"
 public = "public/app"
 
+[frontends.desktop]
+package = "quant_app"
+render = "csr"
+
+[[frontends.desktop.plugins]]
+name = "quant-macos-info"
+command = "quant-macos-info"
+
+[frontends.owner]
+package = "quant_app"
+render = "csr"
+
+[frontends.owner.inputs]
+web = "web/owner"
+assets = "assets/brand"
+public = "public/owner"
+
 [frontends.landing]
 package = "landing_app"
 server_package = "landing"
@@ -77,7 +94,7 @@ image_label = "deny"
 
 [targets.desktop]
 platform = "macos"
-frontend = "app"
+frontend = "desktop"
 
 [targets.desktop.build]
 client_package = "quant_app"
@@ -100,7 +117,7 @@ frontend = "landing"
 # Local design review only: the guest uses synthetic data and no vault bridge.
 [targets.desktop-preview]
 platform = "macos"
-frontend = "app"
+frontend = "desktop"
 
 [targets.desktop-preview.build]
 backend = false
@@ -111,11 +128,10 @@ features = ["ui-preview"]
 assets = "assets/app"
 
 [targets.desktop-preview.native]
-mode = "menu-bar"
-package_id = "dev.leptoskit.quant"
+package_id = "dev.leptoskit.quant.preview"
 viewport_width = 620.0
 viewport_height = 780.0
-plugins = ["quant", "device-keys"]
+plugins = []
 missing-plugins = "error"
 
 [targets.landing.serve]
@@ -141,12 +157,9 @@ crate = "relay_db"
 migrations = "crates/relay_db/migrations"
 url_env = "DATABASE_URL"
 
-# These destinations belong to this application. Their transports/hosts must
-# be integrated before selection can build a working Quant client.
 [targets.web]
 platform = "web"
-frontend = "app"
-unavailable = "The local owner web gateway is available for development; the product guest still needs to connect to it."
+frontend = "owner"
 
 # The phone collector. Its guest is the same `quant_app` crate with the
 # `android` feature, which swaps the desktop window for the phone's screen.

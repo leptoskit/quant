@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use quant_core::DeviceId;
+use quant_core::paths::write_private;
 use quant_model::phone::CompanionCapability;
 use serde::Deserialize;
 use serde::Serialize;
@@ -81,14 +82,8 @@ impl Saved {
 		if let Some(parent) = path.parent() {
 			std::fs::create_dir_all(parent)?;
 		}
-		let temp = path.with_extension("tmp");
-		std::fs::write(&temp, serde_json::to_vec_pretty(self)?)?;
-		#[cfg(unix)]
-		{
-			use std::os::unix::fs::PermissionsExt;
-			std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
-		}
-		std::fs::rename(temp, path)
+
+		write_private(path, &serde_json::to_vec_pretty(self)?)
 	}
 }
 
@@ -108,6 +103,12 @@ mod tests {
 		changed.collecting = false;
 		changed.usage_until_ms = Some(42);
 		changed.save(&path).unwrap();
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt;
+			let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+			assert_eq!(mode & 0o777, 0o600);
+		}
 		let again = Saved::load(&path).unwrap();
 		assert_eq!(again, changed);
 		assert_eq!(again.device, first.device);

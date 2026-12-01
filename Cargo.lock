@@ -3056,10 +3056,12 @@ dependencies = [
  "jiff-core",
  "jiff-static",
  "jiff-tzdb-platform",
+ "js-sys",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -6175,6 +6177,9 @@ name = "quant_app"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "gloo-net",
+ "jiff",
+ "leptos",
  "leptoskit",
  "leptoskit_bridge",
  "leptoskit_build",
@@ -6195,7 +6200,11 @@ dependencies = [
  "leptoskit_watch",
  "quant_model",
  "reactive_graph",
+ "serde",
  "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+ "zeroize",
 ]
 
 [[package]]
@@ -6276,6 +6285,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -6319,6 +6329,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "uuid",
 ]
@@ -6675,6 +6686,7 @@ dependencies = [
  "quant_crypto",
  "quant_daemon",
  "quant_store",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

@@ -13,6 +13,8 @@ use jiff::Timestamp;
 use quant_api::Paused;
 use quant_capture_macos::CaptureConfig;
 use quant_capture_macos::CaptureHandle;
+#[cfg(target_os = "macos")]
+pub use quant_capture_macos::run_ocr_worker_if_requested;
 use quant_core::DeviceId;
 use quant_core::StreamId;
 use quant_store::StoreError;
@@ -99,24 +101,20 @@ pub fn start(state: &Arc<State>) -> Result<(), StoreError> {
 /// Stop the sources and wait for them to flush. Called at shutdown; the
 /// sources hold the state, so they must be stopped before it can drop.
 pub fn stop(state: &State) {
-	let handle = {
-		let mut inner = state.capture_control.lock();
-		inner.enabled = false;
-		inner.handle.take()
-	};
-	if let Some(handle) = handle {
+	let mut inner = state.capture_control.lock();
+	inner.enabled = false;
+	if let Some(handle) = inner.handle.take() {
 		handle.stop();
 	}
 }
 
 /// Pause capture, for `until` or until resumed.
 pub fn pause(state: &State, until: Option<Timestamp>) {
-	let handle = {
-		let mut inner = state.capture_control.lock();
-		inner.paused = Some(until.map_or(Paused::UntilResumed, Paused::Until));
-		inner.handle.take()
-	};
-	if let Some(handle) = handle {
+	// Serialize with resume so the old sources and their worker have
+	// exited before a second capture session can start.
+	let mut inner = state.capture_control.lock();
+	inner.paused = Some(until.map_or(Paused::UntilResumed, Paused::Until));
+	if let Some(handle) = inner.handle.take() {
 		handle.stop();
 	}
 	for source in quant_capture_macos::SOURCES {
