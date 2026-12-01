@@ -60,8 +60,9 @@ pub struct AgentSetup {
 	pub agent: AgentIdentity,
 	/// Scopes to ask for when the profile has not paired yet.
 	pub scopes: Vec<String>,
-	/// Where the paired identity is stored, so the client id survives
-	/// restarts.
+	/// Where the caller opened the profile with
+	/// [`quant_client::Identity::load_or_create`]. Pairing stores the
+	/// assigned client id here so it survives restarts.
 	pub identity_path: Option<PathBuf>,
 }
 
