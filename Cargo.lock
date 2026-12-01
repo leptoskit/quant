@@ -6246,6 +6246,7 @@ dependencies = [
  "qrcode",
  "quant_access",
  "quant_api",
+ "quant_capture_macos",
  "quant_client",
  "quant_core",
  "quant_crypto",
