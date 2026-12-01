@@ -36,5 +36,8 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+quant_capture_macos = { workspace = true }
+
 [lints]
 workspace = true

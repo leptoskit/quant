@@ -254,7 +254,8 @@ enum Command {
 		#[command(subcommand)]
 		action: hardware::StreamAction,
 	},
-	/// Choose what this machine captures, or pause it.
+	/// Manage capture settings, pausing, and macOS Speech Recognition
+	/// permission.
 	Capture {
 		#[command(subcommand)]
 		action: capture::CaptureAction,
@@ -688,15 +689,24 @@ fn main() -> Result<()> {
 #[tokio::main]
 async fn run_cli() -> Result<()> {
 	let cli = Cli::parse();
+	let local_speech_permission = matches!(
+		cli.command,
+		Command::Capture {
+			action: capture::CaptureAction::AuthorizeSpeech,
+		}
+	);
 	let paths = VaultPaths::new(cli.vault.clone().unwrap_or_else(VaultPaths::default_root));
 	let endpoint = match &cli.addr {
-		Some(addr) => Endpoint::parse(addr).map_err(anyhow::Error::msg)?,
-		None => Endpoint::Unix(paths.socket()),
+		Some(addr) if !local_speech_permission => {
+			Endpoint::parse(addr).map_err(anyhow::Error::msg)?
+		}
+		_ => Endpoint::Unix(paths.socket()),
 	};
-	let connects = !matches!(
-		cli.command,
-		Command::Init { .. } | Command::Daemon(_) | Command::Service { .. }
-	);
+	let connects = !local_speech_permission
+		&& !matches!(
+			cli.command,
+			Command::Init { .. } | Command::Daemon(_) | Command::Service { .. }
+		);
 	if connects && matches!(endpoint, Endpoint::Unix(_)) {
 		paths.secure_socket_dir()?;
 	}

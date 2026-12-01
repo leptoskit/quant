@@ -225,6 +225,10 @@ fn macos(paths: &VaultPaths, action: &Action, exe: &Path) -> Result<()> {
 				"macOS will ask for Screen Recording permission for {}.",
 				exe.display()
 			);
+			println!(
+				"For Apple Speech transcription, run `quant capture authorize-speech` in a \
+				 terminal using the installed executable above."
+			);
 		}
 		Action::Uninstall => {
 			let _ = Command::new("launchctl")
