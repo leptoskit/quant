@@ -15,8 +15,8 @@ resources and release artifacts remain destinations of this one application.
 | `landing` | SSR server and browser bundle; `deploy/landing/` | Staging, then public website. No vault credentials or database. |
 | `relay` | Relay server image; `deploy/relay/` | Staging, then an invite-gated pilot on one persistent instance. |
 | `desktop` | Signed macOS app plus the `quant` CLI/daemon | Local install, owner pilot, then signed public distribution after packaging gates pass. |
-| `desktop-preview` | Local UI with explicitly labelled, synthetic sample data | Design review and screenshots only; never distribute as the product. |
-| `web` | Product browser frontend | Blocked by `targets.web.unavailable` until the guest uses the local owner gateway and passes the web gate in section 10. |
+| `desktop-preview` | Quant Preview macOS app (`dev.leptoskit.quant.preview`) with labelled synthetic data and no vault service or Touch ID plugin | Local design review and screenshots only. See the [preview guide](ui-preview.md). |
+| `web` | Product browser frontend and local owner gateway | Loopback development builds. Distribution follows the web gate in section 10. |
 | `android` | Debug APK of the phone app (collector incl. Health Connect, BLE, watch sync; optional Vault/Ask companion) | Development builds on the owner's own phone only ([guide](phone.md)). No release until the Android gates in section 10 pass. |
 | `ios` | Unsigned device build of the phone app (collector incl. HealthKit, BLE, WatchConnectivity; optional Vault/Ask companion) | Development builds in the simulator or on the owner's own iPhone only ([guide](phone.md)). No release until the iOS gates in section 10 pass. |
 | `wearos` | Debug Wear OS 3+ watch APK (`platforms/wearos`, incl. Pixel Watch & Samsung Galaxy Watch; built in CI) | Development builds only ([wearables guide](wearables.md)). No release until watch hardware, battery, thermal, and store gates in section 10 pass. |
@@ -50,7 +50,7 @@ claims are already present. Each affects only the destinations listed.
 | Desktop | Produce a distribution signature. The SDK build currently applies an ad-hoc signature; `--release` alone is insufficient. | Developer ID signature, required entitlements, notarization and Gatekeeper checks. |
 | Desktop | Verify capture consent for the executable that actually requests access. | Required purpose strings, permission denial/revocation tests, and approved capture from an installed build. The menu-bar host's current plist alone does not prove this. |
 | Desktop | Synchronize package/app versions and architecture support. | Workspace/config version, plist version/build number, CLI version and native architecture recorded together. |
-| Web/mobile | Complete the product web target (the only target marked `unavailable` in `leptoskit.toml`) and measure the mobile and watch development builds. `android`, `ios`, `wearos`, `watchos`, `harmonyos` and `harmonyos-watch` are selectable so that development builds can be made; none of them is released. | A working target plus the acceptance evidence in section 10; removing `unavailable` alone does not qualify, and a selectable target building does not either. |
+| Web/mobile | Verify the owner console and measure the mobile and watch development builds. `web`, `android`, `ios`, `wearos`, `watchos`, `harmonyos` and `harmonyos-watch` are selectable for development builds. | Acceptance evidence for the exact candidate in section 10. |
 | Android and Wear OS | Confirm the SDK pin includes the foreground-service fix in https://github.com/leptoskit/leptoskit/pull/1027, which the pinned SDK already has. Before that fix, the Android app crashed about a second after launch on Android 14 and later because the SDK's background plugin restarted its foreground service without a service type (`InvalidForegroundServiceTypeException`), reproduced on Android 14 and Android 16 phones. | Before any Android or Wear OS build is handed to anyone, the app is seen to stay running on an Android 14 or later device with its collecting notification showing. |
 
 Do not label a target production-ready while its prerequisites remain open.
@@ -164,7 +164,9 @@ job is not mandatory. Record which checks ran and where. An authorized
 is not a passing check, and a documentation-only change does not need a full
 native rebuild.
 
-The shipping-target commands are:
+Run the shipping-target commands below. On macOS, add the repository's build
+hook to `PATH` with `export PATH="$PWD/platforms/macos:$PATH"` before invoking
+Leptoskit directly.
 
 ```sh
 leptoskit --app-target landing lint --no-clippy --deny-warnings
@@ -215,9 +217,18 @@ The landing container has no persistent data mount. Keep `.dockerignore`
 exclusions for vaults, databases, local environments and build artifacts.
 
 The macOS artifact comes from `.leptoskit/macos/App.app`; the CLI/daemon comes
-from the candidate's native Cargo build. Copy them into a versioned packaging
-directory before signing. Preserve the final signed package and its checksums;
-the build directory is not a distribution channel.
+from the candidate's native Cargo build. The preview build uses the same output
+path. The desktop build helper puts the repository's metadata hook on `PATH`
+and selects the named SDK target. The SDK runs the hook before signing and
+seals the generated plist in the bundle.
+
+Run `scripts/check-macos-bundles.sh --release` to build and verify both signed
+variants and their native registrations. It leaves the product app in the
+output path. Before staging the desktop artifact, verify that
+`Contents/Info.plist` gives it the identifier `dev.leptoskit.quant`, the name
+and display name `Quant`, and the Boolean `LSUIElement=true`. Copy the app and
+CLI into a versioned packaging directory before signing. Preserve the final
+signed package and its checksums. The build directory is for local builds.
 
 ## 6. Deploy and verify the landing site
 
@@ -401,6 +412,16 @@ architectures whose final packages were tested.
 - Capture consent, denial, revocation, pause/resume, screen lock, sleep/wake
   and offline recovery behave correctly. Test microphone/screen permissions
   on the actual installed executable identities.
+- Screen OCR runs on demand in an internal mode of the signed `quant`
+  executable. A fresh Vision worker has up to 15 seconds for Fast or 120
+  seconds for Accurate to allow for model compilation. Once warmed up,
+  OCR has a five-second deadline. When a Vision error supports fallback,
+  Accurate and Fast share the same deadline.
+  A timeout or frame larger than the 64 MiB OCR input limit leaves text
+  absent and still stores metadata and any enabled JPEG. Pause and
+  shutdown cancel OCR and reap the worker during warmup too. Verify both
+  OCR modes with a synthetic frame and check pause/resume on the
+  installed daemon.
 - A previous-version vault upgrades without losing records, media, grants,
   client identities or audit continuity. Uninstall preserves owner data unless
   deletion is separately requested through the existing owner-controlled path.
@@ -506,11 +527,9 @@ reconnect, or sustained resource growth beyond the measured release budget.
 
 ## 10. Gates for future product web and mobile releases
 
-Do not deploy unreleased web or mobile targets. Only `web` is marked
-`unavailable` in `leptoskit.toml`; `android`, `ios`, `wearos`, `watchos`,
-`harmonyos` and `harmonyos-watch` are selectable so that development builds can
-be made, which is not a release, and none of them has the device evidence below.
-A first release of each platform requires:
+Do not deploy unreleased web or mobile targets. The owner console is for
+loopback development. Mobile development builds still need the device
+evidence below. A first release of each platform requires:
 
 | Platform | Required implementation and acceptance |
 | --- | --- |
@@ -547,16 +566,105 @@ device classes, migration behavior and a recovery strategy; mobile storefronts
 may require a replacement release rather than an immediate downgrade. Verify
 current platform/store requirements when that release is implemented.
 
-### Local product web gateway
+### HarmonyOS development HAPs
 
-Run `quant daemon` on the owner's machine, then run the gateway from a second
-terminal under the same account.
+Configure DevEco debug signing for the device. The helper uses `unzip`, `jq`,
+Java, `hdc`, and DevEco's `hap-sign-tool.jar`. Set `HAP_SIGN_TOOL_JAR` to the
+installed verifier's path or set `DEVECO_SDK_HOME` if the JAR is at
+`default/openharmony/toolchains/lib/hap-sign-tool.jar` under that SDK.
 
 ```sh
-cargo run --locked -p quant_web_server
+scripts/harmonyos-device.sh run  # harmonyos-watch by default
+QUANT_HARMONYOS_TARGET=harmonyos scripts/harmonyos-device.sh run
+QUANT_HARMONYOS_TARGET=harmonyos scripts/harmonyos-device.sh install /path/to/phone-tablet.hap
 ```
 
-Use the same `--vault` argument on both commands for a custom vault. The
+The pinned Leptoskit CLI assembles `entry@default` under `platforms/harmonyos`
+for both targets. `run` sets aside any previous signed output and requires a new
+`entry/build/default/outputs/default/entry-default-signed.hap` from its build.
+If the build or package verification fails, the helper restores the previous
+file.
+Both `run` and `install HAP` check the packaged `module.json` for the Quant
+entry module and the selected device types (`wearable` or `phone` and
+`tablet`) and require the official verifier to accept the signature before
+sending that copy to `hdc`. Explicit paths can be absolute or relative to
+the repository root. Set `QUANT_HDC_TARGET` to select a device.
+
+The helper serializes builds in each checkout. If a killed process leaves
+`.leptoskit/harmonyos-device.lock`, confirm no build is running. Move any
+`previous.hap` inside the lock directory to a separate path, then remove the
+empty lock directory. Run separate DevEco or Leptoskit builds sequentially
+in that checkout.
+
+Run `sh scripts/test-harmonyos-device.sh` to exercise package selection and
+installation gating with synthetic HAPs and a recording `hdc` mock.
+For release evidence, retain the SHA-256 and verifier result for a genuine
+signed HAP from each target, along with installation and launch results
+from the corresponding hardware.
+
+### Local product web gateway
+
+Use the CLI from the SDK revision pinned in `Cargo.toml` to build the
+product guest, then serve it on the owner's gateway while `quant daemon`
+is running.
+
+```sh
+leptoskit --app-target web build --release
+cargo run --locked -p quant_web_server -- --assets dist/web
+```
+
+Open `http://127.0.0.1:7718`. Use the vault passphrase to see current daemon
+status, capture sources and counts, and agent approvals and grants. Sign out
+to revoke the browser handle at the gateway. Reloading or leaving the page
+discards access in that document. After expiration or revocation, sign in
+again. If status becomes unavailable, restore the local connection and use
+**Refresh status**. After a throttled sign-in, wait for the daemon backoff
+before trying again.
+
+The gateway serves only the entry document, its stylesheet and bootstrap,
+the Quant mark, and the JS/Wasm package files. Keep the build directory and
+vault directory separate. The build files and their directories must be owned
+by the gateway user or root, with no group or other write access. Root-owned
+sticky directories such as `/tmp` can be ancestors of a private build. A
+configured path can follow a trusted directory symlink, including macOS system
+aliases. Inside the build, the served paths use real directories and regular
+files with a single link. On macOS, ACL grants may allow read and search
+access. Restart the gateway to load a new build.
+
+To verify web and landing isolation, build both targets and start the landing
+server on a separate loopback port.
+
+```sh
+leptoskit --app-target landing build --release
+leptoskit --app-target web build --release
+LEPTOS_ENV=PROD LEPTOS_SITE_ADDR=127.0.0.1:4202 LEPTOS_OUTPUT_NAME=landing_app \
+  LEPTOS_SITE_ROOT="$PWD/dist/landing" target/release/landing
+```
+
+In another terminal with Node.js 24, check that landing is ready and run the
+owner console test in Chromium and WebKit. Each run starts the gateway and a
+real daemon with a disposable vault.
+
+```sh
+curl --fail --show-error --silent http://127.0.0.1:4202/readyz
+npm ci
+npx playwright install --with-deps chromium webkit --only-shell
+QUANT_LANDING_URL=http://127.0.0.1:4202 \
+  cargo test --locked -p quant_web_server --test browser -- --ignored --nocapture
+QUANT_LANDING_URL=http://127.0.0.1:4202 QUANT_WEB_BROWSER=webkit \
+  cargo test --locked -p quant_web_server --test browser -- --ignored --nocapture
+```
+
+The test compares on-screen status with the fixture daemon and exercises
+throttling, offline recovery, expiry, logout revocation, reload, and route
+isolation. Chromium writes screenshots to `test-results/` and WebKit writes
+them to `test-results/webkit/`. The landing CI job uploads both directories
+and the landing server log in the `landing-browser-results` artifact.
+
+#### Owner API
+
+Run the daemon and gateway under the same account. Use the same `--vault`
+argument on both commands for a custom vault. The
 gateway connects over the vault's private Unix socket. Its socket directory
 must be owned by the current user, deny access to group and other users, and
 have a real directory as the final path component. The gateway listens at
@@ -564,13 +672,12 @@ have a real directory as the final path component. The gateway listens at
 accepted origin. Keep this HTTP listener on the trusted owner's machine,
 without reverse proxies or port forwarding.
 
-Serve the future guest and its assets on this listener. Use relative URLs
-with `credentials: "omit"` and `X-Quant-Web: 1` on every API request.
-The browser supplies the exact `Origin` on both POST requests. Keep the
-passphrase in the login form and request body, then clear it after submission.
-Keep the session handle only in page memory. Clear it on successful logout or
-a `401` from status or logout. Keep credentials out of browser storage, URLs,
-cookies, and logs.
+The guest uses relative URLs, `credentials: "omit"`, and `X-Quant-Web: 1` on
+every API request. The browser supplies the exact `Origin` on both POST
+requests. The guest clears the passphrase field on submission and keeps the
+session handle in page memory for authenticated status and logout requests.
+It discards the handle when the page is left, the session ends, or the owner
+signs out. Keep credentials out of browser storage, URLs, cookies, and logs.
 
 | Route | Request and response |
 | --- | --- |
@@ -583,9 +690,9 @@ credential server-side. A fresh login replaces the session, and either
 process restarting invalidates browser access. The daemon's 15-minute expiry
 applies. Responses use `Cache-Control: no-store`.
 
-Run `cargo test --locked -p quant_web_server` to exercise the listener with a
-synthetic vault. Guest integration and browser verification are still release
-gates. Any future network listener needs HTTPS.
+Omit `--assets` to run the API alone. Run `cargo test --locked -p quant_web_server`
+to exercise the listener with a disposable vault. Use the browser checks above
+to verify an integrated candidate. Any future network listener needs HTTPS.
 
 ### Phone, Vault, and Ask pilot verification and recovery
 

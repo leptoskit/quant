@@ -129,6 +129,9 @@ jobs:
         if: matrix.target == 'ios'
         # Both simulator architectures: the CLI picks one from the runner.
         run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+      - name: Add the macOS bundle metadata generator
+        if: matrix.target == 'desktop'
+        run: echo "$GITHUB_WORKSPACE/platforms/macos" >> "$GITHUB_PATH"
       - name: Build
         if: matrix.target != 'ios'
         run: leptoskit --app-target ${{ matrix.target }} ${{ matrix.build }}
@@ -144,6 +147,9 @@ jobs:
           test -s "$QUANT_WEAR_STATUS_FIXTURES/paused"
           cd platforms/wearos
           ./gradlew :app:testDebugUnitTest --tests '*.WatchStatusTest'
+      - name: Build the owner browser guest
+        if: matrix.target == 'landing'
+        run: leptoskit --app-target web build --release
       - name: Build and verify the iOS device app
         if: matrix.target == 'ios'
         run: scripts/build-ios.sh device
@@ -263,14 +269,15 @@ jobs:
         if: matrix.target == 'landing'
         run: |
           npm ci
-          npx playwright install --with-deps chromium --only-shell
-      - name: Hydrated browser regression checks
+          npx playwright install --with-deps chromium webkit --only-shell
+      - name: Landing and owner browser regression checks
         if: matrix.target == 'landing'
         env:
           LEPTOS_ENV: PROD
           LEPTOS_SITE_ADDR: 127.0.0.1:4202
           LEPTOS_OUTPUT_NAME: landing_app
           LEPTOS_SITE_ROOT: ${{ github.workspace }}/dist/landing
+          QUANT_LANDING_URL: http://127.0.0.1:4202
         run: |
           set -euo pipefail
           mkdir -p test-results
@@ -286,6 +293,8 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:4202/readyz > /dev/null
           npm run test:browser
+          cargo test --locked -p quant_web_server --test browser -- --ignored --nocapture
+          QUANT_WEB_BROWSER=webkit cargo test --locked -p quant_web_server --test browser -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         if: always() && matrix.target == 'landing'
         with:
