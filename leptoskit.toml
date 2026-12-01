@@ -50,6 +50,14 @@ assets = "assets/app"
 web = "web/app"
 public = "public/app"
 
+[frontends.desktop]
+package = "quant_app"
+render = "csr"
+
+[[frontends.desktop.plugins]]
+name = "quant-macos-info"
+command = "quant-macos-info"
+
 [frontends.owner]
 package = "quant_app"
 render = "csr"
@@ -86,7 +94,7 @@ image_label = "deny"
 
 [targets.desktop]
 platform = "macos"
-frontend = "app"
+frontend = "desktop"
 
 [targets.desktop.build]
 client_package = "quant_app"
@@ -109,7 +117,7 @@ frontend = "landing"
 # Local design review only: the guest uses synthetic data and no vault bridge.
 [targets.desktop-preview]
 platform = "macos"
-frontend = "app"
+frontend = "desktop"
 
 [targets.desktop-preview.build]
 backend = false
@@ -120,11 +128,10 @@ features = ["ui-preview"]
 assets = "assets/app"
 
 [targets.desktop-preview.native]
-mode = "menu-bar"
-package_id = "dev.leptoskit.quant"
+package_id = "dev.leptoskit.quant.preview"
 viewport_width = 620.0
 viewport_height = 780.0
-plugins = ["quant", "device-keys"]
+plugins = []
 missing-plugins = "error"
 
 [targets.landing.serve]

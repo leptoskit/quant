@@ -129,6 +129,9 @@ jobs:
         if: matrix.target == 'ios'
         # Both simulator architectures: the CLI picks one from the runner.
         run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+      - name: Add the macOS bundle metadata generator
+        if: matrix.target == 'desktop'
+        run: echo "$GITHUB_WORKSPACE/platforms/macos" >> "$GITHUB_PATH"
       - name: Build
         if: matrix.target != 'ios'
         run: leptoskit --app-target ${{ matrix.target }} ${{ matrix.build }}

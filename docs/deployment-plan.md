@@ -15,7 +15,7 @@ resources and release artifacts remain destinations of this one application.
 | `landing` | SSR server and browser bundle; `deploy/landing/` | Staging, then public website. No vault credentials or database. |
 | `relay` | Relay server image; `deploy/relay/` | Staging, then an invite-gated pilot on one persistent instance. |
 | `desktop` | Signed macOS app plus the `quant` CLI/daemon | Local install, owner pilot, then signed public distribution after packaging gates pass. |
-| `desktop-preview` | Local UI with explicitly labelled, synthetic sample data | Design review and screenshots only; never distribute as the product. |
+| `desktop-preview` | Quant Preview macOS app (`dev.leptoskit.quant.preview`) with labelled synthetic data and no vault service or Touch ID plugin | Local design review and screenshots only. See the [preview guide](ui-preview.md). |
 | `web` | Product browser frontend and local owner gateway | Loopback development builds. Distribution follows the web gate in section 10. |
 | `android` | Debug APK of the phone app (collector incl. Health Connect, BLE, watch sync; optional Vault/Ask companion) | Development builds on the owner's own phone only ([guide](phone.md)). No release until the Android gates in section 10 pass. |
 | `ios` | Unsigned device build of the phone app (collector incl. HealthKit, BLE, WatchConnectivity; optional Vault/Ask companion) | Development builds in the simulator or on the owner's own iPhone only ([guide](phone.md)). No release until the iOS gates in section 10 pass. |
@@ -51,7 +51,7 @@ claims are already present. Each affects only the destinations listed.
 | Desktop | Verify capture consent for the executable that actually requests access. | Required purpose strings, permission denial/revocation tests, and approved capture from an installed build. The menu-bar host's current plist alone does not prove this. |
 | Desktop | Synchronize package/app versions and architecture support. | Workspace/config version, plist version/build number, CLI version and native architecture recorded together. |
 | Web/mobile | Verify the owner console and measure the mobile and watch development builds. `web`, `android`, `ios`, `wearos`, `watchos`, `harmonyos` and `harmonyos-watch` are selectable for development builds. | Acceptance evidence for the exact candidate in section 10. |
-| Android and Wear OS | Advance the SDK pin past the foreground-service crash fixed in https://github.com/leptoskit/leptoskit/pull/1027. With the SDK pinned before that fix, the Android app crashes about a second after launch on Android 14 and later because the SDK's background plugin restarts its foreground service without a service type (`InvalidForegroundServiceTypeException`), reproduced on Android 14 and Android 16 phones. | Before any Android or Wear OS build is handed to anyone, the SDK pin includes that fix and the app is seen to stay running on an Android 14 or later device with its collecting notification showing. |
+| Android and Wear OS | Confirm the SDK pin includes the foreground-service fix in https://github.com/leptoskit/leptoskit/pull/1027, which the pinned SDK already has. Before that fix, the Android app crashed about a second after launch on Android 14 and later because the SDK's background plugin restarted its foreground service without a service type (`InvalidForegroundServiceTypeException`), reproduced on Android 14 and Android 16 phones. | Before any Android or Wear OS build is handed to anyone, the app is seen to stay running on an Android 14 or later device with its collecting notification showing. |
 
 Do not label a target production-ready while its prerequisites remain open.
 A website release does not imply the desktop or mobile collectors are ready.
@@ -164,7 +164,9 @@ job is not mandatory. Record which checks ran and where. An authorized
 is not a passing check, and a documentation-only change does not need a full
 native rebuild.
 
-The shipping-target commands are:
+Run the shipping-target commands below. On macOS, add the repository's build
+hook to `PATH` with `export PATH="$PWD/platforms/macos:$PATH"` before invoking
+Leptoskit directly.
 
 ```sh
 leptoskit --app-target landing lint --no-clippy --deny-warnings
@@ -215,9 +217,18 @@ The landing container has no persistent data mount. Keep `.dockerignore`
 exclusions for vaults, databases, local environments and build artifacts.
 
 The macOS artifact comes from `.leptoskit/macos/App.app`; the CLI/daemon comes
-from the candidate's native Cargo build. Copy them into a versioned packaging
-directory before signing. Preserve the final signed package and its checksums;
-the build directory is not a distribution channel.
+from the candidate's native Cargo build. The preview build uses the same output
+path. The desktop build helper puts the repository's metadata hook on `PATH`
+and selects the named SDK target. The SDK runs the hook before signing and
+seals the generated plist in the bundle.
+
+Run `scripts/check-macos-bundles.sh --release` to build and verify both signed
+variants and their native registrations. It leaves the product app in the
+output path. Before staging the desktop artifact, verify that
+`Contents/Info.plist` gives it the identifier `dev.leptoskit.quant`, the name
+and display name `Quant`, and the Boolean `LSUIElement=true`. Copy the app and
+CLI into a versioned packaging directory before signing. Preserve the final
+signed package and its checksums. The build directory is for local builds.
 
 ## 6. Deploy and verify the landing site
 

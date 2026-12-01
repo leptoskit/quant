@@ -53,6 +53,7 @@ pub async fn follow(state: State) {
 #[cfg(all(target_arch = "wasm32", feature = "native"))]
 #[allow(unsafe_code, reason = "the runtime calls these exported C names")]
 mod entry {
+	#[cfg(any(feature = "phone", not(feature = "ui-preview")))]
 	use std::sync::Arc;
 
 	/// Mounts the screen and starts following the service.
@@ -106,7 +107,7 @@ mod entry {
 	}
 
 	/// The desktop window.
-	#[cfg(not(feature = "phone"))]
+	#[cfg(all(not(feature = "phone"), not(feature = "ui-preview")))]
 	fn desktop() {
 		use std::sync::atomic::AtomicU64;
 		use std::sync::atomic::Ordering;
@@ -117,7 +118,6 @@ mod entry {
 
 		use super::State;
 		use super::bridge;
-		#[cfg(not(feature = "ui-preview"))]
 		use super::follow;
 		use super::ui;
 
@@ -146,15 +146,16 @@ mod entry {
 		state.problem = problem;
 		state.phone = phone;
 		state.set_phone_generation(phone_generation);
-		#[cfg(not(feature = "ui-preview"))]
-		{
-			leptoskit::guest::spawn(follow(state.clone()));
-			#[cfg(feature = "macos")]
-			leptoskit::guest::spawn(ui::touch_id::check(state.clone()));
-		}
-		#[cfg(feature = "ui-preview")]
-		let state = super::preview::state();
+		leptoskit::guest::spawn(follow(state.clone()));
+		#[cfg(feature = "macos")]
+		leptoskit::guest::spawn(ui::touch_id::check(state.clone()));
 		leptoskit::guest::mount(move || ui::Screen(state.clone()));
+	}
+
+	#[cfg(all(not(feature = "phone"), feature = "ui-preview"))]
+	fn desktop() {
+		let state = super::preview::state();
+		leptoskit::guest::mount(move || super::ui::Screen(state.clone()));
 	}
 
 	/// Forwards platform-neutral events to the tree's handlers.

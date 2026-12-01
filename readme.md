@@ -280,7 +280,7 @@ From the repository root:
 
 ```sh
 leptoskit targets
-leptoskit --app-target desktop build --release
+scripts/build-macos.sh desktop --release
 leptoskit --app-target landing dev
 leptoskit --app-target relay build --release
 leptoskit --app-target web build --release
