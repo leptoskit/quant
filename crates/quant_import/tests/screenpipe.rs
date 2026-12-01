@@ -28,6 +28,11 @@ use rusqlite::Connection;
 const PASS: &str = "correct horse battery staple";
 /// Frames sit at second 1000 and on, comfortably inside every range below.
 const BASE: i64 = 1_700_000_000;
+const RESUME_APP: &str = "Synthetic Ledger";
+const RESUME_TITLE: &str = "Synthetic Payroll";
+const RESUME_URL: &str = "https://example.test/synthetic-ledger";
+const RESUME_OCR: &str = "synthetic salary figures";
+const NEW_OCR: &str = "synthetic revised figures";
 
 /// Which Screenpipe schema to build.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -151,6 +156,7 @@ fn build_db(dir: &Path, variant: Variant) -> PathBuf {
 /// outlives this in the test that created it.
 struct Harness {
 	state: Arc<State>,
+	client: Client,
 	importer: Importer,
 	state_dir: PathBuf,
 }
@@ -196,12 +202,107 @@ async fn start(dir: &tempfile::TempDir, scopes: &[&str]) -> Harness {
 		.await
 		.unwrap();
 	let state_dir = dir.path().join("state");
-	let importer = Importer::new(client, &state_dir).await.unwrap();
+	let importer = Importer::new(client.clone(), &state_dir).await.unwrap();
 	Harness {
 		state,
+		client,
 		importer,
 		state_dir,
 	}
+}
+
+/// The last URL comes from a frame between the opening and closing frames.
+fn resume_db(dir: &Path) -> PathBuf {
+	let db = build_db(dir, Variant::Full);
+	let conn = Connection::open(&db).unwrap();
+	conn.execute_batch("DELETE FROM frames; DELETE FROM ocr_text;")
+		.unwrap();
+	resume_frame(&conn, 1, 0, None, RESUME_OCR);
+	resume_frame(&conn, 2, 2, Some(RESUME_URL), RESUME_OCR);
+	resume_frame(&conn, 3, 4, None, RESUME_OCR);
+	db
+}
+
+fn resume_frame(conn: &Connection, id: i64, second: i64, url: Option<&str>, text: &str) {
+	conn.execute(
+		"INSERT INTO frames VALUES (?1, ?2, ?3, ?4, ?5, 1)",
+		rusqlite::params![id, BASE + second, RESUME_APP, RESUME_TITLE, url],
+	)
+	.unwrap();
+	conn.execute(
+		"INSERT INTO ocr_text (frame_id, text) VALUES (?1, ?2)",
+		rusqlite::params![id, text],
+	)
+	.unwrap();
+}
+
+/// Stop a follow run after its first atomic write, before the next poll.
+async fn follow_once(harness: &Harness, db: &Path, expected_mark: Timestamp) -> PathBuf {
+	let mut importer = Importer::new(harness.client.clone(), &harness.state_dir)
+		.await
+		.unwrap();
+	let mut follow = options(db);
+	follow.follow = true;
+	let dir = harness.state_dir.join("import");
+	let wait = async {
+		loop {
+			if let Ok(entries) = std::fs::read_dir(&dir) {
+				for entry in entries {
+					let path = entry.unwrap().path();
+					if path.extension().is_none_or(|extension| extension != "json") {
+						continue;
+					}
+					let checkpoint = std::fs::read_to_string(&path).unwrap();
+					if checkpoint.contains(&expected_mark.to_string()) {
+						return path;
+					}
+				}
+			}
+			tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+		}
+	};
+	tokio::select! {
+		result = importer.screenpipe(follow) => panic!("follow ended early: {result:?}"),
+		path = tokio::time::timeout(std::time::Duration::from_secs(5), wait) => path.unwrap(),
+	}
+}
+
+fn assert_private_checkpoints(file: &Path) {
+	for entry in std::fs::read_dir(file.parent().unwrap()).unwrap() {
+		let path = entry.unwrap().path();
+		assert_eq!(path, file);
+		let raw = std::fs::read_to_string(&path).unwrap();
+		for secret in [RESUME_APP, RESUME_TITLE, RESUME_URL, RESUME_OCR, NEW_OCR] {
+			assert!(!raw.contains(secret), "checkpoint exposed {secret}");
+		}
+		let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+		assert!(json["v2"]["frames"].is_string());
+		assert!(json["v2"]["audio"].is_string());
+		assert!(json["v2"]["last_ocr"].is_array());
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt as _;
+			assert_eq!(
+				std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+				0o600
+			);
+		}
+	}
+}
+
+fn assert_resumed_span(harness: &Harness, end: Timestamp) {
+	let spans = records(harness, "apps.focus");
+	assert_eq!(spans.len(), 1);
+	let span = &spans[0];
+	assert_eq!(
+		span.id,
+		quant_import::derived_id("screenpipe", "frame-span:1", at(0), "apps.focus")
+	);
+	assert_eq!(span.start, at(0));
+	assert_eq!(span.end, Some(end));
+	assert_eq!(span.data["app"], RESUME_APP);
+	assert_eq!(span.data["title"], RESUME_TITLE);
+	assert_eq!(span.data["url"], RESUME_URL);
 }
 
 fn records(harness: &Harness, stream: &str) -> Vec<Record> {
@@ -388,14 +489,150 @@ async fn dry_runs_write_nothing_and_leave_no_watermark() {
 }
 
 #[tokio::test]
-async fn a_missing_database_names_the_path() {
+async fn a_missing_database_error_omits_the_private_path() {
 	let dir = tempfile::tempdir().unwrap();
 	let mut harness = start(&dir, &["apps", "screen", "audio"]).await;
-	let mut bad = options(&dir.path().join("nope.sqlite"));
-	bad.db = Some(dir.path().join("nope.sqlite"));
+	let bad = options(&dir.path().join("synthetic-private-path.sqlite"));
 	let error = harness.importer.screenpipe(bad).await.unwrap_err();
+	assert_eq!(error.to_string(), "the Screenpipe database is missing");
+}
+
+#[tokio::test]
+async fn follow_restarts_without_plaintext_and_a_plain_run_closes_the_span() {
+	let dir = tempfile::tempdir().unwrap();
+	let db = resume_db(dir.path());
+	let mut harness = start(&dir, &["apps", "screen", "audio"]).await;
+	let file = follow_once(&harness, &db, at(4)).await;
+	assert_private_checkpoints(&file);
+	let state: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+	assert_eq!(state["v2"]["open"]["first"]["id"], 1);
+	assert_eq!(state["v2"]["open"]["last"]["id"], 3);
+	assert_eq!(state["v2"]["open"]["url"]["id"], 2);
+	assert!(records(&harness, "apps.focus").is_empty());
+	assert_eq!(records(&harness, "screen.frame").len(), 1);
+
+	let conn = Connection::open(&db).unwrap();
+	resume_frame(&conn, 4, 6, None, RESUME_OCR);
+	resume_frame(&conn, 5, 8, None, NEW_OCR);
+	assert_eq!(follow_once(&harness, &db, at(8)).await, file);
+	assert_private_checkpoints(&file);
+	assert!(records(&harness, "apps.focus").is_empty());
+	let ocr = records(&harness, "screen.frame");
+	assert_eq!(ocr.len(), 2);
+	let newest = ocr.iter().find(|record| record.start == at(8)).unwrap();
+	assert_eq!(newest.text.as_deref(), Some(NEW_OCR));
+
+	let checkpoint = std::fs::read(&file).unwrap();
+	let mut dry = options(&db);
+	dry.dry_run = true;
+	let report = harness.importer.screenpipe(dry).await.unwrap();
+	assert_eq!(report.counts["apps.focus"], 1);
+	assert_eq!(std::fs::read(&file).unwrap(), checkpoint);
+	assert!(records(&harness, "apps.focus").is_empty());
+
+	let closed = harness.importer.screenpipe(options(&db)).await.unwrap();
+	assert_eq!(closed.stored, 1);
+	assert_resumed_span(&harness, at(9));
+	assert_private_checkpoints(&file);
 	assert!(
-		error.to_string().contains("no Screenpipe database"),
-		"{error}"
+		harness
+			.importer
+			.screenpipe(options(&db))
+			.await
+			.unwrap()
+			.counts
+			.is_empty()
 	);
+}
+
+#[tokio::test]
+async fn legacy_checkpoint_migrates_open_span_and_dedup_state() {
+	let dir = tempfile::tempdir().unwrap();
+	let db = resume_db(dir.path());
+	let mut harness = start(&dir, &["apps", "screen", "audio"]).await;
+	let file = follow_once(&harness, &db, at(4)).await;
+	let legacy = serde_json::json!({
+		"marks": { "frames": at(4), "audio": at(2000) },
+		"follow": true,
+		"open": { "app": RESUME_APP, "window": RESUME_TITLE, "first_id": 1,
+			"start": at(0), "last": at(4), "url": RESUME_URL },
+		"last_text": [RESUME_APP, RESUME_TITLE, RESUME_OCR]
+	})
+	.to_string();
+	assert!(legacy.contains(RESUME_OCR) && legacy.contains(RESUME_URL));
+	std::fs::write(&file, &legacy).unwrap();
+	std::fs::write(file.with_extension("tmp"), &legacy).unwrap();
+
+	let conn = Connection::open(&db).unwrap();
+	resume_frame(&conn, 4, 6, None, RESUME_OCR);
+	resume_frame(&conn, 5, 8, None, NEW_OCR);
+	assert_eq!(follow_once(&harness, &db, at(8)).await, file);
+	assert_private_checkpoints(&file);
+	assert_eq!(records(&harness, "audio.transcript").len(), 1);
+	let ocr = records(&harness, "screen.frame");
+	assert_eq!(ocr.len(), 2);
+	let newest = ocr.iter().find(|record| record.start == at(8)).unwrap();
+	assert_eq!(newest.text.as_deref(), Some(NEW_OCR));
+	harness.importer.screenpipe(options(&db)).await.unwrap();
+	assert_resumed_span(&harness, at(9));
+}
+
+#[tokio::test]
+async fn missing_or_changed_source_does_not_advance_marks_and_can_be_replayed() {
+	let dir = tempfile::tempdir().unwrap();
+	let db = resume_db(dir.path());
+	let mut harness = start(&dir, &["apps", "screen", "audio"]).await;
+	let file = follow_once(&harness, &db, at(4)).await;
+	let original = std::fs::read(&file).unwrap();
+	let backup = db.with_extension("backup");
+	std::fs::rename(&db, &backup).unwrap();
+	assert!(harness.importer.screenpipe(options(&db)).await.is_err());
+	assert_eq!(std::fs::read(&file).unwrap(), original);
+	std::fs::rename(backup, &db).unwrap();
+
+	let conn = Connection::open(&db).unwrap();
+	resume_frame(&conn, 4, 6, None, NEW_OCR);
+	conn.execute(
+		"UPDATE frames SET browser_url = ? WHERE id = 2",
+		["https://example.test/changed"],
+	)
+	.unwrap();
+	let error = harness.importer.screenpipe(options(&db)).await.unwrap_err();
+	assert!(error.to_string().contains("--since"));
+	assert!(!error.to_string().contains("example.test"));
+	assert_eq!(std::fs::read(&file).unwrap(), original);
+	assert_eq!(records(&harness, "screen.frame").len(), 1);
+
+	conn.execute(
+		"UPDATE frames SET browser_url = ? WHERE id = 2",
+		[RESUME_URL],
+	)
+	.unwrap();
+	conn.execute("DELETE FROM frames WHERE id = 3", []).unwrap();
+	assert!(harness.importer.screenpipe(options(&db)).await.is_err());
+	assert_eq!(std::fs::read(&file).unwrap(), original);
+
+	let mut replay = options(&db);
+	replay.since = Some(at(0));
+	let recovered = harness.importer.screenpipe(replay).await.unwrap();
+	assert_eq!(recovered.counts["screen.frame"], 2);
+	assert_eq!(recovered.stored, 2);
+	assert_resumed_span(&harness, at(9));
+	assert_private_checkpoints(&file);
+}
+
+#[tokio::test]
+async fn ingest_failure_does_not_advance_a_checkpoint() {
+	let dir = tempfile::tempdir().unwrap();
+	let db = resume_db(dir.path());
+	let mut harness = start(&dir, &["apps", "audio"]).await;
+	let conn = Connection::open(&db).unwrap();
+	conn.execute("DELETE FROM ocr_text", []).unwrap();
+	let file = follow_once(&harness, &db, at(4)).await;
+	let original = std::fs::read(&file).unwrap();
+
+	resume_frame(&conn, 4, 6, None, NEW_OCR);
+	assert!(harness.importer.screenpipe(options(&db)).await.is_err());
+	assert_eq!(std::fs::read(&file).unwrap(), original);
+	assert!(records(&harness, "screen.frame").is_empty());
 }
