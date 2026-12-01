@@ -27,6 +27,8 @@ mod series;
 mod vault;
 
 use std::collections::HashMap;
+use std::fs;
+use std::io::ErrorKind;
 use std::ops::Deref;
 use std::path::Path;
 use std::sync::Condvar;
@@ -122,6 +124,9 @@ pub type Result<T, E = StoreError> = std::result::Result<T, E>;
 /// Number of read-only WAL `SQLCipher` connections pooled alongside the writer
 /// for on-disk vaults so concurrent queries never block each other or writers.
 const READ_POOL_SIZE: usize = 4;
+
+const VAULT_DB_FLAGS: OpenFlags =
+	OpenFlags::SQLITE_OPEN_READ_WRITE.union(OpenFlags::SQLITE_OPEN_NO_MUTEX);
 
 /// ASCII range bounds `(lo, hi)` matching every child stream `<stream>.*`
 /// using the `BINARY` B-tree index instead of an unindexed `LIKE`.
@@ -339,6 +344,21 @@ pub struct Store {
 	access_epoch: std::sync::atomic::AtomicU64,
 }
 
+#[derive(Clone, Copy)]
+enum StoreMode<'a> {
+	Disk(&'a Path),
+	ExistingVault(&'a Path),
+	Memory,
+	Spool,
+}
+
+fn incomplete_vault_db(path: &Path) -> StoreError {
+	StoreError::Invalid(format!(
+		"vault database {} is missing, empty, or uninitialized. Restore a consistent vault backup",
+		path.display()
+	))
+}
+
 pub(crate) fn micros(t: Timestamp) -> i64 {
 	t.as_microsecond()
 }
@@ -351,40 +371,70 @@ impl Store {
 	/// Open (or create) the database at `path` with the vault key.
 	pub fn open(path: &Path, key: &VaultKey) -> Result<Self> {
 		let conn = Connection::open(path)?;
-		Self::init(conn, key, Some(path), false)
+		Self::init(conn, key, StoreMode::Disk(path))
+	}
+
+	pub(crate) fn create_vault_db(path: &Path, key: &VaultKey) -> Result<Self> {
+		let mut options = fs::OpenOptions::new();
+		options.write(true).create_new(true);
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::OpenOptionsExt;
+			options.mode(0o600);
+		}
+
+		// Reserving the database is the ownership boundary for competing
+		// creates.
+		drop(options.open(path)?);
+		let conn = Connection::open_with_flags(path, VAULT_DB_FLAGS)?;
+		Self::init(conn, key, StoreMode::Disk(path))
+	}
+
+	pub(crate) fn open_vault_db(path: &Path, key: &VaultKey) -> Result<Self> {
+		let metadata = match fs::metadata(path) {
+			Ok(metadata) => metadata,
+			Err(error) if error.kind() == ErrorKind::NotFound => {
+				return Err(incomplete_vault_db(path));
+			}
+			Err(error) => return Err(error.into()),
+		};
+
+		if !metadata.is_file() || metadata.len() == 0 {
+			return Err(incomplete_vault_db(path));
+		}
+
+		let conn = Connection::open_with_flags(path, VAULT_DB_FLAGS)?;
+		Self::init(conn, key, StoreMode::ExistingVault(path))
 	}
 
 	/// Open (or create) a lightweight device spool database at `path` with
 	/// FTS triggers disabled and smaller page cache.
 	pub fn open_spool(path: &Path, key: &VaultKey) -> Result<Self> {
 		let conn = Connection::open(path)?;
-		Self::init(conn, key, None, true)
+		Self::init(conn, key, StoreMode::Spool)
 	}
 
 	/// An in-memory, still encrypted store, for tests.
 	pub fn open_in_memory(key: &VaultKey) -> Result<Self> {
-		Self::init(Connection::open_in_memory()?, key, None, false)
+		Self::init(Connection::open_in_memory()?, key, StoreMode::Memory)
 	}
 
-	fn init(
-		conn: Connection,
-		key: &VaultKey,
-		reader_path: Option<&Path>,
-		spool: bool,
-	) -> Result<Self> {
+	fn init(conn: Connection, key: &VaultKey, mode: StoreMode<'_>) -> Result<Self> {
+		let spool = matches!(mode, StoreMode::Spool);
 		conn.execute_batch(&format!(
 			"PRAGMA key = \"{}\";
 			 PRAGMA cipher_memory_security = OFF;",
 			key.sqlcipher_pragma().as_str()
 		))?;
 		// A wrong key only shows when the first page is read.
-		if conn
-			.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
-				r.get::<_, i64>(0)
-			})
-			.is_err()
+		let schema_objects: i64 = conn
+			.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))
+			.map_err(|_| StoreError::WrongKey)?;
+
+		if let StoreMode::ExistingVault(path) = mode
+			&& schema_objects == 0
 		{
-			return Err(StoreError::WrongKey);
+			return Err(incomplete_vault_db(path));
 		}
 		// Refuse a schema this build cannot open before the pragmas below or a
 		// migration can alter the file. An older binary must never run against
@@ -421,9 +471,11 @@ impl Store {
 		}
 		let _ = conn.execute_batch("PRAGMA optimize=0x10002;");
 		conn.set_prepared_statement_cache_capacity(256);
-		let readers = match reader_path {
-			Some(path) => Some(ReadPool::open(path, key, READ_POOL_SIZE)?),
-			None => None,
+		let readers = match mode {
+			StoreMode::Disk(path) | StoreMode::ExistingVault(path) => {
+				Some(ReadPool::open(path, key, READ_POOL_SIZE)?)
+			}
+			StoreMode::Memory | StoreMode::Spool => None,
 		};
 		Ok(Self {
 			conn: Mutex::new(conn),
@@ -586,6 +638,26 @@ mod tests {
 			assert!(!selector.selects(&no.parse().unwrap()), "{no}");
 		}
 		assert!(Selector::default().is_empty());
+	}
+
+	#[test]
+	fn standalone_stores_and_spools_still_initialize_missing_or_empty_databases() {
+		type OpenStore = fn(&Path, &VaultKey) -> Result<Store>;
+		let stores: [(&str, OpenStore); 2] = [("store", Store::open), ("spool", Store::open_spool)];
+		let dir = tempfile::tempdir().unwrap();
+		let key = VaultKey::generate();
+		for (name, open) in stores {
+			let missing = dir.path().join(format!("{name}-missing.db"));
+			let empty = dir.path().join(format!("{name}-empty.db"));
+			fs::write(&empty, []).unwrap();
+			for path in [missing, empty] {
+				let store = open(&path, &key).unwrap();
+				store.set_meta("test", name).unwrap();
+				drop(store);
+				let store = open(&path, &key).unwrap();
+				assert_eq!(store.meta("test").unwrap().as_deref(), Some(name));
+			}
+		}
 	}
 
 	#[test]

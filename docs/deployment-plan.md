@@ -440,6 +440,20 @@ an isolated copy: unlock the vault, query known records and verify the audit
 chain; for relay state, verify registrations/invites/counters and reconnect a
 synthetic client. Keep the original copy untouched until recovery succeeds.
 
+Vault open and unlock fail if `vault.json` is present and `quant.db` is
+missing, empty, or uninitialized. Stop all vault writers, preserve the
+incomplete directory, and restore a verified, consistent vault backup into a
+separate directory. Use the manifest, database, media and any SQLite sidecars
+from the same backup. Unlock the restored copy and verify known records and the
+audit chain before returning it to service.
+
+An interrupted `quant init` can leave files in the requested directory before
+publishing `vault.json`. Keep that directory for inspection. If the operation
+was creating a fresh vault, rerun `quant init` with a new or empty directory.
+The default vault directory may already contain Quant’s `clients/` and
+`logs/` directories. Initialization preserves both when creating the first
+local vault.
+
 ### Rollback decisions
 
 | Failure | Action |
