@@ -192,13 +192,13 @@ build() {
 	rustup target add "$rust_target" wasm32-unknown-unknown >/dev/null
 	if simulator; then
 		# Signed ad hoc, which simulators accept and the keychain needs.
-		(cd "$ROOT" && leptoskit --app-target ios native build ios-simulator)
+		"$ROOT/scripts/build-ios.sh" simulator
 	else
 		local team="${QUANT_IOS_TEAM:-}"
 		[ -n "$team" ] || fail "Set QUANT_IOS_TEAM to the Apple developer team ID to sign for. Xcode shows it under Settings, Accounts; a free Apple account has one too."
 		# Builds the Rust host and the guest, and writes the Xcode project.
 		# Its own Xcode build is unsigned, which an iPhone refuses.
-		(cd "$ROOT" && leptoskit --app-target ios build)
+		"$ROOT/scripts/build-ios.sh" device
 		local container=(-project .leptoskit/ios/Host.xcodeproj)
 		[ -d "$ROOT/.leptoskit/ios/Host.xcworkspace" ] && container=(-workspace .leptoskit/ios/Host.xcworkspace)
 		# A nix or devenv shell's LD is not a linker Xcode can drive.

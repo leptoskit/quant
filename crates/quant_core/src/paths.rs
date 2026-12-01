@@ -47,7 +47,7 @@ pub fn secure_socket_dir(root: &Path) -> std::io::Result<()> {
 	if dir == root {
 		return Ok(());
 	}
-	check_private_dir(dir)
+	prepare_short_socket_dir(dir)
 }
 
 /// Atomically replace `path` with `contents`, using owner-only permissions on
@@ -119,20 +119,31 @@ fn short_socket_dir() -> PathBuf {
 }
 
 #[cfg(unix)]
-fn check_private_dir(dir: &Path) -> std::io::Result<()> {
+fn prepare_short_socket_dir(dir: &Path) -> std::io::Result<()> {
 	use std::os::unix::fs::DirBuilderExt;
+
+	match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+		Ok(()) => {}
+		Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+		Err(error) => return Err(error),
+	}
+	check_private_dir(dir)
+}
+
+/// Require an existing directory owned by this user with no group or other
+/// permissions. Reject a symlink as the final path component.
+#[cfg(unix)]
+pub fn check_private_dir(dir: &Path) -> std::io::Result<()> {
 	use std::os::unix::fs::MetadataExt;
 	use std::os::unix::fs::PermissionsExt;
 
-	if !dir.exists() {
-		std::fs::DirBuilder::new().mode(0o700).create(dir)?;
-	}
+	let dir = dir.components().as_path();
 	let meta = std::fs::symlink_metadata(dir)?;
 	if !meta.is_dir() || meta.uid() != uid() || meta.permissions().mode() & 0o077 != 0 {
 		return Err(std::io::Error::new(
 			std::io::ErrorKind::PermissionDenied,
 			format!(
-				"{} must be a directory owned by you with mode 0700",
+				"{} must be a directory owned by you with no group or other permissions",
 				dir.display()
 			),
 		));
@@ -141,7 +152,7 @@ fn check_private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn check_private_dir(dir: &Path) -> std::io::Result<()> {
+fn prepare_short_socket_dir(dir: &Path) -> std::io::Result<()> {
 	std::fs::create_dir_all(dir)
 }
 

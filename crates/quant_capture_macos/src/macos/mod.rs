@@ -5,6 +5,7 @@ mod audio;
 mod image;
 mod input;
 mod mic;
+pub(crate) mod ocr;
 mod rewind;
 mod screen;
 pub(crate) mod system;

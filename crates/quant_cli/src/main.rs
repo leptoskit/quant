@@ -677,8 +677,16 @@ impl Ctx {
 	}
 }
 
+fn main() -> Result<()> {
+	#[cfg(target_os = "macos")]
+	if let Some(result) = quant_daemon::capture::run_ocr_worker_if_requested() {
+		return Ok(result?);
+	}
+	run_cli()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn run_cli() -> Result<()> {
 	let cli = Cli::parse();
 	let paths = VaultPaths::new(cli.vault.clone().unwrap_or_else(VaultPaths::default_root));
 	let endpoint = match &cli.addr {
