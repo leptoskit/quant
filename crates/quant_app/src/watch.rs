@@ -36,6 +36,9 @@ use crate::phone::Grant;
 use crate::phone::State;
 use crate::phone::Step;
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "watchos")))]
+pub(crate) mod complication;
+
 /// All streams Quant collects on watches that expose them.
 pub const QUANT_WATCH_STREAMS: [WearableStream; 22] = [
 	WearableStream::HeartRate,
@@ -309,6 +312,7 @@ mod tests {
 	use std::sync::Mutex;
 
 	use leptoskit::prelude::Set;
+	use leptoskit::prelude::Update;
 	use leptoskit_testing::Finder;
 	use leptoskit_testing::Queries;
 	use leptoskit_testing::WidgetTester;
@@ -403,6 +407,18 @@ mod tests {
 				Action::ToggleLiveWorkout,
 				Action::Allow(Step::Wearable),
 			]
+		);
+
+		state
+			.snapshot
+			.update(|snapshot| snapshot.collecting = false);
+		tester.pump();
+		tester.get_by_text("Paused").unwrap();
+		tester.get_by_text("Record").unwrap();
+		tester.tap(&Finder::test_id("watch-toggle")).unwrap();
+		assert_eq!(
+			log.lock().unwrap().last(),
+			Some(&Action::Command(Command::Collect { enabled: true }))
 		);
 
 		// Once sensors are granted, the Allow sensors button becomes a passive

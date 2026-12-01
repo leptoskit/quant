@@ -438,6 +438,7 @@ struct Worker {
 	upload_problem: Option<String>,
 	notice: Option<(Notice, Timestamp)>,
 	latest_heart_rate_bpm: Option<u16>,
+	latest_heart_rate_time_ms: Option<i64>,
 	steps_today: u64,
 	steps_day: Option<String>,
 	watch_connected: bool,
@@ -513,6 +514,7 @@ impl Worker {
 			upload_problem: None,
 			notice: None,
 			latest_heart_rate_bpm: None,
+			latest_heart_rate_time_ms: None,
 			steps_today: 0,
 			steps_day: None,
 			watch_connected: false,
@@ -566,6 +568,9 @@ impl Worker {
 			Command::OpenStorage { key, fresh } => self.open_storage(&key, fresh)?,
 			Command::Collect { enabled } => {
 				self.saved.collecting = enabled;
+				if !enabled {
+					self.latest_heart_rate_time_ms = None;
+				}
 				self.save()?;
 				self.say(
 					if enabled {
@@ -727,6 +732,7 @@ impl Worker {
 	}
 
 	fn forget_identity(&mut self) -> Result<(), String> {
+		self.latest_heart_rate_time_ms = None;
 		self.client = None;
 		match std::fs::remove_file(self.config.identity()) {
 			Ok(()) => Ok(()),
@@ -792,20 +798,17 @@ impl Worker {
 		Ok(self.companion.as_ref().expect("just set").clone())
 	}
 
-	/// Make the companion's own signing key. This is called only by an
-	/// explicit companion request, never by collection or a query.
-	fn create_companion_identity(&mut self) -> Result<(), String> {
-		let link = self
-			.saved
-			.link
-			.clone()
-			.ok_or_else(|| "Connect to your vault first".to_owned())?;
-		let endpoint = endpoint(&link)?;
+	/// Open the companion's key, creating one only for an explicit request.
+	fn load_or_create_companion(&mut self, link: &str) -> Result<(), String> {
+		let endpoint = endpoint(link)?;
 		let path = self.config.companion_identity();
-		let identity = Identity::generate(format!("{} (companion)", self.config.name));
-		identity.save(&path).map_err(|error| {
-			format!("This phone's companion identity could not be saved: {error}")
-		})?;
+		let identity =
+			Identity::load_or_create(&path, || format!("{} (companion)", self.config.name))
+				.map_err(|error| {
+					format!(
+						"This phone's companion identity could not be loaded or created: {error}"
+					)
+				})?;
 		self.stats.approve = None;
 		self.ask.approve = None;
 		self.companion_change = None;
@@ -962,12 +965,8 @@ impl Worker {
 			return Err("Connect to your vault first".to_owned());
 		}
 		let link = self.saved.link.clone().expect("checked");
-		if !self.config.companion_identity().exists() {
-			// The only path that makes a new companion key: an explicit
-			// request after no request, a forget, or a lost grant.
-			self.create_companion_identity()?;
-			self.companion_requested.clone_from(&capabilities);
-			return self.pair_companion(&capabilities).await;
+		if self.companion.is_none() || !self.config.companion_identity().exists() {
+			self.load_or_create_companion(&link)?;
 		}
 		let client = self.companion_client(&link)?;
 		if client.identity().client.is_none() {
@@ -1053,20 +1052,14 @@ impl Worker {
 			}
 		};
 		let path = self.config.companion_identity();
-		self.companion = Some(client);
 		// Always persist the answer: a file written before the first pairing
 		// reply has no client id yet, and a pending refresh must repair it.
-		if let Err(error) = self
-			.companion
-			.as_ref()
-			.expect("just set")
-			.identity()
-			.save(&path)
-		{
+		if let Err(error) = client.identity().save(&path) {
 			return Err(format!(
 				"This phone's companion identity could not be saved: {error}"
 			));
 		}
+		self.companion = Some(client);
 		match pairing.status {
 			ClientStatus::Pending => {
 				self.apply_pending(&pairing.pairing_code, capabilities);
@@ -1783,7 +1776,7 @@ impl Worker {
 			return;
 		};
 		let now = Timestamp::now();
-		let mut new_bpm: Option<u16> = None;
+		let mut heart_rate = None;
 		let outcome = match &self.spool {
 			None => Err("This device's storage is not open yet".to_owned()),
 			Some(spool) => {
@@ -1815,7 +1808,7 @@ impl Worker {
 					Reading::Wearable(batch) => {
 						wearable_reading(spool, watch_device, batch).map(
 							|(stored, problem, bpm, _)| {
-								new_bpm = bpm;
+								heart_rate = bpm;
 								(stored, problem)
 							},
 						)
@@ -1840,7 +1833,7 @@ impl Worker {
 					}
 					Reading::Ble(batch) => {
 						ble_reading(spool, watch_device, batch).map(|(stored, bpm, _)| {
-							new_bpm = bpm;
+							heart_rate = bpm;
 							(stored, None)
 						})
 					}
@@ -1856,8 +1849,9 @@ impl Worker {
 					counter.last = Some(now);
 				}
 				counter.problem = problem;
-				if let Some(bpm) = new_bpm {
+				if let Some((bpm, _)) = heart_rate {
 					self.latest_heart_rate_bpm = Some(bpm);
+					self.latest_heart_rate_time_ms = None;
 				}
 			}
 			Err(problem) => counter.problem = Some(problem),
@@ -1871,7 +1865,7 @@ impl Worker {
 		let source = reading.source();
 		let now = Timestamp::now();
 		let mut health_token_update = HealthTokenUpdate::Unchanged;
-		let mut new_bpm: Option<u16> = None;
+		let mut heart_rate = None;
 		let mut steps_delta: u64 = 0;
 		let mut seen_ble: Vec<String> = Vec::new();
 		let mut boot_steps_dirty = false;
@@ -1916,7 +1910,7 @@ impl Worker {
 					Reading::Wearable(batch) => {
 						wearable_reading(spool, self.saved.device, batch).map(
 							|(stored, problem, bpm, steps)| {
-								new_bpm = bpm;
+								heart_rate = bpm;
 								steps_delta = steps;
 								(stored, problem, None)
 							},
@@ -1950,7 +1944,7 @@ impl Worker {
 					Reading::Ble(batch) => {
 						ble_reading(spool, self.saved.device, batch).map(
 							|(stored, bpm, devices)| {
-								new_bpm = bpm;
+								heart_rate = bpm;
 								seen_ble = devices;
 								(stored, None, None)
 							},
@@ -1975,8 +1969,14 @@ impl Worker {
 					counter.last = Some(now);
 				}
 				counter.problem = problem;
-				if let Some(bpm) = new_bpm {
+				if let Some((bpm, time_ms)) = heart_rate
+					&& self
+						.latest_heart_rate_time_ms
+						.is_none_or(|latest| (latest..=now.as_millisecond()).contains(&time_ms))
+				{
 					self.latest_heart_rate_bpm = Some(bpm);
+					self.latest_heart_rate_time_ms =
+						(time_ms <= now.as_millisecond()).then_some(time_ms);
 				}
 				if steps_delta > 0 {
 					let today = now.to_zoned(self.config.tz.clone()).date().to_string();
@@ -2108,13 +2108,8 @@ impl Worker {
 				.ok_or("No pairing link yet".to_owned())?;
 			let endpoint = endpoint(link)?;
 			let path = self.config.identity();
-			let identity = match Identity::load(&path) {
-				Ok(identity) => identity,
-				Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-					Identity::generate(self.config.name.clone())
-				}
-				Err(error) => return Err(format!("can't read {}: {error}", path.display())),
-			};
+			let identity = Identity::load_or_create(&path, || self.config.name.clone())
+				.map_err(|error| format!("can't load or create {}: {error}", path.display()))?;
 			self.client = Some(Client::new(endpoint, identity));
 		}
 		Ok(self.client.as_mut().expect("just set"))
@@ -2180,6 +2175,7 @@ impl Worker {
 		if before != Some(pairing.client)
 			&& let Err(error) = client.identity().save(&identity_path)
 		{
+			self.client = None;
 			return Link::Unreachable {
 				reason: format!("can't save {}: {error}", identity_path.display()),
 			};
@@ -2266,6 +2262,7 @@ impl Worker {
 			sources,
 			notice: self.notice.as_ref().map(|(notice, _)| notice.clone()),
 			latest_heart_rate_bpm: self.latest_heart_rate_bpm,
+			latest_heart_rate_time_ms: self.latest_heart_rate_time_ms,
 			steps_today: (self.steps_today > 0).then_some(self.steps_today),
 			watch_connected: self.watch_connected,
 			watch_name: self.watch_name.clone(),
@@ -2402,11 +2399,13 @@ fn health_reading(
 	}
 }
 
+type HeartRate = (u16, i64);
+
 fn wearable_reading(
 	spool: &Spool,
 	device: DeviceId,
 	payload: &[u8],
-) -> Result<(u64, Option<String>, Option<u16>, u64), String> {
+) -> Result<(u64, Option<String>, Option<HeartRate>, u64), String> {
 	let batch = wearable::Batch::decode(payload)
 		.map_err(|error| format!("The watch sensor batch could not be read: {error}"))?;
 	let report = spool
@@ -2421,7 +2420,9 @@ fn wearable_reading(
 	Ok((
 		report.stored as u64,
 		problem,
-		report.latest_heart_rate_bpm,
+		report
+			.latest_heart_rate_bpm
+			.zip(report.latest_heart_rate_time_ms),
 		report.steps_delta,
 	))
 }
@@ -2484,7 +2485,7 @@ fn ble_reading(
 	spool: &Spool,
 	device: DeviceId,
 	payload: &[u8],
-) -> Result<(u64, Option<u16>, Vec<String>), String> {
+) -> Result<(u64, Option<HeartRate>, Vec<String>), String> {
 	let batch = ble::NotificationBatch::decode(payload)
 		.map_err(|error| format!("The Bluetooth sensor batch could not be read: {error}"))?;
 	let mut devices = Vec::new();
@@ -2496,7 +2497,13 @@ fn ble_reading(
 	let report = spool
 		.ble_notifications(device, &batch)
 		.map_err(|error| error.to_string())?;
-	Ok((report.stored as u64, report.latest_heart_rate_bpm, devices))
+	Ok((
+		report.stored as u64,
+		report
+			.latest_heart_rate_bpm
+			.zip(report.latest_heart_rate_time_ms),
+		devices,
+	))
 }
 
 fn problem(error: &ClientError) -> String {

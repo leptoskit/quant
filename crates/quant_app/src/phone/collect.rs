@@ -191,6 +191,8 @@ const ASK_REFRESH: Duration = Duration::from_secs(10);
 
 /// Start following the service and collecting.
 pub fn start(state: &State) {
+	#[cfg(feature = "watchos")]
+	crate::watch::complication::update(state);
 	spawn(follow(state.clone()));
 	spawn(run(state.clone()));
 	#[cfg(not(feature = "watch"))]
@@ -465,12 +467,16 @@ async fn follow(state: State) {
 				seen = snapshot.version;
 				let now = (snapshot.collecting, snapshot.storage == Storage::Open);
 				state.apply_snapshot(snapshot);
+				#[cfg(feature = "watchos")]
+				crate::watch::complication::update(&state);
 				if last != Some(now) {
 					last = Some(now);
 					sync(&state);
 				}
 			}
 			Err(error) => {
+				#[cfg(feature = "watchos")]
+				crate::watch::complication::service_failed();
 				state.problem.set(Some(error));
 				return;
 			}
@@ -688,6 +694,8 @@ async fn refresh(state: &State) {
 	if permissions != state.permissions.get_untracked() {
 		state.permissions.set(permissions);
 	}
+	#[cfg(feature = "watchos")]
+	crate::watch::complication::update(state);
 }
 
 fn battery_grant(optimization: background::BatteryOptimization) -> Grant {
@@ -815,6 +823,8 @@ async fn allow(state: &State, step: Step) {
 			let mut permissions = state.permissions.get_untracked();
 			permissions.set(step, grant);
 			state.permissions.set(permissions);
+			#[cfg(feature = "watchos")]
+			crate::watch::complication::update(state);
 		}
 		Ok(None) | Err(Error::Cancelled) => {}
 		Err(Error::InvalidArgument) if step == Step::Always => {
