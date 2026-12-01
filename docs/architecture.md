@@ -70,6 +70,12 @@ Capture sources write to a `Sink`. In the daemon the sink writes straight into t
 
 Everything goes through the normal signed ingest path: the importer is an owner-run client that pairs like a device and needs write scopes for the families it touches (`apps:write`, `screen:write`, `audio:write` for Screenpipe; `apps:write`, `device:write` for ActivityWatch). It never opens the vault database directly. Every record's id is a UUIDv7 derived deterministically from the source, the source event's id, and the event time — so re-running an import, with or without the per-source watermark that `--follow` keeps, stores each record once and never duplicates anything. Imported records carry `source = "screenpipe"` or `"activitywatch"`, their window titles go through the same sanitise path as captured text, and the same password-manager and private-window exclusions apply.
 
+Import checkpoints live in the client's `import/` state directory outside the vault. Each successful non-dry pass atomically replaces its checkpoint with a file created with owner-only permissions on Unix. The checkpoint holds timestamps, Screenpipe frame references, and keyed values for OCR equality, span verification, and ActivityWatch bucket lookup. The keys are derived from the importer's client identity and scoped to the checkpoint. A new identity replays ActivityWatch buckets to establish its own marks.
+
+Screenpipe re-reads the frames needed to resume an open focus span. A plain run closes a span left open by `--follow`, even when there are no new frames. If a referenced frame is missing or no longer matches, the pass stops before moving its marks. Restore the original source and client identity, or use `--since` to replay from the desired starting time.
+
+Older checkpoint JSON could contain Screenpipe OCR, app names, window titles, and URLs, or ActivityWatch bucket names containing hostnames. A successful import rewrites the corresponding legacy checkpoint in the current format and removes any leftover legacy staging file. A dry run leaves both files untouched. Copies in backups and snapshots still contain the original data.
+
 ### Phone audio pipeline
 
 `quant_collector::Spool::ambient_audio` accepts finalized AAC `.m4a` segments and

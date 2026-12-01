@@ -57,6 +57,16 @@ fly deploy --config deploy/landing/fly.toml
 
 The `Dockerfile` installs the CLI from the pinned Leptoskit commit rather than crates.io, and `scripts/update-leptoskit.py` keeps that pin current. The site has no database and holds no secrets.
 
+### Caching and rollouts
+
+`/` and `/privacy` are pre-rendered at startup and revalidate on each navigation.
+Identity and gzip use strong `ETag`s derived from their respective bytes. Unknown
+page URLs return `404` even on conditional requests. `/pkg` has fixed JS and Wasm
+URLs, so the server sends `Cache-Control: no-store` and ignores validators from
+older releases. A replacement with the same file timestamp still sends the
+current bundle bytes. See the [landing deployment steps](deployment-plan.md#6-deploy-and-verify-the-landing-site)
+for rollout and rollback checks.
+
 ### Browser regression checks
 
 Against a running production build (for example on port 4202):
