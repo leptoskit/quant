@@ -1,6 +1,7 @@
 use rusqlite::Connection;
 
 use crate::Result;
+use crate::StoreError;
 
 /// Each entry moves the schema up one version. Never edit a shipped entry;
 /// append a new one.
@@ -327,18 +328,62 @@ const MIGRATIONS: &[&str] = &[
 	",
 ];
 
+/// The newest schema this build understands: every migration below, applied
+/// in order. A vault at a higher version was written by a newer build and must
+/// not be opened by this one.
+pub(crate) const SCHEMA_VERSION: usize = MIGRATIONS.len();
+
 pub(crate) fn migrate(conn: &Connection) -> Result<()> {
-	let version: usize = conn
-		.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?
-		.try_into()
-		.unwrap_or(0);
-	for (index, migration) in MIGRATIONS.iter().enumerate().skip(version) {
+	let version = supported_version(conn)?;
+	apply(conn, version, SCHEMA_VERSION)
+}
+
+/// Read the vault's schema version, refusing one this build cannot open.
+///
+/// Call this before any pragma, migration or row write so a vault from a newer
+/// build is left exactly as it was. A negative `user_version` is not a blank
+/// vault: it means the header is damaged, and treating it as zero would replay
+/// migration 1 over live tables.
+pub(crate) fn supported_version(conn: &Connection) -> Result<usize> {
+	let found: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+	if found < 0 {
+		return Err(StoreError::SchemaInvalid { found });
+	}
+	match usize::try_from(found) {
+		Ok(version) if version <= SCHEMA_VERSION => Ok(version),
+		_ => {
+			Err(StoreError::SchemaTooNew {
+				found,
+				supported: SCHEMA_VERSION,
+			})
+		}
+	}
+}
+
+/// Apply migrations `from..to`, each in its own transaction so a failure
+/// leaves a consistent vault at the last version that committed.
+fn apply(conn: &Connection, from: usize, to: usize) -> Result<()> {
+	for (index, migration) in MIGRATIONS
+		.iter()
+		.enumerate()
+		.skip(from)
+		.take(to.saturating_sub(from))
+	{
 		let tx = conn.unchecked_transaction()?;
 		tx.execute_batch(migration)?;
 		tx.execute_batch(&format!("PRAGMA user_version = {}", index + 1))?;
 		tx.commit()?;
 	}
 	Ok(())
+}
+
+/// Apply migrations up to `version` on a bare connection. Tests use this to
+/// build a historic vault and prove that opening it upgrades rather than
+/// replays.
+#[cfg(test)]
+pub(crate) fn apply_through(conn: &Connection, version: usize) -> Result<()> {
+	assert!(version <= SCHEMA_VERSION, "no migration {version}");
+	apply(conn, 0, version)
 }
 
 /// Remove FTS5 maintenance triggers on transient phone/device spool stores
@@ -356,14 +401,56 @@ pub(crate) fn drop_spool_fts_triggers(conn: &Connection) -> Result<()> {
 mod tests {
 	use super::*;
 
+	fn version(conn: &Connection) -> i64 {
+		conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+			.unwrap()
+	}
+
 	#[test]
 	fn migrations_are_idempotent() {
 		let conn = Connection::open_in_memory().unwrap();
 		migrate(&conn).unwrap();
 		migrate(&conn).unwrap();
-		let version: i64 = conn
-			.query_row("PRAGMA user_version", [], |r| r.get(0))
-			.unwrap();
-		assert_eq!(usize::try_from(version).unwrap(), MIGRATIONS.len());
+		assert_eq!(usize::try_from(version(&conn)).unwrap(), MIGRATIONS.len());
+	}
+
+	#[test]
+	fn each_supported_version_upgrades_the_rest_of_the_way() {
+		for start in 0..=SCHEMA_VERSION {
+			let conn = Connection::open_in_memory().unwrap();
+			apply_through(&conn, start).unwrap();
+			assert_eq!(supported_version(&conn).unwrap(), start);
+			migrate(&conn).unwrap();
+			assert_eq!(version(&conn), i64::try_from(SCHEMA_VERSION).unwrap());
+		}
+	}
+
+	#[test]
+	fn refuses_a_schema_from_a_newer_build() {
+		let conn = Connection::open_in_memory().unwrap();
+		apply_through(&conn, SCHEMA_VERSION).unwrap();
+		conn.execute_batch("PRAGMA user_version = 999;").unwrap();
+		assert!(matches!(
+			supported_version(&conn),
+			Err(StoreError::SchemaTooNew {
+				found: 999,
+				supported: SCHEMA_VERSION
+			})
+		));
+		assert!(migrate(&conn).is_err());
+		assert_eq!(version(&conn), 999);
+	}
+
+	#[test]
+	fn refuses_a_negative_schema_instead_of_replaying_from_zero() {
+		let conn = Connection::open_in_memory().unwrap();
+		apply_through(&conn, 1).unwrap();
+		conn.execute_batch("PRAGMA user_version = -3;").unwrap();
+		assert!(matches!(
+			supported_version(&conn),
+			Err(StoreError::SchemaInvalid { found: -3 })
+		));
+		assert!(migrate(&conn).is_err());
+		assert_eq!(version(&conn), -3);
 	}
 }

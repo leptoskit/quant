@@ -455,13 +455,17 @@ Migrations run on relay startup and vault open. Do not apply down migrations
 automatically or assume an old image can open newer state. Where restore loses
 newer data, retain the post-failure copy and record that loss/reconciliation.
 
-Specifically for vault schema 9 (`PRAGMA user_version = 9`, which adds
-`companion_messages` and `companion_citations`), rolling back the daemon to a
-pre-schema-9 binary requires stopping all writers cleanly and restoring the
-verified pre-upgrade vault backup (`vault.json`, `quant.db`, sealed `media/`,
-and any WAL/journal files) before starting the older daemon; retain the
-post-upgrade vault copy if any post-upgrade records or messages need
-reconciliation.
+The current vault schema is 10 (`PRAGMA user_version = 10`). Migration 9
+added `companion_messages` and `companion_citations`. Migration 10 added
+indexes. This build reads the schema version after the key check and rejects
+negative versions and versions above 10 before configuring WAL or applying
+migrations. Binaries built before this guard may silently open newer state.
+
+Before rolling back across a schema increase, stop all writers cleanly and
+retain a copy of the post-upgrade vault for reconciliation. Restore the
+verified pre-upgrade backup (`vault.json`, `quant.db`, sealed `media/` and
+any WAL or journal files) before starting the older daemon. This applies even
+when the upgrade only added indexes.
 
 ### Observation and handover
 
