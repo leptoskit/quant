@@ -1,4 +1,4 @@
-//! `quant capture`: what this machine records.
+//! `quant capture`: settings and permissions for capture on this machine.
 
 use anyhow::Context;
 use anyhow::Result;
@@ -11,7 +11,8 @@ use serde_json::json;
 use crate::Ctx;
 use crate::print;
 
-/// `quant capture` actions. Each asks for the passphrase.
+/// `quant capture` actions. Changing or reading vault settings needs the
+/// passphrase.
 #[derive(Subcommand)]
 pub enum CaptureAction {
 	/// Show the capture settings.
@@ -63,6 +64,14 @@ pub enum CaptureAction {
 	},
 	/// Resume capturing.
 	Resume,
+	/// Ask macOS for on-device Speech Recognition permission.
+	///
+	/// Apple Speech is used for saved Rewind clips and uploaded ambient audio.
+	/// Run this in a terminal in your Mac login session using the same
+	/// installed quant executable as the daemon. macOS prompts if it has no
+	/// decision yet. This action needs no vault or daemon connection and
+	/// records no audio.
+	AuthorizeSpeech,
 }
 
 /// On or off.
@@ -91,9 +100,9 @@ pub enum Ocr {
 
 /// Run a `quant capture` action.
 pub async fn run(cx: &Ctx, action: CaptureAction) -> Result<()> {
-	let owner = cx.owner().await?;
 	match action {
 		CaptureAction::Show => {
+			let owner = cx.owner().await?;
 			let config = owner.capture_config().await?;
 			println!("{}", serde_json::to_string_pretty(&config)?);
 		}
@@ -110,6 +119,7 @@ pub async fn run(cx: &Ctx, action: CaptureAction) -> Result<()> {
 			include,
 			whisper_model,
 		} => {
+			let owner = cx.owner().await?;
 			let mut config = owner.capture_config().await?;
 			let mut put = |section: &str, key: &str, value: Value| -> Result<()> {
 				config[section]
@@ -162,6 +172,7 @@ pub async fn run(cx: &Ctx, action: CaptureAction) -> Result<()> {
 			println!("{}", serde_json::to_string_pretty(&config)?);
 		}
 		CaptureAction::Pause { minutes } => {
+			let owner = cx.owner().await?;
 			let status = owner
 				.pause_capture(&PauseRequest {
 					paused: true,
@@ -171,6 +182,7 @@ pub async fn run(cx: &Ctx, action: CaptureAction) -> Result<()> {
 			cx.show(&status, print::status);
 		}
 		CaptureAction::Resume => {
+			let owner = cx.owner().await?;
 			let status = owner
 				.pause_capture(&PauseRequest {
 					paused: false,
@@ -179,6 +191,25 @@ pub async fn run(cx: &Ctx, action: CaptureAction) -> Result<()> {
 				.await?;
 			cx.show(&status, print::status);
 		}
+		CaptureAction::AuthorizeSpeech => authorize_speech()?,
 	}
 	Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn authorize_speech() -> Result<()> {
+	use std::io::IsTerminal;
+
+	anyhow::ensure!(
+		std::io::stdin().is_terminal(),
+		"Run `quant capture authorize-speech` in a terminal in your Mac login session"
+	);
+	quant_capture_macos::authorize_speech().map_err(anyhow::Error::msg)?;
+	println!("macOS reports Speech Recognition is authorized for this invocation.");
+	Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn authorize_speech() -> Result<()> {
+	anyhow::bail!("Speech Recognition authorization is only available on macOS")
 }

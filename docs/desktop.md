@@ -66,6 +66,104 @@ The app finds the daemon the way the CLI does: `QUANT_ADDR`, or the socket of `Q
 QUANT_HOME=/tmp/q/vault QUANT_CONFIG=/tmp/q/clients .leptoskit/macos/App.app/Contents/MacOS/App
 ```
 
+### Capture permissions
+
+`quant daemon` opens the microphone, captures the screen and uses on-device
+speech recognition. The standalone `quant` executable embeds its own
+`Info.plist` in `__TEXT,__info_plist`. It uses the LaunchAgent identifier
+`dev.leptoskit.quant.daemon`, the Cargo package version for both version keys,
+and separate purpose strings for Microphone and Speech Recognition. macOS
+handles the Screen Recording prompt separately.
+
+To request Apple Speech permission for saved Rewind clips and uploaded ambient
+audio, run the following in a terminal in your Mac login session. Use the same
+installed `quant` executable as the LaunchAgent. If it is outside your `PATH`,
+use its full path in place of `quant`.
+
+```sh
+quant capture authorize-speech
+```
+
+macOS prompts if it has no decision yet. The command reports the permission
+result for that invocation and exits without opening the vault or recording
+audio. If access was denied, check **System Settings → Privacy & Security →
+Speech Recognition** for the entry macOS used. If access is restricted, ask the
+Mac's administrator. Background transcription checks the current permission
+and reports failures in the transcript status. A saved clip is transcribed once
+when saved, so verify with a newly saved clip after granting permission. A
+configured Whisper model in a Whisper-enabled build uses its own local path
+without Apple Speech permission.
+
+The desktop packaging job signs the staged CLI ad hoc so its signature binds
+the plist. To inspect an expanded development or release ZIP, use the Xcode
+tools on its signed CLI:
+
+```sh
+quant=./Quant.app/Contents/MacOS/quant
+stage=$(mktemp -d)
+codesign --verify --strict --verbose=2 -R='identifier "dev.leptoskit.quant.daemon"' "$quant"
+xcrun segedit "$quant" -extract __TEXT __info_plist "$stage/Info.plist"
+plutil -lint "$stage/Info.plist"
+plutil -p "$stage/Info.plist"
+"$quant" --version
+"$quant" capture authorize-speech --help
+rm -r "$stage"
+```
+
+The artifact checks verify metadata, signature and command discovery. macOS may
+attribute a terminal invocation and a LaunchAgent differently. Validate the
+prompt's attribution, the installed daemon's access and permission persistence
+across signed updates in a clean macOS user session. See
+[installed-build acceptance](deployment-plan.md#installed-build-acceptance).
+
+## Install and upgrade
+
+Expand the signed release ZIP, then move `Quant.app` into `/Applications`.
+The CLI and daemon share the executable at
+`/Applications/Quant.app/Contents/MacOS/quant`. Installing the bundle only
+copies files. Vault setup, daemon startup, login enrollment, and capture
+permissions are separate actions you take after installation.
+
+Select your existing vault with `QUANT_HOME` or use the default described
+above. For a new vault, deliberately run `quant init` using the installed CLI.
+Use the following command in a terminal to open a vault interactively,
+including vaults without a keychain-stored key:
+
+```sh
+/Applications/Quant.app/Contents/MacOS/quant daemon --no-capture
+```
+
+Enter the vault passphrase if prompted. When you want capture, start the
+daemon without `--no-capture` and respond to the macOS permission prompts.
+If the vault key is available to the installed executable from the keychain
+and you want capture to start at login, explicitly run the installed
+`quant service install` for that vault. It starts the daemon and enables
+capture immediately. The menu-bar app's own login setting is independent.
+
+For an upgrade, stop the daemon cleanly and quit the menu-bar app before
+backing up the vault and client configuration. If the daemon runs as a
+LaunchAgent, stop the loaded job with
+`launchctl bootout "gui/$(id -u)/dev.leptoskit.quant.daemon"`. This preserves
+its plist and arguments. Keep the previous signed bundle outside
+`/Applications`, then move the new bundle into the same path. Resume the
+daemon as before. For an existing login job pointing to that path, load its
+saved definition again with
+`launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.leptoskit.quant.daemon.plist"`.
+If migrating from a development path, re-enroll any desired login entries
+explicitly from the stable path and recheck keychain and capture access.
+The bundle upgrade leaves `QUANT_HOME`, `QUANT_CONFIG`, and keychain items in
+place. Use the same settings to open the existing vault.
+
+For rollback, stop both processes and put the prior signed bundle back at
+the same path. If the newer daemon migrated the vault to an incompatible
+format, follow the [vault restore procedure](deployment-plan.md#rollback-decisions)
+before starting the prior daemon. To uninstall, turn off **Open Quant at
+login** if enabled, quit the app, and use the installed
+`quant service uninstall` if you enrolled the daemon. Stop any manually
+started daemon, then move only `/Applications/Quant.app` to the Trash.
+Keep the vault, client configuration, and keychain items for reinstall or
+recovery.
+
 ### Open at login
 
 The Status section has an "Open Quant at login" checkbox, off by default and never prompted for. Toggling it registers a per-user login entry through `leptoskit_plugin_autostart`: a LaunchAgent at `~/Library/LaunchAgents/dev.leptoskit.quant.plist` pointing at this app's own executable, written only when the owner turns it on. The capture daemon installed by `quant service install` uses its own LaunchAgent label (`dev.leptoskit.quant.daemon`, at `~/Library/LaunchAgents/dev.leptoskit.quant.daemon.plist`), so toggling this switch does not interfere with the daemon's entry. The switch reflects the entry actually present, and the app does nothing at first launch. A local build points at its `.leptoskit` path; a signed copy in `/Applications` registers its real location.

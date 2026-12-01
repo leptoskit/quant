@@ -17,9 +17,9 @@ resources and release artifacts remain destinations of this one application.
 | `desktop` | Signed macOS app plus the `quant` CLI/daemon | Local install, owner pilot, then signed public distribution after packaging gates pass. |
 | `desktop-preview` | Quant Preview macOS app (`dev.leptoskit.quant.preview`) with labelled synthetic data and no vault service or Touch ID plugin | Local design review and screenshots only. See the [preview guide](ui-preview.md). |
 | `web` | Product browser frontend and local owner gateway | Loopback development builds. Distribution follows the web gate in section 10. |
-| `android` | Debug APK of the phone app (collector incl. Health Connect, BLE, watch sync; optional Vault/Ask companion) | Development builds on the owner's own phone only ([guide](phone.md)). No release until the Android gates in section 10 pass. |
+| `android` | Debug APK in CI. A signed phone AAB is the Play upload candidate. | Development builds on the owner's own phone only ([guide](phone.md)). No release until the Android gates in section 10 pass. |
 | `ios` | Unsigned device build of the phone app (collector incl. HealthKit, BLE, WatchConnectivity; optional Vault/Ask companion) | Development builds in the simulator or on the owner's own iPhone only ([guide](phone.md)). No release until the iOS gates in section 10 pass. |
-| `wearos` | Debug Wear OS 3+ watch APK (`platforms/wearos`, incl. Pixel Watch & Samsung Galaxy Watch; built in CI) | Development builds only ([wearables guide](wearables.md)). No release until watch hardware, battery, thermal, and store gates in section 10 pass. |
+| `wearos` | Debug watch APK in CI. A separate signed Wear OS AAB is the Play upload candidate. | Development builds only ([wearables guide](wearables.md)). No release until watch hardware, battery, thermal, and store gates in section 10 pass. |
 | `watchos` | Unsigned Apple Watch app with WidgetKit extension ([Xcode host](../platforms/watchos/README.md)) | Development packages. Distribution requires the signed-app and watch hardware gates in section 10. |
 | `harmonyos` / `harmonyos-watch` | Experimental HarmonyOS phone/tablet and Huawei Watch HAP (`platforms/harmonyos`) | Experimental development builds only ([wearables guide](wearables.md)). No release until HarmonyOS SDK/device gates in section 10 pass. |
 
@@ -46,9 +46,9 @@ claims are already present. Each affects only the destinations listed.
 | Landing | Keep public claims aligned with what is released. The site states that the Mac app and the CLI are built from source, and that screenshots leave out known password managers and detected private windows rather than promising "never". | Reviewed landing copy and `/privacy` against released platforms and behavior before promotion (section 6). |
 | Relay | Prove persistent migrations, consistent backups, restore and client reconnection. | Restore drill, previous image digest and schema compatibility result. |
 | Desktop | Verify the separated daemon/UI login entries (resolved in code). The daemon's LaunchAgent label is `dev.leptoskit.quant.daemon`; the menu-bar app's login entry keeps the bundle identifier `dev.leptoskit.quant`. `quant service install` and `uninstall` move or remove an entry the old installer wrote under the old label, recognised by its `daemon` argument, and never touch the app's own entry. | On an installed build, toggling "Open Quant at login" leaves the daemon's entry alone (section 8). |
-| Desktop | Package and update the daemon as well as the menu-bar app. The app is currently a client of a separately installed daemon. The `desktop` job of `application-targets` now uploads a development artifact named `quant-desktop-macos` (a tarball of `App.app` and the release `quant` binary, ad-hoc signed, not notarized); it is for the owner's own pilot, not a distribution package. | Fresh-machine installation, stable executable paths, daemon discovery and upgrade/uninstall tests. |
+| Desktop | The `desktop` job uploads `quant-desktop-macos-dev`, an ad-hoc ZIP containing the menu-bar app and daemon in the documented installation layout. Section 8 defines the Developer ID packaging path. | Fresh-machine installation, daemon discovery and signed upgrade/uninstall tests. |
 | Desktop | Produce a distribution signature. The SDK build currently applies an ad-hoc signature; `--release` alone is insufficient. | Developer ID signature, required entitlements, notarization and Gatekeeper checks. |
-| Desktop | Verify capture consent for the executable that actually requests access. | Required purpose strings, permission denial/revocation tests, and approved capture from an installed build. The menu-bar host's current plist alone does not prove this. |
+| Desktop | Verify capture consent for the `quant` executable. The desktop packaging job checks its embedded `Info.plist`, including the `dev.leptoskit.quant.daemon` identifier, microphone and speech purpose strings, and versions. It verifies both signatures after extracting the development ZIP. | Verify first-use attribution, denial and revocation, and approved capture and transcription from an installed build (section 8). |
 | Desktop | Synchronize package/app versions and architecture support. | Workspace/config version, plist version/build number, CLI version and native architecture recorded together. |
 | Web/mobile | Verify the owner console and [watchOS packaging](../platforms/watchos/README.md), and measure the mobile and watch development builds. `web`, `android`, `ios`, `wearos`, `watchos`, `harmonyos` and `harmonyos-watch` are selectable for development builds. | Acceptance evidence for the exact candidate in section 10. |
 | Android and Wear OS | Confirm the SDK pin includes the foreground-service fix in https://github.com/leptoskit/leptoskit/pull/1027, which the pinned SDK already has. Before that fix, the Android app crashed about a second after launch on Android 14 and later because the SDK's background plugin restarted its foreground service without a service type (`InvalidForegroundServiceTypeException`), reproduced on Android 14 and Android 16 phones. | Before any Android or Wear OS build is handed to anyone, the app is seen to stay running on an Android 14 or later device with its collecting notification showing. |
@@ -175,16 +175,18 @@ leptoskit --app-target landing build --release
 leptoskit --app-target relay lint --no-clippy --deny-warnings
 leptoskit --app-target relay build --release
 leptoskit --app-target desktop lint --no-clippy --deny-warnings
-leptoskit --app-target desktop build --release
+SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \
+  leptoskit --app-target desktop build --release
 cargo build --locked --release -p quant_cli --bin quant
 ```
 
 Run the desktop build on a supported Mac. The `desktop` job of
 `application-targets` also runs
-`cargo build --locked --release -p quant_cli --bin quant`, so that command no
-longer needs a separate local run when the candidate has a green
-`application-targets` run. Package/architecture checks and container builds are
-additional gates; a local Rust build does not substitute for them.
+`cargo build --locked --release -p quant_cli --bin quant` and checks the
+staged executable's [privacy metadata and signature](desktop.md#capture-permissions).
+A green `application-targets` run covers these checks for the candidate.
+Package/architecture checks and container builds are additional gates; a local
+Rust build does not substitute for them.
 
 ## 5. Build artifacts once
 
@@ -362,39 +364,88 @@ TLS, health and rollback requirements when using either alternative.
 
 ### Distribution package
 
-Close the desktop prerequisites in section 2 first. Preserve the bundle ID
-`dev.leptoskit.quant` and the signing team across updates unless an identity
-migration has been designed and tested.
+Close the desktop prerequisites in section 2 first. Preserve the app's bundle
+ID `dev.leptoskit.quant`, the CLI's signing identifier
+`dev.leptoskit.quant.daemon`, and the signing team across updates unless an
+identity migration has been designed and tested.
 
-Package the menu-bar app and CLI/daemon together with a documented, stable
-installation layout. Configure daemon startup only after the owner initializes
-or selects a vault. Preserve `QUANT_HOME`, client configuration and keychain
-identity on upgrades; never run `quant init` as an upgrade step. An installation
-without a keychain-stored vault key must support the documented interactive
-unlock path rather than launching an unattended process that cannot unlock.
+The ZIP contains a single `Quant.app`. Installing it in `/Applications` puts
+the menu-bar executable at `/Applications/Quant.app/Contents/MacOS/App` and the
+CLI and daemon at `/Applications/Quant.app/Contents/MacOS/quant`. Replace the
+whole bundle on upgrade so removed resources cannot survive and invalidate
+the signature. See [installing, upgrading and removing Quant](desktop.md#install-and-upgrade).
 
-Use Developer ID distribution, hardened runtime and the reviewed entitlements.
-Sign nested executable code before the outer bundle and verify every shipped
-executable. Do not substitute a blanket signing command for checking the
-package's actual contents. Apple describes these requirements in
-[Developer ID distribution](https://developer.apple.com/developer-id/).
-
-After signing, submit a packaging copy with a preconfigured keychain profile:
+Build both artifacts from the same checkout with the pinned Leptoskit CLI
+and Rust toolchain, on the architecture being packaged:
 
 ```sh
-xcrun notarytool submit "$QUANT_NOTARIZATION_ARCHIVE" \
-  --keychain-profile "$QUANT_NOTARY_PROFILE" --wait
-xcrun stapler staple "$QUANT_SIGNED_APP"
-xcrun stapler validate "$QUANT_SIGNED_APP"
-codesign --verify --strict --verbose=2 "$QUANT_SIGNED_APP"
-spctl --assess --type execute --verbose=2 "$QUANT_SIGNED_APP"
+leptoskit --app-target desktop build --release
+cargo build --locked --release -p quant_cli --bin quant
+scripts/package-macos.sh dev .leptoskit/macos/App.app target/release/quant \
+  "/tmp/quant-desktop-macos-$(uname -m)-$(git rev-parse HEAD)-dev.zip"
 ```
 
-Require an accepted notarization result and inspect its log. Staple the app,
-then recreate a final ZIP if ZIP distribution is used; the ZIP submitted for
-notarization is not automatically the final download. Record checksums after
-this step. Apple documents the sequence in its
-[notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+The desktop CI job uploads this ad-hoc build as `quant-desktop-macos-dev`.
+The ZIP filename records the actual checked-out revision and architecture.
+Use a separate copy for Developer ID signing. Set `QUANT_TEAM_ID` to the
+release team, `QUANT_APP_SIGN_ID` to its Developer ID Application identity,
+and `QUANT_APP_PROFILE` to its Developer ID provisioning profile for
+`dev.leptoskit.quant`. The app's team-qualified application identifier
+provides a stable default access group for Touch ID. The daemon uses the
+Audio Input entitlement under the hardened runtime and still needs the
+owner's permission. [macOS provisioning profiles](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)
+and [hardened runtime resource access](https://developer.apple.com/documentation/xcode/configuring-the-hardened-runtime).
+
+```sh
+stage=$(mktemp -d)
+app="$stage/Quant.app"
+ditto .leptoskit/macos/App.app "$app"
+install -m 0755 target/release/quant "$app/Contents/MacOS/quant"
+cp "$QUANT_APP_PROFILE" "$app/Contents/embedded.provisionprofile"
+sed "s/@TEAM_ID@/${QUANT_TEAM_ID}/g" platforms/macos/App.entitlements > "$stage/App.entitlements"
+codesign --force --sign "$QUANT_APP_SIGN_ID" --options runtime --timestamp \
+  --identifier dev.leptoskit.quant.daemon --entitlements platforms/macos/Daemon.entitlements \
+  "$app/Contents/MacOS/quant"
+codesign --force --sign "$QUANT_APP_SIGN_ID" --options runtime --timestamp \
+  --entitlements "$stage/App.entitlements" "$app"
+scripts/package-macos.sh release "$QUANT_TEAM_ID" "$app" "$stage/Quant-notary.zip"
+```
+
+The release command verifies the menu-bar bundle, embedded CLI metadata and
+both code signatures before writing the archive. It checks the Developer ID
+Application certificate chain and team, hardened runtime, secure timestamp,
+reviewed entitlements, and app profile identifiers. It also verifies a
+disposable expansion of the ZIP. Each ZIP carries one matching architecture
+for both executables. Keep the default designated requirements when signing.
+
+After signing, submit the candidate with a preconfigured keychain profile:
+
+```sh
+xcrun notarytool submit "$stage/Quant-notary.zip" \
+  --keychain-profile "$QUANT_NOTARY_PROFILE" --wait
+xcrun notarytool log "$QUANT_NOTARY_SUBMISSION_ID" \
+  --keychain-profile "$QUANT_NOTARY_PROFILE" "$stage/notary-log.json"
+# Continue after the submission is accepted and the log is reviewed.
+xcrun stapler staple "$app"
+xcrun stapler validate "$app"
+spctl --assess --type execute --verbose=2 "$app"
+scripts/package-macos.sh release "$QUANT_TEAM_ID" "$app" \
+  "$stage/Quant-$(uname -m)-$(git rev-parse HEAD).zip"
+```
+
+Record the checked-out commit, pinned toolchain and SDK, architecture,
+notarization ID and log, and the final ZIP's SHA-256. Set
+`QUANT_NOTARY_SUBMISSION_ID` from the submission result. Verify the downloaded
+ZIP before moving its app to the installation path. [Apple's notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+
+For a local packaging smoke check, expand the ZIP under a temporary directory
+and move the bundle into a scratch `Applications` folder. Expand a second
+archive separately, move the first bundle aside, then move the second bundle
+to the same path. After both moves, check the nested signatures with
+`codesign --verify --deep --strict` and run only the bundled CLI's
+`--version`. Compare disposable vault and client configuration snapshots
+across the replacement and confirm only the bundle moved. Keep the first
+bundle available to repeat the same replacement in reverse.
 
 ### Installed-build acceptance
 
@@ -410,9 +461,16 @@ architectures whose final packages were tested.
   does not alter the daemon. Closing the window hides it and keeps its guest
   loaded while the menu-bar service remains available. Quitting UI and stopping
   capture have clearly tested behavior.
-- Capture consent, denial, revocation, pause/resume, screen lock, sleep/wake
-  and offline recovery behave correctly. Test microphone/screen permissions
-  on the actual installed executable identities.
+- Use a clean macOS user session with a disposable vault and synthetic inputs.
+  Exercise the installed daemon at its stable path through its LaunchAgent.
+  Record which executable macOS attributes Microphone, Screen Recording and
+  Speech Recognition to. Verify first-use prompts where requested, denial,
+  revocation after a grant, and approved capture and transcription. Run
+  `quant capture authorize-speech` in a terminal using the installed daemon
+  executable, then verify the LaunchAgent can transcribe a new synthetic clip.
+  Record the attribution of both invocations and confirm startup and background
+  transcription never show a Speech Recognition prompt. Repeat after a signed
+  upgrade and check pause/resume, screen lock, sleep/wake and offline recovery.
 - Screen OCR runs on demand in an internal mode of the signed `quant`
   executable. A fresh Vision worker has up to 15 seconds for Fast or 120
   seconds for Accurate to allow for model compilation. Once warmed up,
@@ -585,6 +643,84 @@ and an internal-testing distribution first. Record supported OS versions and
 device classes, migration behavior and a recovery strategy; mobile storefronts
 may require a replacement release rather than an immediate downgrade. Verify
 current platform/store requirements when that release is implemented.
+
+### Android and Wear OS bundle verification
+
+Both hosts use `dev.leptoskit.quant` and belong under one Play listing.
+Use the mobile track for the phone AAB and the dedicated Wear OS track
+for the watch AAB.
+Reserve each code in the release record before building. A code must be
+positive, at most 2,100,000,000, higher than the previous releases for its
+form factor, and unused across the entire listing, including test tracks
+and the other form factor. Allocate codes independently so either target
+can ship on its own schedule. Check the listing's history when assigning a
+code. The local verifier checks the bundle against the reserved code.
+[Dedicated Play tracks](https://support.google.com/googleplay/android-developer/answer/13295490),
+[Wear OS packaging](https://developer.android.com/training/wearables/packaging),
+[Android version codes](https://developer.android.com/studio/publish/versioning).
+
+From a clean checkout of the candidate, use the Leptoskit CLI revision
+pinned in `Cargo.toml`, JDK 17, Android SDK platform 36, an Android NDK and
+CMake, and Rust targets `aarch64-linux-android` and `wasm32-unknown-unknown`.
+Set `BUNDLETOOL_JAR` to the official standalone
+[bundletool 1.18.3 JAR](https://github.com/google/bundletool/releases/tag/1.18.3).
+For a rehearsal, put a fresh disposable keystore outside the checkout and
+set `LEPTOSKIT_ANDROID_KEYSTORE`, `LEPTOSKIT_ANDROID_KEYSTORE_PASSWORD`,
+`LEPTOSKIT_ANDROID_KEY_ALIAS` and `LEPTOSKIT_ANDROID_KEY_PASSWORD` to its
+values. Use the rehearsal key's public certificate fingerprint for the
+local check and keep the resulting artifacts out of release channels. For
+a Play candidate, use the registered upload key from the deployment secret
+store and the expected SHA-256 fingerprint from Play's upload certificate.
+Play signs the APKs it delivers with the app signing key. Keep the
+existing package and app signing identity for upgrades.
+[Play App Signing](https://developer.android.com/studio/publish/app-signing).
+
+Set `PHONE_VERSION_CODE` and `WATCH_VERSION_CODE` to the reserved integers
+for the targets being built and `UPLOAD_CERT_SHA256` to the public
+fingerprint. Run the two build-and-verify pairs independently as needed.
+
+```sh
+leptoskit --app-target android build --release --build-number "$PHONE_VERSION_CODE" &&
+  java -cp "$BUNDLETOOL_JAR" scripts/VerifyAndroidBundle.java android \
+    platforms/android/app/build/outputs/bundle/release/app-release.aab \
+    "$PHONE_VERSION_CODE" "$UPLOAD_CERT_SHA256"
+
+leptoskit --app-target wearos build --release --build-number "$WATCH_VERSION_CODE" &&
+  java -cp "$BUNDLETOOL_JAR" scripts/VerifyAndroidBundle.java wearos \
+    platforms/wearos/app/build/outputs/bundle/release/app-release.aab \
+    "$WATCH_VERSION_CODE" "$UPLOAD_CERT_SHA256"
+```
+
+The `native build android` and `native build wearos` entry points also accept
+`--release --build-number` and write the same target-specific outputs. The
+local gate verifies the signature on every payload entry, validates the AAB
+with bundletool, and checks the package, version, SDK levels, debuggable flag,
+ARM64 JNI library and guest container. In the packaged manifest, it checks
+that the exported phone enrollment activity accepts `quant://link` with a
+VIEW filter containing BROWSABLE and DEFAULT. For Wear OS it checks watch
+targeting and standalone mode, the exported Tile and Complication services
+with their platform binding permissions and intent actions, and the
+Complication's SHORT_TEXT type and update period of zero for push updates
+or at least 300 seconds for periodic updates. Both bundles
+target API 36. The phone has min SDK 26 and the watch has min SDK 30. Both
+currently package only `arm64-v8a`, so devices that need a 32-bit or x86
+binary are outside this package's device coverage.
+[Play target API policy](https://support.google.com/googleplay/android-developer/answer/11926878).
+
+Run `bash tests/android-release.sh` with `BUNDLETOOL_JAR`, `ANDROID_HOME`
+and `ANDROID_NDK_HOME` set and Android SDK Build Tools 36.0.0 installed.
+The test creates its own disposable key and checks signed synthetic phone
+and watch bundles and rejection of unsigned, debuggable, or incomplete
+bundles. CI still packages debug APKs for development.
+
+Keep the verifier output with the Quant and SDK SHAs, tool versions, track,
+prior version code, and previous artifact reference. Before Play testing,
+check [16 KB page compatibility](https://developer.android.com/guide/practices/page-sizes)
+for the generated APKs and their ELF libraries. Hardware, enrollment
+upgrades and Play track acceptance remain release gates. If rollout fails,
+halt the affected track and rebuild the last known-good source with a
+fresh higher version code on that track. Verify the replacement AAB and
+rerun the affected device checks before resuming.
 
 ### HarmonyOS development HAPs
 
