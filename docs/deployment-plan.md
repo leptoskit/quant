@@ -41,7 +41,7 @@ claims are already present. Each affects only the destinations listed.
 | Destination | Prerequisite | Evidence required before distribution |
 | --- | --- | --- |
 | All | Record an immutable candidate and test results. Current CI checks builds/tests; it does not publish a complete release. `ci`, `application-targets` and `containers` can be started by hand (`gh workflow run ci.yml --ref <ref>`, likewise `apps.yml` and `containers.yml`; `ci.yml` and `apps.yml` also accept `-f ref=<sha>` for an exact commit). That matters because merges made by `sync-leptoskit.yml` use the repository token, which starts no `push` run, so the newest `main` commit can have no recorded run of its own. | Exact Quant SHA, SDK SHA, tool versions, checks, artifact hashes and rollback references. |
-| Containers | Verify both actual Docker builds. Both Dockerfiles copy `rust-toolchain.toml` and install that toolchain before installing the SDK CLI, pin the Rust and Debian base images by multi-architecture digest, verify the binaryen and esbuild downloads by SHA-256 (landing), and run as the numeric user `10001:10001`. `containers.yml` builds each image for `linux/amd64` and smoke-tests it read-only as that user, including a restart of the relay on the same volume. | A green `containers` run on the candidate commit, with pinned digests refreshed deliberately as their own change. |
+| Containers | Verify both actual Docker builds. Both Dockerfiles copy `rust-toolchain.toml` and install that toolchain before installing the SDK CLI, pin the Rust and Debian base images by multi-architecture digest, verify the binaryen and esbuild downloads by SHA-256 (landing), and run as the numeric user `10001:10001`. `containers.yml` builds each image for `linux/amd64`, runs it read-only as that user, checks the landing's `/`, `/privacy`, unknown-route 404 and the hydration bundle files its HTML names, and gates the relay on persistence and recovery: it seeds a synthetic invite with `/app/server invite add`, restarts on the same volume, stops writers cleanly, restores a copy into a fresh volume and finds the same invite with `/app/server invite list`. A fresh database, an empty backup or a failed restore fails the job. | A green `containers` run on the candidate commit, with pinned digests refreshed deliberately as their own change; the persisted and restored invite rows are the restart and restore evidence. |
 | Containers | Set owned app names, region, domains, registry access and machine capacity. Both checked-in Fly app names are template values (`quant-landing` in `deploy/landing/fly.toml` and `relay` in `deploy/relay/fly.toml`), and neither file sets a primary region; the commands in sections 6 and 7 pass it explicitly. | Reviewed environment inventory and successful staging deployment. |
 | Landing | Keep public claims aligned with what is released. The site states that the Mac app and the CLI are built from source, and that screenshots leave out known password managers and detected private windows rather than promising "never". | Reviewed landing copy and `/privacy` against released platforms and behavior before promotion (section 6). |
 | Relay | Prove persistent migrations, consistent backups, restore and client reconnection. | Restore drill, previous image digest and schema compatibility result. |
@@ -151,7 +151,7 @@ For shared core changes, require the core Clippy/tests on macOS and Linux as
 defined in [ci.yml](../.github/workflows/ci.yml). For each shipping target,
 require its package checks, tests, Leptoskit lint and production build from
 [apps.yml](../.github/workflows/apps.yml), and for container targets require the
-image build and read-only smoke test from
+image build and read-only route, restart and restore smoke test from
 [containers.yml](../.github/workflows/containers.yml). Run the landing's
 hydrated browser regression checks against the production bundle, not just an
 SSR response. Test SQLCipher and migrations when the SDK or SQLite dependencies
@@ -428,6 +428,10 @@ For the relay, stop writers for a consistent database/volume backup, preserve
 any WAL/journal files, and save it outside the active volume. Record snapshot
 IDs and image/schema versions. Automatic Fly snapshots are supplementary,
 not the only backup; see [snapshot recovery](https://docs.fly.io/volumes/snapshots).
+The container gate repeats that copy path: it seeds a synthetic invite through
+`/app/server invite add`, stops the relay cleanly, copies `/data` and restores
+it into a fresh volume, then requires `/app/server invite list` to find the
+same row. A fresh or empty database is a failed restore.
 
 Take backups before every state-changing upgrade and schedule regular backups
 between releases. Choose retention, maximum acceptable data loss and recovery
