@@ -155,48 +155,13 @@ pub async fn pair(
 			"only agents pair with an agent identity".into(),
 		));
 	}
-	// A client that already has a pairing waiting gets its code back. A
-	// caller may poll while it waits for the owner, and each request must not
-	// write another `pair.request` audit entry for one waiting client.
-	if let Some(client) = state.vault.store.client_by_key(&body.public_key)?
-		&& client.status == ClientStatus::Pending
-	{
-		return Ok(Json(pair_response(&client)));
-	}
-	let client = state.vault.store.register_client(
+	let client = state.vault.store.request_pairing(
 		&body.name,
 		kind_in(body.kind),
 		body.public_key,
 		&scopes,
 		body.agent.as_ref(),
 	)?;
-	if client.status == ClientStatus::Pending {
-		state.vault.store.audit(
-			AuditEvent::new(
-				Actor::Unknown {
-					claimed: Some(client.name.clone()),
-				},
-				"pair.request",
-				client.id.to_string(),
-				Outcome::Allowed {
-					records: 0,
-					bytes: 0,
-				},
-			)
-			.detail(serde_json::json!({
-				"scopes": scopes.to_strings(),
-				"code": client.pairing_code(),
-				"agent": client.agent.as_ref().map(|agent| serde_json::json!({
-					"product": agent.product,
-					"vendor": agent.vendor,
-					"model": agent.model,
-					"version": agent.version,
-					"host": agent.host,
-					"operator": agent.operator,
-				})),
-			})),
-		)?;
-	}
 	Ok(Json(pair_response(&client)))
 }
 

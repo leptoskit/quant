@@ -35,7 +35,7 @@ quant/
   tests/landing/       hydrated browser checks
   scripts/android-device.sh   build, install and drive the app on a USB phone
   scripts/wearos-device.sh    build, install and open Quant on a Wear OS watch
-  scripts/watchos-device.sh   build and install Quant on an Apple Watch
+  scripts/watchos-device.sh   build and inspect unsigned watchOS packages
   scripts/harmonyos-device.sh build and install Quant on a Huawei Watch / HarmonyOS device
   .leptoskit/          generated host/plugin state (ignored)
   dist/<target>/       isolated web/server output (ignored)

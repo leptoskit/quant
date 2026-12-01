@@ -2,6 +2,7 @@
 //! worker against a live pinned-TLS `quantd` daemon.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -124,26 +125,32 @@ struct WorkerHarness {
 	thread: Option<std::thread::JoinHandle<()>>,
 	shared: Arc<Shared>,
 	next: u64,
-	_dir: tempfile::TempDir,
+	dir: tempfile::TempDir,
 }
 
 impl WorkerHarness {
 	fn start(name: &str, is_watch: bool) -> Self {
+		Self::with_config(|data| {
+			Config {
+				data,
+				name: name.into(),
+				tz: TimeZone::UTC,
+				is_watch,
+			}
+		})
+	}
+
+	fn with_config(configure: impl FnOnce(PathBuf) -> Config) -> Self {
 		let dir = tempfile::tempdir().unwrap();
 		let shared = Arc::new(Shared::default());
-		let config = Config {
-			data: dir.path().join("data"),
-			name: name.into(),
-			tz: TimeZone::UTC,
-			is_watch,
-		};
+		let config = configure(dir.path().join("data"));
 		let (jobs, thread) = quant_phone::spawn(config, Arc::clone(&shared)).unwrap();
 		Self {
 			jobs: Some(jobs),
 			thread: Some(thread),
 			shared,
 			next: 1,
-			_dir: dir,
+			dir,
 		}
 	}
 
@@ -184,14 +191,18 @@ impl WorkerHarness {
 	fn snapshot(&self) -> Snapshot {
 		self.shared.snapshot_since(0).unwrap()
 	}
-}
 
-impl Drop for WorkerHarness {
-	fn drop(&mut self) {
+	fn stop(&mut self) {
 		drop(self.jobs.take());
 		if let Some(thread) = self.thread.take() {
 			let _ = thread.join();
 		}
+	}
+}
+
+impl Drop for WorkerHarness {
+	fn drop(&mut self) {
+		self.stop();
 	}
 }
 
@@ -205,6 +216,9 @@ fn bounded_boot_counter(timestamp: f64, reported_steps: u64) -> Vec<u8> {
 	out.extend_from_slice(&0.0_f64.to_le_bytes());
 	out
 }
+
+#[path = "wearable/complication.rs"]
+mod complication;
 
 #[tokio::test]
 async fn watch_and_companion_sync_pair_collect_and_deliver() {
@@ -312,6 +326,10 @@ async fn watch_and_companion_sync_pair_collect_and_deliver() {
 	.unwrap();
 	let w_frame = Reading::Wearable(&w_batch).encode().unwrap();
 	assert!(worker.send(Job::Reading(w_frame.clone())).await.ok);
+	assert_eq!(
+		worker.snapshot().latest_heart_rate_time_ms,
+		Some(now_ms - 5_000)
+	);
 
 	let ble_batch = ble::NotificationBatch {
 		dropped: 0,
@@ -327,6 +345,10 @@ async fn watch_and_companion_sync_pair_collect_and_deliver() {
 	.unwrap();
 	let ble_frame = Reading::Ble(&ble_batch).encode().unwrap();
 	assert!(worker.send(Job::Reading(ble_frame)).await.ok);
+	assert_eq!(
+		worker.snapshot().latest_heart_rate_time_ms,
+		Some(now_ms - 2_000)
+	);
 
 	// Pause local phone collection — companion watch ferrying must still
 	// succeed without mutating phone `steps_today` or `Source::Wearable`.
@@ -348,6 +370,7 @@ async fn watch_and_companion_sync_pair_collect_and_deliver() {
 
 	let snap = worker.snapshot();
 	assert_eq!(snap.latest_heart_rate_bpm, Some(68));
+	assert_eq!(snap.latest_heart_rate_time_ms, None);
 	// Only the local wearable reading counts toward phone `steps_today`.
 	assert_eq!(snap.steps_today, Some(350));
 	assert_eq!(snap.watch_name.as_deref(), Some("Pixel Watch 3"));
@@ -406,6 +429,48 @@ async fn watch_and_companion_sync_pair_collect_and_deliver() {
 	assert_eq!(worker.snapshot().link, Link::Revoked);
 	assert!(worker.send(Job::Reading(pair_frame)).await.ok);
 	assert!(matches!(worker.snapshot().link, Link::Pending { .. }));
+}
+
+#[tokio::test]
+async fn native_app_configuration_requests_the_destination_pairing_scopes() {
+	let daemon = daemon().await;
+	let mut worker = WorkerHarness::with_config(Config::for_app);
+	let reply = worker
+		.send(Job::Command(Command::Pair {
+			link: daemon.link.clone(),
+		}))
+		.await;
+	assert!(reply.ok);
+	let clients = OwnerSession::open(daemon.owner.clone(), PASS)
+		.await
+		.unwrap()
+		.clients()
+		.await
+		.unwrap();
+	let [pending] = clients.as_slice() else {
+		panic!("expected one pairing request");
+	};
+	let target = std::env::var("LEPTOSKIT_APP_TARGET").ok();
+	let (expected_scopes, expected_name): (&[&str], Option<&str>) = match target.as_deref() {
+		Some("harmonyos-watch") => (&WATCH_SCOPES, Some("Huawei Watch")),
+		Some("harmonyos") => (&PHONE_SCOPES, Some("HarmonyOS phone")),
+		_ if cfg!(any(target_os = "watchos", feature = "watch")) => (&WATCH_SCOPES, None),
+		_ => (&PHONE_SCOPES, None),
+	};
+
+	if target.as_deref() == Some("harmonyos-watch") {
+		assert!(!pending.requested.iter().any(|scope| scope == "apps:write"));
+	}
+
+	assert_eq!(pending.requested, expected_scopes);
+	if let Some(name) = expected_name {
+		assert_eq!(pending.name, name);
+	}
+
+	eprintln!(
+		"{} sent pairing scopes {:?}",
+		pending.name, pending.requested
+	);
 }
 
 #[tokio::test]

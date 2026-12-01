@@ -2,6 +2,7 @@
 //! pinned TLS, queueing plugin replies exactly as the plugins encode them,
 //! and delivering them under the phone's write-only grant.
 
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,8 +17,10 @@ use leptoskit_plugin_battery as battery;
 use leptoskit_plugin_location::Fix;
 use leptoskit_plugin_location::Provider;
 use leptoskit_plugin_thermal as thermal;
+use quant_access::Scopes;
 use quant_api::ApproveRequest;
 use quant_client::Endpoint;
+use quant_client::Identity;
 use quant_client::OwnerSession;
 use quant_core::SeriesBatch;
 use quant_core::TimeRange;
@@ -28,9 +31,13 @@ use quant_model::phone::PHONE_SCOPES;
 use quant_model::phone::Reading;
 use quant_model::phone::Reply;
 use quant_model::phone::ReplyData;
+use quant_model::phone::STATS_SCOPES;
 use quant_model::phone::Snapshot;
 use quant_model::phone::Source;
+use quant_model::phone::StatsAccess;
+use quant_model::phone::StatsWindow;
 use quant_model::phone::Storage;
+use quant_model::phone::WATCH_SCOPES;
 use quant_phone::Config;
 use quant_phone::Job;
 use quant_phone::Request;
@@ -39,6 +46,10 @@ use quant_store::RecordQuery;
 use quant_store::Selector;
 use quant_store::Vault;
 use quant_store::VaultPaths;
+use tokio::io::AsyncReadExt;
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpListener;
+use tokio::net::TcpStream;
 use tokio::sync::mpsc::UnboundedSender;
 
 const PASS: &str = "correct horse battery staple";
@@ -46,6 +57,7 @@ const PASS: &str = "correct horse battery staple";
 struct Daemon {
 	state: Arc<quant_daemon::State>,
 	owner: Endpoint,
+	address: SocketAddr,
 	link: String,
 	_dir: tempfile::TempDir,
 }
@@ -90,6 +102,7 @@ async fn daemon() -> Daemon {
 	Daemon {
 		state,
 		owner: Endpoint::Unix(socket),
+		address,
 		link: format!("quant://link?addr={address}&fp={fingerprint}&vault=test"),
 		_dir: dir,
 	}
@@ -125,13 +138,16 @@ struct Phone {
 
 impl Phone {
 	fn start(data: &Path) -> Self {
-		let shared = Arc::new(Shared::default());
-		let config = Config {
+		Self::start_with(Config {
 			data: data.to_path_buf(),
 			name: "Seeker".into(),
 			tz: TimeZone::UTC,
 			is_watch: false,
-		};
+		})
+	}
+
+	fn start_with(config: Config) -> Self {
+		let shared = Arc::new(Shared::default());
 		let (jobs, thread) = quant_phone::spawn(config, Arc::clone(&shared)).unwrap();
 		Self {
 			jobs: Some(jobs),
@@ -536,4 +552,201 @@ async fn a_vault_that_is_out_of_reach_is_said_plainly_and_retried() {
 	assert!(snapshot.vault.is_some());
 	assert!(phone.command(Command::Tick).await.ok);
 	assert!(matches!(phone.snapshot().link, Link::Unreachable { .. }));
+}
+
+/// Relay the TLS connection until the daemon has processed pairing, then
+/// close it without forwarding the response.
+async fn drop_pairing_response(
+	listener: &TcpListener,
+	daemon: &Daemon,
+	identity_path: &Path,
+) -> std::io::Result<Identity> {
+	let (mut phone, _) = listener.accept().await.unwrap();
+	let before_contact = Identity::load(identity_path);
+	let mut vault = TcpStream::connect(daemon.address).await.unwrap();
+	let (mut from_phone, mut to_phone) = phone.split();
+	let (mut from_vault, mut to_vault) = vault.split();
+	let relay_reply = async {
+		let mut bytes = [0; 8192];
+		loop {
+			let length = from_vault.read(&mut bytes).await.unwrap();
+			assert_ne!(length, 0, "daemon closed before registering the key");
+			if !daemon.state.vault.store.clients().unwrap().is_empty() {
+				break;
+			}
+			to_phone.write_all(&bytes[..length]).await.unwrap();
+		}
+	};
+	tokio::select! {
+		() = relay_reply => {}
+		result = tokio::io::copy(&mut from_phone, &mut to_vault) => {
+			panic!("worker closed before the daemon registered its key: {result:?}");
+		}
+	}
+	before_contact
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn collector_persists_its_key_before_contact_and_reuses_it_after_a_lost_reply() {
+	let daemon = daemon().await;
+	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let link = daemon.link.replace(
+		&daemon.address.to_string(),
+		&listener.local_addr().unwrap().to_string(),
+	);
+	let dir = tempfile::tempdir().unwrap();
+	let data = dir.path().to_path_buf();
+	let config = Config::for_app(data.clone());
+	let identity_path = data.join("phone.identity.json");
+	let mut phone = Phone::start_with(config.clone());
+	assert_eq!(phone.settled().await.link, Link::Unpaired);
+	assert!(phone.command(Command::Upload).await.ok);
+	assert!(
+		!phone
+			.command(Command::Pair {
+				link: "invalid".into()
+			})
+			.await
+			.ok
+	);
+	assert!(!identity_path.exists());
+	assert!(!data.join("phone.companion.identity.json").exists());
+
+	let (listener, failed, before_contact) = tokio::time::timeout(Duration::from_secs(10), async {
+		let (failed, before_contact) = tokio::join!(
+			phone.command(Command::Pair { link: link.clone() }),
+			drop_pairing_response(&listener, &daemon, &identity_path),
+		);
+		(listener, failed, before_contact)
+	})
+	.await
+	.expect("the worker should pair through the loopback relay");
+	assert!(!failed.ok, "the worker received no pairing reply");
+	let before_contact = before_contact.expect("collector identity must exist before TCP contact");
+	assert_eq!(before_contact.client, None);
+	let public_key = before_contact.key().public();
+	let store = &daemon.state.vault.store;
+	let registered = store.client_by_key(&public_key).unwrap().unwrap();
+	assert_eq!(Identity::load(&identity_path).unwrap().client, None);
+	assert_eq!(phone.snapshot().storage, Storage::Locked);
+	assert!(!data.join("spool").exists());
+	phone.stop();
+
+	let address = daemon.address;
+	let forward = tokio::spawn(async move {
+		while let Ok((mut phone, _)) = listener.accept().await {
+			tokio::spawn(async move {
+				let mut vault = TcpStream::connect(address).await.unwrap();
+				let _ = tokio::io::copy_bidirectional(&mut phone, &mut vault).await;
+			});
+		}
+	});
+	let mut phone = Phone::start_with(config.clone());
+	let pending = phone.settled().await;
+	assert_eq!(
+		pending.link,
+		Link::Pending {
+			code: registered.pairing_code()
+		}
+	);
+	assert_eq!(pending.storage, Storage::Locked);
+	assert!(phone.command(Command::Pair { link: link.clone() }).await.ok);
+	let after_retry = Identity::load(&identity_path).unwrap();
+	assert_eq!(after_retry.key().public(), public_key);
+	assert_eq!(after_retry.client, Some(registered.id));
+	assert_eq!(store.clients().unwrap().len(), 1);
+	let scopes = if config.is_watch {
+		&WATCH_SCOPES[..]
+	} else {
+		&PHONE_SCOPES[..]
+	};
+	assert_eq!(registered.requested, Scopes::parse(scopes).unwrap());
+	phone.stop();
+
+	let corrupt = b"damaged collector identity";
+	std::fs::write(&identity_path, corrupt).unwrap();
+	let mut phone = Phone::start_with(config);
+	assert!(matches!(
+		phone.settled().await.link,
+		Link::Unreachable { .. }
+	));
+	assert!(!phone.command(Command::Pair { link }).await.ok);
+	assert_eq!(std::fs::read(&identity_path).unwrap(), corrupt);
+	assert_eq!(store.clients().unwrap().len(), 1);
+	assert!(!data.join("spool").exists());
+	assert!(!data.join("phone.companion.identity.json").exists());
+	forward.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_explicit_companion_requests_share_a_key_across_restart() {
+	let daemon = daemon().await;
+	let dir = tempfile::tempdir().unwrap();
+	let data = dir.path();
+	let config = Config::for_app(data.to_path_buf());
+	let collector_path = data.join("phone.identity.json");
+	let companion_path = data.join("phone.companion.identity.json");
+	let query = || {
+		Command::VaultStats {
+			window: StatsWindow::Day,
+		}
+	};
+	let mut first = Phone::start_with(config.clone());
+	assert_eq!(first.settled().await.link, Link::Unpaired);
+	assert!(!first.command(Command::RequestStats).await.ok);
+	assert!(
+		first
+			.command(Command::Pair {
+				link: daemon.link.clone()
+			})
+			.await
+			.ok
+	);
+	let collector = std::fs::read(&collector_path).unwrap();
+
+	let mut second = Phone::start_with(config.clone());
+	assert!(matches!(second.settled().await.link, Link::Pending { .. }));
+	assert!(first.command(query()).await.ok);
+	assert!(second.command(Command::RefreshCompanion).await.ok);
+	assert!(!companion_path.exists());
+
+	let (a, b) = tokio::join!(
+		first.command(Command::RequestStats),
+		second.command(Command::RequestStats),
+	);
+	assert!(a.ok && b.ok, "{a:?}, {b:?}");
+	let key = Identity::load(&companion_path).unwrap().key().public();
+	let store = &daemon.state.vault.store;
+	let companion = store.client_by_key(&key).unwrap().unwrap();
+	assert_eq!(companion.requested, Scopes::parse(STATS_SCOPES).unwrap());
+	for phone in [&mut first, &mut second] {
+		let reply = phone.command(Command::RequestStats).await;
+		assert!(reply.ok, "{reply:?}");
+		let identity = Identity::load(&companion_path).unwrap();
+		assert_eq!(identity.key().public(), key);
+		assert_eq!(identity.client, Some(companion.id));
+		phone.stop();
+	}
+	assert_eq!(store.clients().unwrap().len(), 2);
+
+	let mut phone = Phone::start_with(config.clone());
+	let started = phone.settled().await;
+	assert_eq!(started.storage, Storage::Locked);
+	assert!(phone.command(Command::RequestStats).await.ok);
+	assert_eq!(Identity::load(&companion_path).unwrap().key().public(), key);
+	assert!(phone.command(Command::ForgetCompanion).await.ok);
+	assert!(phone.command(query()).await.ok);
+	assert_eq!(phone.snapshot().stats.access, StatsAccess::NotRequested);
+	assert!(!companion_path.exists());
+	phone.stop();
+
+	let corrupt = b"damaged companion identity";
+	std::fs::write(&companion_path, corrupt).unwrap();
+	let mut phone = Phone::start_with(config);
+	phone.settled().await;
+	assert!(!phone.command(Command::RequestStats).await.ok);
+	assert_eq!(std::fs::read(&companion_path).unwrap(), corrupt);
+	assert_eq!(std::fs::read(&collector_path).unwrap(), collector);
+	assert_eq!(store.clients().unwrap().len(), 2);
+	assert!(!data.join("spool").exists());
 }

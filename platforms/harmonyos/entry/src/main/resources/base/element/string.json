@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "permission_health",
+      "value": "Quant reads health data, such as heart rate, for your private vault."
+    },
+    {
+      "name": "permission_motion",
+      "value": "Quant reads step counts for your private vault."
+    },
+    {
+      "name": "permission_bluetooth",
+      "value": "Quant connects to Bluetooth sensors to collect their readings."
+    }
+  ]
+}

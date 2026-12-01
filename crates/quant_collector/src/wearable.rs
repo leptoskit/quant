@@ -148,6 +148,8 @@ pub struct WearableReport {
 	pub dropped: u32,
 	/// Latest valid heart rate in BPM observed in this batch.
 	pub latest_heart_rate_bpm: Option<u16>,
+	/// Timestamp of the heart rate reading, in Unix milliseconds.
+	pub latest_heart_rate_time_ms: Option<i64>,
 	/// Steps counted across `Steps` readings in this batch.
 	pub steps_delta: u64,
 }
@@ -163,6 +165,15 @@ pub struct BleReport {
 	pub dropped: u32,
 	/// Latest valid heart rate in BPM observed in this batch.
 	pub latest_heart_rate_bpm: Option<u16>,
+	/// Timestamp of the heart rate reading, in Unix milliseconds.
+	pub latest_heart_rate_time_ms: Option<i64>,
+}
+
+fn note_heart_rate(bpm: &mut Option<u16>, time: &mut Option<i64>, sample: u16, time_ms: i64) {
+	if time.is_none_or(|previous| time_ms >= previous) {
+		*bpm = Some(sample);
+		*time = Some(time_ms);
+	}
 }
 
 impl Spool {
@@ -433,7 +444,12 @@ impl Spool {
 						hr_points.push((*time_ms, *bpm));
 						#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 						let rounded = bpm.round().clamp(1.0, f64::from(u16::MAX)) as u16;
-						report.latest_heart_rate_bpm = Some(rounded);
+						note_heart_rate(
+							&mut report.latest_heart_rate_bpm,
+							&mut report.latest_heart_rate_time_ms,
+							rounded,
+							*time_ms,
+						);
 					}
 				}
 				wearable::Reading::HrvIbi {
@@ -553,7 +569,12 @@ impl Spool {
 							record = record.with("avg_heart_rate_bpm", bpm);
 							#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 							let rounded = bpm.round().clamp(1.0, f64::from(u16::MAX)) as u16;
-							report.latest_heart_rate_bpm = Some(rounded);
+							note_heart_rate(
+								&mut report.latest_heart_rate_bpm,
+								&mut report.latest_heart_rate_time_ms,
+								rounded,
+								*time_ms,
+							);
 						}
 						record.id = record_id(
 							"health.ecg",
@@ -744,7 +765,12 @@ impl Spool {
 				match gatt::HeartRateMeasurement::decode(&notif.value) {
 					Ok(hr) if hr.bpm > 0 => {
 						hr_points.push((notif.time_ms, f64::from(hr.bpm)));
-						report.latest_heart_rate_bpm = Some(hr.bpm);
+						note_heart_rate(
+							&mut report.latest_heart_rate_bpm,
+							&mut report.latest_heart_rate_time_ms,
+							hr.bpm,
+							notif.time_ms,
+						);
 						if let Some(rmssd) = hr.rmssd_ms() {
 							hrv_points.push((notif.time_ms, rmssd));
 						}
@@ -764,7 +790,12 @@ impl Spool {
 							#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 							let rounded =
 								plx.pulse_bpm.round().clamp(1.0, f64::from(u16::MAX)) as u16;
-							report.latest_heart_rate_bpm = Some(rounded);
+							note_heart_rate(
+								&mut report.latest_heart_rate_bpm,
+								&mut report.latest_heart_rate_time_ms,
+								rounded,
+								notif.time_ms,
+							);
 						}
 					}
 					Err(_) => report.skipped += 1,

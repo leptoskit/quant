@@ -1,0 +1,325 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		000000000000000000000063 /* ComplicationSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000062 /* ComplicationSnapshot.swift */; };
+		000000000000000000000064 /* ComplicationSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000062 /* ComplicationSnapshot.swift */; };
+		000000000000000000000001 /* WatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000002 /* WatchApp.swift */; };
+		000000000000000000000003 /* GeneratedPlugins.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000004 /* GeneratedPlugins.swift */; };
+		000000000000000000000005 /* ComplicationWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000006 /* ComplicationWidget.swift */; };
+		000000000000000000000007 /* bundle in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000008 /* bundle */; };
+		000000000000000000000009 /* capabilities.json in Resources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000A /* capabilities.json */; };
+		00000000000000000000000B /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000C /* assets */; };
+		00000000000000000000000D /* QuantComplication.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000E /* QuantComplication.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		00000000000000000000000F /* LeptosKitBridge in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000010 /* LeptosKitBridge */; };
+		000000000000000000000011 /* LeptosKitBattery in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000012 /* LeptosKitBattery */; };
+		000000000000000000000013 /* LeptosKitBle in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000014 /* LeptosKitBle */; };
+		000000000000000000000015 /* LeptosKitHealth in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000016 /* LeptosKitHealth */; };
+		000000000000000000000017 /* LeptosKitLocation in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000018 /* LeptosKitLocation */; };
+		000000000000000000000019 /* LeptosKitPedometer in Frameworks */ = {isa = PBXBuildFile; productRef = 00000000000000000000001A /* LeptosKitPedometer */; };
+		00000000000000000000001B /* LeptosKitSecureStore in Frameworks */ = {isa = PBXBuildFile; productRef = 00000000000000000000001C /* LeptosKitSecureStore */; };
+		00000000000000000000001D /* LeptosKitSensorsPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = 00000000000000000000001E /* LeptosKitSensorsPlugin */; };
+		00000000000000000000001F /* LeptosKitThermal in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000020 /* LeptosKitThermal */; };
+		000000000000000000000021 /* LeptosKitWatchSync in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000022 /* LeptosKitWatchSync */; };
+		000000000000000000000023 /* LeptosKitWearable in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000024 /* LeptosKitWearable */; };
+		000000000000000000000051 /* WatchGuest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000050 /* WatchGuest.swift */; };
+		000000000000000000000053 /* WatchPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000052 /* WatchPresentation.swift */; };
+		000000000000000000000055 /* BinaryTransaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000054 /* BinaryTransaction.swift */; };
+		000000000000000000000057 /* RenderTransaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000056 /* RenderTransaction.swift */; };
+		000000000000000000000059 /* WidgetProps.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000058 /* WidgetProps.swift */; };
+		00000000000000000000005B /* WidgetMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000005A /* WidgetMotion.swift */; };
+		00000000000000000000005D /* NativeRequestExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000005C /* NativeRequestExecutor.swift */; };
+		00000000000000000000005F /* NativeRustAsync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000005E /* NativeRustAsync.swift */; };
+		000000000000000000000061 /* NativeRustWorker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000060 /* NativeRustWorker.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		000000000000000000000025 /* Complication proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000026 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000027;
+			remoteInfo = QuantComplication;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		000000000000000000000028 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (00000000000000000000000D /* QuantComplication.appex in Embed App Extensions */, );
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		000000000000000000000062 /* ComplicationSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComplicationSnapshot.swift; sourceTree = "<group>"; };
+		000000000000000000000002 /* WatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WatchApp.swift"; sourceTree = "<group>"; };
+		000000000000000000000006 /* ComplicationWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ComplicationWidget.swift"; sourceTree = "<group>"; };
+		000000000000000000000029 /* WatchCommon.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "WatchCommon.xcconfig"; sourceTree = "<group>"; };
+		00000000000000000000002A /* WatchApp.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "WatchApp.xcconfig"; sourceTree = "<group>"; };
+		00000000000000000000002B /* Complication.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Complication.xcconfig"; sourceTree = "<group>"; };
+		00000000000000000000002C /* Complication-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Complication-Info.plist"; sourceTree = "<group>"; };
+		00000000000000000000002D /* Complication.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Complication.entitlements"; sourceTree = "<group>"; };
+		000000000000000000000004 /* GeneratedPlugins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GeneratedPlugins.swift"; path = "../../.leptoskit/watchos/GeneratedPlugins.swift"; sourceTree = SOURCE_ROOT; };
+		000000000000000000000008 /* bundle */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "bundle"; path = "../../.leptoskit/watchos/bundle"; sourceTree = SOURCE_ROOT; };
+		00000000000000000000000A /* capabilities.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "capabilities.json"; path = "../../.leptoskit/watchos/capabilities.json"; sourceTree = SOURCE_ROOT; };
+		00000000000000000000000C /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "assets"; path = "../../.leptoskit/watchos/assets"; sourceTree = SOURCE_ROOT; };
+		00000000000000000000002E /* QuantWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = QuantWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		00000000000000000000000E /* QuantComplication.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = QuantComplication.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000050 /* WatchGuest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WatchGuest.swift; path = "WatchGuest.swift"; sourceTree = "<group>"; };
+		000000000000000000000052 /* WatchPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WatchPresentation.swift; path = "WatchPresentation.swift"; sourceTree = "<group>"; };
+		000000000000000000000054 /* BinaryTransaction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BinaryTransaction.swift; path = "../../.leptoskit/watchos/swift-sdk/leptoskit_bridge_ffi/mobile/BinaryTransaction.swift"; sourceTree = "<group>"; };
+		000000000000000000000056 /* RenderTransaction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RenderTransaction.swift; path = "../../.leptoskit/watchos/swift-sdk/leptoskit_bridge_ffi/mobile/RenderTransaction.swift"; sourceTree = "<group>"; };
+		000000000000000000000058 /* WidgetProps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WidgetProps.swift; path = "../../.leptoskit/watchos/swift-sdk/leptoskit_bridge_ffi/mobile/WidgetProps.swift"; sourceTree = "<group>"; };
+		00000000000000000000005A /* WidgetMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WidgetMotion.swift; path = "../../.leptoskit/watchos/swift-sdk/leptoskit_bridge_ffi/mobile/WidgetMotion.swift"; sourceTree = "<group>"; };
+		00000000000000000000005C /* NativeRequestExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeRequestExecutor.swift; path = "../../.leptoskit/watchos/swift-sdk/leptoskit_bridge_ffi/mobile/NativeRequestExecutor.swift"; sourceTree = "<group>"; };
+		00000000000000000000005E /* NativeRustAsync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeRustAsync.swift; path = "../../.leptoskit/watchos/swift-sdk/leptoskit_bridge_ffi/mobile/NativeRustAsync.swift"; sourceTree = "<group>"; };
+		000000000000000000000060 /* NativeRustWorker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeRustWorker.swift; path = "../../.leptoskit/watchos/swift-sdk/leptoskit_bridge_ffi/mobile/NativeRustWorker.swift"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		00000000000000000000002F /* Watch Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00000000000000000000000F /* LeptosKitBridge in Frameworks */,
+				000000000000000000000011 /* LeptosKitBattery in Frameworks */,
+				000000000000000000000013 /* LeptosKitBle in Frameworks */,
+				000000000000000000000015 /* LeptosKitHealth in Frameworks */,
+				000000000000000000000017 /* LeptosKitLocation in Frameworks */,
+				000000000000000000000019 /* LeptosKitPedometer in Frameworks */,
+				00000000000000000000001B /* LeptosKitSecureStore in Frameworks */,
+				00000000000000000000001D /* LeptosKitSensorsPlugin in Frameworks */,
+				00000000000000000000001F /* LeptosKitThermal in Frameworks */,
+				000000000000000000000021 /* LeptosKitWatchSync in Frameworks */,
+				000000000000000000000023 /* LeptosKitWearable in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		000000000000000000000030 /* Main group */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000002 /* WatchApp.swift */,
+				000000000000000000000050 /* WatchGuest.swift */,
+				000000000000000000000052 /* WatchPresentation.swift */,
+				000000000000000000000054 /* BinaryTransaction.swift */,
+				000000000000000000000056 /* RenderTransaction.swift */,
+				000000000000000000000058 /* WidgetProps.swift */,
+				00000000000000000000005A /* WidgetMotion.swift */,
+				00000000000000000000005C /* NativeRequestExecutor.swift */,
+				00000000000000000000005E /* NativeRustAsync.swift */,
+				000000000000000000000060 /* NativeRustWorker.swift */,
+				000000000000000000000006 /* ComplicationWidget.swift */,
+				000000000000000000000062 /* ComplicationSnapshot.swift */,
+				000000000000000000000029 /* WatchCommon.xcconfig */,
+				00000000000000000000002A /* WatchApp.xcconfig */,
+				00000000000000000000002B /* Complication.xcconfig */,
+				00000000000000000000002C /* Complication-Info.plist */,
+				00000000000000000000002D /* Complication.entitlements */,
+				000000000000000000000004 /* GeneratedPlugins.swift */,
+				000000000000000000000008 /* bundle */,
+				00000000000000000000000A /* capabilities.json */,
+				00000000000000000000000C /* assets */,
+				000000000000000000000031 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		000000000000000000000031 /* Products */ = {
+			isa = PBXGroup;
+			children = (00000000000000000000002E /* QuantWatch.app */, 00000000000000000000000E /* QuantComplication.appex */, );
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		000000000000000000000032 /* QuantWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000033 /* Watch configurations */;
+			buildPhases = (
+				000000000000000000000034 /* Build Rust host */,
+				000000000000000000000035 /* Watch Sources */,
+				00000000000000000000002F /* Watch Frameworks */,
+				000000000000000000000036 /* Watch Resources */,
+				000000000000000000000028 /* Embed App Extensions */,
+			);
+			buildRules = ();
+			dependencies = (000000000000000000000037 /* Complication dependency */, );
+			name = QuantWatch;
+			packageProductDependencies = (
+				000000000000000000000010 /* LeptosKitBridge */,
+				000000000000000000000012 /* LeptosKitBattery */,
+				000000000000000000000014 /* LeptosKitBle */,
+				000000000000000000000016 /* LeptosKitHealth */,
+				000000000000000000000018 /* LeptosKitLocation */,
+				00000000000000000000001A /* LeptosKitPedometer */,
+				00000000000000000000001C /* LeptosKitSecureStore */,
+				00000000000000000000001E /* LeptosKitSensorsPlugin */,
+				000000000000000000000020 /* LeptosKitThermal */,
+				000000000000000000000022 /* LeptosKitWatchSync */,
+				000000000000000000000024 /* LeptosKitWearable */,
+			);
+			productName = QuantWatch;
+			productReference = 00000000000000000000002E /* QuantWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000027 /* QuantComplication */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000038 /* Complication configurations */;
+			buildPhases = (000000000000000000000039 /* Complication Sources */, );
+			buildRules = ();
+			dependencies = ();
+			name = QuantComplication;
+			productName = QuantComplication;
+			productReference = 00000000000000000000000E /* QuantComplication.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		000000000000000000000026 /* Project object */ = {
+			isa = PBXProject;
+			buildConfigurationList = 00000000000000000000003A /* Project configurations */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base, );
+			mainGroup = 000000000000000000000030 /* Main group */;
+			packageReferences = (
+				00000000000000000000003B /* leptoskit_bridge_ffi */,
+				00000000000000000000003C /* leptoskit_plugin_battery */,
+				00000000000000000000003D /* leptoskit_plugin_ble */,
+				00000000000000000000003E /* leptoskit_plugin_health */,
+				00000000000000000000003F /* leptoskit_plugin_location */,
+				000000000000000000000040 /* leptoskit_plugin_pedometer */,
+				000000000000000000000041 /* leptoskit_plugin_secure_store */,
+				000000000000000000000042 /* leptoskit_plugin_sensors */,
+				000000000000000000000043 /* leptoskit_plugin_thermal */,
+				000000000000000000000044 /* leptoskit_plugin_watch_sync */,
+				000000000000000000000045 /* leptoskit_plugin_wearable */,
+			);
+			productRefGroup = 000000000000000000000031 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (000000000000000000000032 /* QuantWatch */, 000000000000000000000027 /* QuantComplication */, );
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		000000000000000000000036 /* Watch Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (000000000000000000000007 /* bundle in Resources */, 000000000000000000000009 /* capabilities.json in Resources */, 00000000000000000000000B /* assets in Resources */, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		000000000000000000000034 /* Build Rust host */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ("$(QUANT_WATCH_GENERATED)/registrant.rs", );
+			name = "Build Rust host";
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/libleptoskit_bridge_ffi.a",
+				"$(DERIVED_FILE_DIR)/RustLinkFlags",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "exec /bin/sh \"$SRCROOT/build-rust.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		000000000000000000000035 /* Watch Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000001 /* WatchApp.swift in Sources */,
+				000000000000000000000003 /* GeneratedPlugins.swift in Sources */,
+				000000000000000000000051 /* WatchGuest.swift in Sources */,
+				000000000000000000000063 /* ComplicationSnapshot.swift in Sources */,
+				000000000000000000000053 /* WatchPresentation.swift in Sources */,
+				000000000000000000000055 /* BinaryTransaction.swift in Sources */,
+				000000000000000000000057 /* RenderTransaction.swift in Sources */,
+				000000000000000000000059 /* WidgetProps.swift in Sources */,
+				00000000000000000000005B /* WidgetMotion.swift in Sources */,
+				00000000000000000000005D /* NativeRequestExecutor.swift in Sources */,
+				00000000000000000000005F /* NativeRustAsync.swift in Sources */,
+				000000000000000000000061 /* NativeRustWorker.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000039 /* Complication Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000005 /* ComplicationWidget.swift in Sources */,
+				000000000000000000000064 /* ComplicationSnapshot.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		000000000000000000000037 /* Complication dependency */ = {isa = PBXTargetDependency; target = 000000000000000000000027 /* QuantComplication */; targetProxy = 000000000000000000000025 /* Complication proxy */; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		000000000000000000000046 /* Project Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = 000000000000000000000029 /* WatchCommon.xcconfig */; buildSettings = {SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
+		000000000000000000000047 /* Project Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = 000000000000000000000029 /* WatchCommon.xcconfig */; buildSettings = {SWIFT_COMPILATION_MODE = wholemodule; }; name = Release; };
+		000000000000000000000048 /* Watch Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = 00000000000000000000002A /* WatchApp.xcconfig */; buildSettings = {PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Debug; };
+		000000000000000000000049 /* Watch Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = 00000000000000000000002A /* WatchApp.xcconfig */; buildSettings = {PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Release; };
+		00000000000000000000004A /* Complication Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = 00000000000000000000002B /* Complication.xcconfig */; buildSettings = {PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Debug; };
+		00000000000000000000004B /* Complication Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = 00000000000000000000002B /* Complication.xcconfig */; buildSettings = {PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Release; };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		00000000000000000000003A /* Project configurations */ = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000046 /* Project Debug */, 000000000000000000000047 /* Project Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		000000000000000000000033 /* Watch configurations */ = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000048 /* Watch Debug */, 000000000000000000000049 /* Watch Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		000000000000000000000038 /* Complication configurations */ = {isa = XCConfigurationList; buildConfigurations = (00000000000000000000004A /* Complication Debug */, 00000000000000000000004B /* Complication Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		00000000000000000000003B /* leptoskit_bridge_ffi */ = {isa = XCLocalSwiftPackageReference; relativePath = "../../.leptoskit/watchos/swift-sdk/leptoskit_bridge_ffi"; };
+		00000000000000000000003C /* leptoskit_plugin_battery */ = {isa = XCLocalSwiftPackageReference; relativePath = "../../.leptoskit/watchos/swift-sdk/leptoskit_plugin_battery"; };
+		00000000000000000000003D /* leptoskit_plugin_ble */ = {isa = XCLocalSwiftPackageReference; relativePath = "../../.leptoskit/watchos/swift-sdk/leptoskit_plugin_ble"; };
+		00000000000000000000003E /* leptoskit_plugin_health */ = {isa = XCLocalSwiftPackageReference; relativePath = "../../.leptoskit/watchos/swift-sdk/leptoskit_plugin_health"; };
+		00000000000000000000003F /* leptoskit_plugin_location */ = {isa = XCLocalSwiftPackageReference; relativePath = "../../.leptoskit/watchos/swift-sdk/leptoskit_plugin_location"; };
+		000000000000000000000040 /* leptoskit_plugin_pedometer */ = {isa = XCLocalSwiftPackageReference; relativePath = "../../.leptoskit/watchos/swift-sdk/leptoskit_plugin_pedometer"; };
+		000000000000000000000041 /* leptoskit_plugin_secure_store */ = {isa = XCLocalSwiftPackageReference; relativePath = "../../.leptoskit/watchos/swift-sdk/leptoskit_plugin_secure_store"; };
+		000000000000000000000042 /* leptoskit_plugin_sensors */ = {isa = XCLocalSwiftPackageReference; relativePath = "../../.leptoskit/watchos/swift-sdk/leptoskit_plugin_sensors"; };
+		000000000000000000000043 /* leptoskit_plugin_thermal */ = {isa = XCLocalSwiftPackageReference; relativePath = "../../.leptoskit/watchos/swift-sdk/leptoskit_plugin_thermal"; };
+		000000000000000000000044 /* leptoskit_plugin_watch_sync */ = {isa = XCLocalSwiftPackageReference; relativePath = "../../.leptoskit/watchos/swift-sdk/leptoskit_plugin_watch_sync"; };
+		000000000000000000000045 /* leptoskit_plugin_wearable */ = {isa = XCLocalSwiftPackageReference; relativePath = "../../.leptoskit/watchos/swift-sdk/leptoskit_plugin_wearable"; };
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		000000000000000000000010 /* LeptosKitBridge */ = {isa = XCSwiftPackageProductDependency; package = 00000000000000000000003B /* leptoskit_bridge_ffi */; productName = LeptosKitBridge; };
+		000000000000000000000012 /* LeptosKitBattery */ = {isa = XCSwiftPackageProductDependency; package = 00000000000000000000003C /* leptoskit_plugin_battery */; productName = LeptosKitBattery; };
+		000000000000000000000014 /* LeptosKitBle */ = {isa = XCSwiftPackageProductDependency; package = 00000000000000000000003D /* leptoskit_plugin_ble */; productName = LeptosKitBle; };
+		000000000000000000000016 /* LeptosKitHealth */ = {isa = XCSwiftPackageProductDependency; package = 00000000000000000000003E /* leptoskit_plugin_health */; productName = LeptosKitHealth; };
+		000000000000000000000018 /* LeptosKitLocation */ = {isa = XCSwiftPackageProductDependency; package = 00000000000000000000003F /* leptoskit_plugin_location */; productName = LeptosKitLocation; };
+		00000000000000000000001A /* LeptosKitPedometer */ = {isa = XCSwiftPackageProductDependency; package = 000000000000000000000040 /* leptoskit_plugin_pedometer */; productName = LeptosKitPedometer; };
+		00000000000000000000001C /* LeptosKitSecureStore */ = {isa = XCSwiftPackageProductDependency; package = 000000000000000000000041 /* leptoskit_plugin_secure_store */; productName = LeptosKitSecureStore; };
+		00000000000000000000001E /* LeptosKitSensorsPlugin */ = {isa = XCSwiftPackageProductDependency; package = 000000000000000000000042 /* leptoskit_plugin_sensors */; productName = LeptosKitSensorsPlugin; };
+		000000000000000000000020 /* LeptosKitThermal */ = {isa = XCSwiftPackageProductDependency; package = 000000000000000000000043 /* leptoskit_plugin_thermal */; productName = LeptosKitThermal; };
+		000000000000000000000022 /* LeptosKitWatchSync */ = {isa = XCSwiftPackageProductDependency; package = 000000000000000000000044 /* leptoskit_plugin_watch_sync */; productName = LeptosKitWatchSync; };
+		000000000000000000000024 /* LeptosKitWearable */ = {isa = XCSwiftPackageProductDependency; package = 000000000000000000000045 /* leptoskit_plugin_wearable */; productName = LeptosKitWearable; };
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 000000000000000000000026 /* Project object */;
+}
