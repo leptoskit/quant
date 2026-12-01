@@ -35,4 +35,5 @@ pub mod server;
 pub use key::RelayKey;
 pub use key::rid;
 pub use limits::Limits;
+pub use store::RegistrationMode;
 pub use url::RelayUrl;

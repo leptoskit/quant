@@ -4,6 +4,8 @@ target/
 *.snap.new
 /.quant-dev/
 /.claude/
+# Agent skills are fetched from the pinned SDK, never committed.
+/.agents/skills/
 
 node_modules/
 /test-results/

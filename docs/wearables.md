@@ -98,3 +98,11 @@ scripts/watchos-device.sh
 scripts/harmonyos-device.sh doctor
 scripts/harmonyos-device.sh
 ```
+
+The Apple Watch build helper installs the `wasm32-unknown-unknown` and
+`aarch64-apple-watchos` Rust targets. For direct Cargo builds targeting the
+Apple Silicon watchOS Simulator, install `aarch64-apple-watchos-sim` with
+`rustup target add aarch64-apple-watchos-sim`.
+
+The watchOS vault uses bundled SQLCipher with Apple's CommonCrypto provider.
+Other builds of the vault use vendored OpenSSL.

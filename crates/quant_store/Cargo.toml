@@ -21,11 +21,13 @@ quant_crypto = { workspace = true, default-features = false }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true }
 
-[dev-dependencies]
-tempfile = { workspace = true }
+# Bundled SQLCipher uses CommonCrypto on watchOS, which vendored OpenSSL cannot build for.
+[target.'cfg(not(target_os = "watchos"))'.dependencies]
+rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
 
 [lints]
 workspace = true
