@@ -132,7 +132,7 @@ mod tests {
 			(Status::Authorized, None),
 			(Status::Denied, Some("System Settings")),
 			(Status::Restricted, Some("device administrator")),
-			(Status(99), Some("unknown")),
+			(Status { 0: 99 }, Some("unknown")),
 		] {
 			let result = authorize(status, || {
 				panic!("only an undecided status may request permission")
