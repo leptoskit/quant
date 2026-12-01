@@ -146,7 +146,7 @@ url_env = "DATABASE_URL"
 [targets.web]
 platform = "web"
 frontend = "app"
-unavailable = "The product UI still uses the native service bridge; its authenticated browser transport is not implemented."
+unavailable = "The local owner web gateway is available for development; the product guest still needs to connect to it."
 
 # The phone collector. Its guest is the same `quant_app` crate with the
 # `android` feature, which swaps the desktop window for the phone's screen.

@@ -401,6 +401,133 @@ async fn dry_runs_write_nothing() {
 }
 
 #[tokio::test]
+async fn legacy_bucket_marks_are_migrated_without_hostnames() {
+	let dir = tempfile::tempdir().unwrap();
+	let file = export_file(dir.path());
+	let mut harness = start(dir.path()).await;
+	let first = harness
+		.importer
+		.activitywatch(file_options(&file))
+		.await
+		.unwrap();
+	assert_eq!(first.stored, 5);
+
+	let checkpoints = dir.path().join("state/import");
+	let checkpoint = std::fs::read_dir(&checkpoints)
+		.unwrap()
+		.next()
+		.unwrap()
+		.unwrap()
+		.path();
+	let legacy = json!({
+		"follow": true,
+		"marks": {
+			"bucket:aw-watcher-window_mini": at(15),
+			"bucket:aw-watcher-afk_mini": at(300),
+			"bucket:aw-watcher-web-firefox_mini": at(20),
+			"bucket:aw-watcher-window_studio": at(0)
+		}
+	})
+	.to_string();
+	assert!(legacy.contains("aw-watcher-window_studio"));
+	std::fs::write(&checkpoint, &legacy).unwrap();
+
+	let mut dry = file_options(&file);
+	dry.dry_run = true;
+	assert!(
+		harness
+			.importer
+			.activitywatch(dry)
+			.await
+			.unwrap()
+			.counts
+			.is_empty()
+	);
+	assert_eq!(std::fs::read_to_string(&checkpoint).unwrap(), legacy);
+
+	let mut exported: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+	exported["buckets"]["aw-watcher-window_studio"]["events"]
+		.as_array_mut()
+		.unwrap()
+		.push(event(
+			"2026-11-17T10:01:00Z",
+			30.0,
+			json!({"app": "Synthetic Editor", "title": "Synthetic Ledger"}),
+		));
+	std::fs::write(&file, exported.to_string()).unwrap();
+	let resumed = harness
+		.importer
+		.activitywatch(file_options(&file))
+		.await
+		.unwrap();
+	assert_eq!(resumed.stored, 1);
+	assert_eq!(resumed.duplicate, 0);
+	assert_eq!(resumed.counts["apps.focus"], 1);
+	let raw = std::fs::read_to_string(&checkpoint).unwrap();
+	for secret in [
+		"mini",
+		"studio",
+		"aw-watcher",
+		"Synthetic Editor",
+		"Synthetic Ledger",
+	] {
+		assert!(!raw.contains(secret), "checkpoint exposed {secret}");
+	}
+	let parsed: Value = serde_json::from_str(&raw).unwrap();
+	assert_eq!(parsed["v2"]["buckets"].as_object().unwrap().len(), 4);
+	assert_eq!(std::fs::read_dir(&checkpoints).unwrap().count(), 1);
+	assert!(
+		harness
+			.importer
+			.activitywatch(file_options(&file))
+			.await
+			.unwrap()
+			.counts
+			.is_empty()
+	);
+
+	std::fs::write(&file, b"{ invalid synthetic private export").unwrap();
+	let error = harness
+		.importer
+		.activitywatch(file_options(&file))
+		.await
+		.unwrap_err();
+	assert!(!error.to_string().contains("synthetic private export"));
+	assert_eq!(std::fs::read_to_string(&checkpoint).unwrap(), raw);
+}
+
+#[tokio::test]
+async fn rest_error_bodies_are_not_exposed() {
+	let dir = tempfile::tempdir().unwrap();
+	let mut harness = start(dir.path()).await;
+	let app = axum::Router::new().route(
+		"/api/0/buckets",
+		get(|| {
+			async {
+				(
+					axum::http::StatusCode::SERVICE_UNAVAILABLE,
+					"synthetic private error response",
+				)
+			}
+		}),
+	);
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let url = format!("http://{}", listener.local_addr().unwrap());
+	tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+	let error = harness
+		.importer
+		.activitywatch(rest_options(&url))
+		.await
+		.unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"ActivityWatch answered 503 Service Unavailable"
+	);
+	assert!(!dir.path().join("state/import").exists());
+}
+
+#[tokio::test]
 async fn a_private_window_from_the_web_watcher_is_skipped() {
 	let dir = tempfile::tempdir().unwrap();
 	let mut map = serde_json::Map::new();
