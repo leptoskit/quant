@@ -168,14 +168,13 @@ fn args(source: &Source) -> &WindowArgs {
 
 /// This profile's client, pairing one the first time like `quant mcp` does.
 async fn paired_client(cx: &Ctx, scopes: &[String]) -> Result<Client> {
-	let path = cx.identity_path();
-	if let Ok(identity) = Identity::load(&path) {
-		return Ok(Client::new(cx.endpoint.clone(), identity));
+	let (path, identity) =
+		cx.profile_identity(|| format!("quant import on {}", crate::hostname()))?;
+	let mut client = Client::new(cx.endpoint.clone(), identity);
+	if client.identity().client.is_some() {
+		return Ok(client);
 	}
-	let mut client = Client::new(
-		cx.endpoint.clone(),
-		Identity::generate(format!("quant import on {}", crate::hostname())),
-	);
+
 	match client.pair(ClientKind::Device, scopes, None).await {
 		Ok(response) => {
 			client.identity().save(&path)?;

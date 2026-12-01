@@ -31,6 +31,7 @@ use quant_core::Record;
 
 use super::Context;
 use super::image;
+use super::ocr::Ocr;
 use super::system;
 use crate::config::ScreenConfig;
 use crate::control::Status;
@@ -45,18 +46,11 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Capture frames until stopped.
 pub(crate) fn run(cx: &Context, config: &ScreenConfig, exclusions: &Exclusions) {
-	let mut screen = Screen {
-		cx,
-		config,
-		exclusions,
-		status: cx.status("screen"),
-		gate: FrameGate::new(config.min_change),
-		asked_permission: false,
-	};
+	let mut screen = Screen::new(cx, config, exclusions);
 	// ScreenCaptureKit needs a window server connection, which this makes.
 	let _ = CGMainDisplayID();
 	let interval = Duration::from_secs(config.interval_secs.max(1));
-	loop {
+	while !cx.stop.is_set() {
 		autoreleasepool(|_| screen.tick());
 		if cx.stop.wait(interval) {
 			break;
@@ -71,10 +65,23 @@ struct Screen<'a> {
 	exclusions: &'a Exclusions,
 	status: Status,
 	gate: FrameGate,
+	ocr: Ocr,
 	asked_permission: bool,
 }
 
-impl Screen<'_> {
+impl<'a> Screen<'a> {
+	fn new(cx: &'a Context, config: &'a ScreenConfig, exclusions: &'a Exclusions) -> Self {
+		Self {
+			cx,
+			config,
+			exclusions,
+			status: cx.status("screen"),
+			gate: FrameGate::new(config.min_change),
+			ocr: Ocr::default(),
+			asked_permission: false,
+		}
+	}
+
 	fn tick(&mut self) {
 		if !system::screen_capture_allowed() {
 			if self.config.request_permission && !self.asked_permission {
@@ -145,8 +152,21 @@ impl Screen<'_> {
 			tracing::trace!(distance, "screen unchanged; frame skipped");
 			return;
 		}
-		let text = match image::recognize_text(frame, self.config.ocr_level) {
-			Ok(text) => text,
+		let recognized = self
+			.ocr
+			.recognize(frame, self.config.ocr_level, &self.cx.stop);
+
+		if self.cx.stop.is_set() {
+			return;
+		}
+
+		let text = match recognized {
+			Ok(result) => {
+				if result.used_fallback {
+					tracing::warn!("accurate OCR failed; used fast OCR");
+				}
+				result.text
+			}
 			Err(error) => {
 				tracing::warn!(%error, "OCR failed");
 				String::new()
@@ -323,12 +343,160 @@ fn output_size(width: f64, height: f64, scale: f64, max_width: u32) -> (usize, u
 
 #[cfg(test)]
 mod tests {
+	use std::sync::Arc;
+	use std::sync::Mutex;
+	use std::time::Instant;
+
+	use quant_core::DeviceId;
+	use quant_core::MediaRef;
+	use quant_core::SeriesBatch;
+	use quant_core::Sink;
+	use quant_core::SinkError;
+	use quant_core::StreamId;
+
 	use super::*;
+	use crate::CaptureHandle;
+	use crate::control::Stop;
+	use crate::macos::ocr::tests::assert_reaped;
+	use crate::macos::ocr::tests::stalled_ocr;
+	use crate::macos::ocr::tests::successful_ocr;
+	use crate::macos::ocr::tests::wait_until_stalled;
+
+	#[derive(Default)]
+	struct Captured {
+		records: Mutex<Vec<Record>>,
+		jpegs: Mutex<Vec<Vec<u8>>>,
+	}
+
+	impl Sink for Captured {
+		fn record(&self, record: Record) -> Result<(), SinkError> {
+			self.records.lock().unwrap().push(record);
+			Ok(())
+		}
+
+		fn series(&self, _: SeriesBatch) -> Result<(), SinkError> {
+			unreachable!("screen capture does not emit a series")
+		}
+
+		fn media(
+			&self,
+			stream: &StreamId,
+			bytes: &[u8],
+			mime: &str,
+		) -> Result<MediaRef, SinkError> {
+			assert_eq!(*stream, crate::stream("screen.frame"));
+			assert_eq!(mime, "image/jpeg");
+			self.jpegs.lock().unwrap().push(bytes.to_vec());
+			Ok(MediaRef::of(bytes, mime))
+		}
+
+		fn status(&self, _: &str, _: bool, _: Option<String>) {}
+	}
+
+	fn context(sink: &Arc<Captured>) -> Context {
+		Context {
+			sink: sink.clone(),
+			device: DeviceId::new(),
+			stop: Stop::default(),
+		}
+	}
 
 	#[test]
 	fn output_size_caps_width_and_keeps_aspect() {
 		assert_eq!(output_size(1512.0, 982.0, 2.0, 1600), (1600, 1039));
 		assert_eq!(output_size(1280.0, 800.0, 1.0, 1600), (1280, 800));
 		assert_eq!(output_size(1920.0, 1080.0, 2.0, 1920), (1920, 1080));
+	}
+
+	#[test]
+	fn timeout_preserves_frame_policy_and_next_frame_recovers() {
+		for store_images in [false, true] {
+			let sink = Arc::new(Captured::default());
+			let cx = context(&sink);
+			let config = ScreenConfig {
+				store_images,
+				jpeg_quality: 0.42,
+				..ScreenConfig::default()
+			};
+			let exclusions = Exclusions::new(&[], &[]);
+			let captured_at = Timestamp::now();
+			let focus = Focus {
+				app: "Synthetic App".into(),
+				bundle_id: Some("example.synthetic".into()),
+				title: Some("Synthetic Window".into()),
+			};
+			let (ocr, pid, ready) = stalled_ocr(Duration::from_secs(2));
+			let thread = std::thread::spawn(move || {
+				let mut screen = Screen::new(&cx, &config, &exclusions);
+				screen.ocr = ocr;
+				let frame = image::render_text("First synthetic frame", 900, 160);
+				let expected_jpeg = image::encode_jpeg(&frame, config.jpeg_quality).unwrap();
+				let began = Instant::now();
+				screen.store(&frame, Some(focus), captured_at);
+				assert!(began.elapsed() < Duration::from_secs(4));
+				assert_reaped(pid);
+
+				let next = image::render_text("Synthetic next frame", 900, 160);
+				screen.store(&next, None, captured_at);
+				expected_jpeg
+			});
+
+			wait_until_stalled(&ready);
+			let expected_jpeg = thread.join().unwrap();
+
+			let records = sink.records.lock().unwrap();
+			assert_eq!(records.len(), 2);
+			let timed_out = &records[0];
+			assert_eq!(timed_out.start, captured_at);
+			assert_eq!(timed_out.stream, stream("screen.frame"));
+			assert_eq!(timed_out.text, None);
+			assert_eq!(timed_out.data["app"], "Synthetic App");
+			assert_eq!(timed_out.data["bundle_id"], "example.synthetic");
+			assert_eq!(timed_out.data["title"], "Synthetic Window");
+			assert_eq!(timed_out.media.is_some(), store_images);
+			assert_eq!(records[1].text.as_deref(), Some("Synthetic next frame"));
+			let jpegs = sink.jpegs.lock().unwrap();
+			assert_eq!(jpegs.len(), if store_images { 2 } else { 0 });
+			if store_images {
+				assert_eq!(jpegs[0], expected_jpeg);
+			}
+		}
+	}
+
+	#[test]
+	fn stopping_a_stalled_session_reaps_it_before_restart() {
+		let sink = Arc::new(Captured::default());
+		let cx = context(&sink);
+		let stop = cx.stop.clone();
+		let (ocr, pid, ready) = stalled_ocr(Duration::from_secs(30));
+		let capture = std::thread::spawn(move || {
+			let config = ScreenConfig::default();
+			let exclusions = Exclusions::new(&[], &[]);
+			let mut screen = Screen::new(&cx, &config, &exclusions);
+			screen.ocr = ocr;
+			let frame = image::render_text("Stalled synthetic frame", 900, 160);
+			screen.store(&frame, None, Timestamp::now());
+		});
+		let handle = CaptureHandle {
+			stop,
+			threads: vec![capture],
+		};
+		wait_until_stalled(&ready);
+		let began = Instant::now();
+		handle.stop();
+		assert!(began.elapsed() < Duration::from_secs(1));
+		assert_reaped(pid);
+		assert!(sink.records.lock().unwrap().is_empty());
+
+		let cx = context(&sink);
+		let config = ScreenConfig::default();
+		let exclusions = Exclusions::new(&[], &[]);
+		let mut restarted = Screen::new(&cx, &config, &exclusions);
+		restarted.ocr = successful_ocr();
+		let frame = image::render_text("Synthetic next frame", 900, 160);
+		restarted.store(&frame, None, Timestamp::now());
+		let records = sink.records.lock().unwrap();
+		assert_eq!(records.len(), 1);
+		assert_eq!(records[0].text.as_deref(), Some("Synthetic next frame"));
 	}
 }
