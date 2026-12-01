@@ -140,6 +140,18 @@ jobs:
             export SDKROOT
           fi
           leptoskit --app-target ${{ matrix.target }} ${{ matrix.build }}
+      - name: Verify Wear OS tile and complication against worker output
+        if: matrix.target == 'wearos'
+        run: |
+          set -euo pipefail
+          QUANT_WEAR_STATUS_FIXTURES=$(mktemp -d)
+          export QUANT_WEAR_STATUS_FIXTURES
+          trap 'rm -rf "$QUANT_WEAR_STATUS_FIXTURES"' EXIT
+          cargo test --locked -p quant_phone --lib -- worker::tests::wear_os_worker_publishes_and_clears_recording_status --exact
+          test -s "$QUANT_WEAR_STATUS_FIXTURES/recording"
+          test -s "$QUANT_WEAR_STATUS_FIXTURES/paused"
+          cd platforms/wearos
+          ./gradlew :app:testDebugUnitTest --tests '*.WatchStatusTest'
       - name: Build the owner browser guest
         if: matrix.target == 'landing'
         run: leptoskit --app-target web build --release

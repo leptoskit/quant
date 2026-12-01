@@ -27,6 +27,8 @@ mod companion;
 mod saved;
 mod service;
 mod stats;
+#[cfg(any(test, all(target_os = "android", feature = "watch")))]
+mod wear_status;
 mod words;
 mod worker;
 
@@ -44,7 +46,14 @@ pub use worker::spawn;
 /// The service factory named in this crate's leptoskit metadata. It only
 /// reads its configuration; the worker starts when the host activates the
 /// installer.
-pub fn from_app_dirs(data: &Path, _cache: &Path) -> Result<ServiceInstaller, Error> {
+pub fn from_app_dirs(data: &Path, cache: &Path) -> Result<ServiceInstaller, Error> {
 	let config = Config::for_app(data.to_path_buf());
-	Ok(Box::new(move |host| service::start(host, config)))
+	#[cfg(all(target_os = "android", feature = "watch"))]
+	let shared = Shared::with_wear_status(cache);
+	#[cfg(not(all(target_os = "android", feature = "watch")))]
+	let shared = {
+		let _ = cache;
+		Shared::default()
+	};
+	Ok(Box::new(move |host| service::start(host, config, shared)))
 }

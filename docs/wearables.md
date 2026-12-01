@@ -48,6 +48,17 @@ phone cards onto a circular face, Quant declares its watch app in
    scrollable high-contrast wrist view (live BPM, steps, queued count, battery
    percentage, Pause/Record, Sync, Start/End live workout, Allow sensors).
 
+The native Wear OS tile and complication show the worker's last recording or
+paused state while the vault is approved and the encrypted spool is open.
+The watch keeps the state and its observation time in its app-private cache,
+outside backup and device transfer. Heart rate and steps stay in the app.
+The worker clears the cache when access or storage is unavailable. New
+requests on a locked watch show a generic prompt, and rendered status expires
+six minutes after the worker's last observation. Status changes request a
+refresh from Wear OS, which controls when the surfaces redraw. On API 33
+and later, the complication also asks compatible watch faces to hide cached
+recording status while the device is locked.
+
 ## Vault streams and scopes
 
 | Stream | Kind | Scope | Source |
