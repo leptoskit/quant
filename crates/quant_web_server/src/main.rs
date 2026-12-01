@@ -1,0 +1,38 @@
+//! Owner-operated product web server.
+
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+
+use clap::Parser;
+use quant_core::paths::default_vault_root;
+use tokio::net::TcpListener;
+
+mod web;
+
+#[derive(Parser)]
+#[command(about = "Serve the Quant owner web API on IPv4 loopback")]
+struct Args {
+	/// Use the same vault directory as `quant daemon`. Defaults to
+	/// `QUANT_HOME` or the platform's Quant data directory.
+	#[arg(long)]
+	vault: Option<PathBuf>,
+	/// Listen on this port at 127.0.0.1.
+	#[arg(long, default_value_t = 7718)]
+	port: u16,
+}
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+	let args = Args::parse();
+	let vault = args.vault.unwrap_or_else(default_vault_root);
+	let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, args.port)).await?;
+	let address = listener.local_addr()?;
+	let app = web::router(&vault, address)?;
+
+	println!("Quant owner web listening on http://{address}");
+	axum::serve(listener, app)
+		.with_graceful_shutdown(async {
+			let _ = tokio::signal::ctrl_c().await;
+		})
+		.await
+}
