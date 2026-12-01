@@ -39,6 +39,14 @@ cargo run -p relay        # serves on 127.0.0.1:3000, SQLite in ./relay.sqlite3
 DATABASE_URL=sqlite::memory: cargo run -p relay   # or in memory
 ```
 
+Registration is invite-only by default, so a fresh local relay accepts no
+daemon until it has an invite:
+
+```sh
+cargo run -p relay -- invite add          # prints a random code
+cargo run -p relay -- invite add my-code
+```
+
 It applies its migrations on startup and answers `/healthz` and `/readyz`
 (the readiness check passes once migrations have run). Put TLS in front of
 it for anything off localhost — a reverse proxy that preserves the `Host`
@@ -78,6 +86,7 @@ is plenty for thousands of vaults.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DATABASE_URL` | `sqlite://relay.sqlite3` | SQLite path, or a Postgres URL when built with `relay_db/postgres`. |
+| `RELAY_REGISTRATION` | `invite-only` | `invite-only` requires a new rendezvous id to spend an unused invite; `open` lets any daemon that proves its key register. |
 | `LEPTOS_SITE_ADDR` | `127.0.0.1:3000` | Where to listen; the container sets `0.0.0.0:3000`. |
 | `RELAY_MAX_CONNECTIONS` | `16` | Concurrent client connections per rendezvous id. |
 | `RELAY_BYTES_PER_DAY` | `2147483648` | Bytes per rendezvous id per UTC day, both directions. |
@@ -92,15 +101,23 @@ per connection against the day's remaining budget regardless.
 
 ### Invites
 
-By default any daemon that proves its key may register. Creating a single
-invite turns gating on for the whole relay: from then on, a rendezvous id
-not yet registered must present a valid, unused invite on its first listen.
+Registration is invite-only by default, and that policy is explicit
+configuration rather than something inferred from the invite table. A new
+rendezvous id must present a valid, unused invite on its first listen; a
+rendezvous id that is already registered reconnects by proving the same key
+and needs no new invite. On a fresh, missing, or reset database there are no
+invites, so no new daemon can register until the operator adds one. The Fly
+pilot config sets `RELAY_REGISTRATION = "invite-only"` for that reason.
 
 ```sh
 cargo run -- invite add          # prints a random code
 cargo run -- invite add my-code
 cargo run -- invite list
 ```
+
+An intentionally open relay — normally only a self-hosted one — sets
+`RELAY_REGISTRATION=open` and accepts any daemon that proves its key without
+an invite. Unknown values fail startup instead of falling back to open.
 
 ## How a daemon uses it
 

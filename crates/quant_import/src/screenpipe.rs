@@ -26,6 +26,7 @@ use quant_core::Record;
 use quant_core::StreamId;
 use rusqlite::Connection;
 use rusqlite::OpenFlags;
+use rusqlite::Row;
 use rusqlite::types::Value as SqlValue;
 use serde::Deserialize;
 use serde::Serialize;
@@ -44,7 +45,9 @@ use crate::exclusions;
 use crate::hostname;
 use crate::parse_text_ts;
 use crate::state_file;
-use crate::watermark::SourceState;
+use crate::watermark;
+use crate::watermark::Checkpoint;
+use crate::watermark::CheckpointKey;
 
 /// How many frame gaps the median interval is sampled from.
 const MEDIAN_SAMPLE: usize = 4_096;
@@ -99,45 +102,107 @@ pub fn default_db() -> PathBuf {
 	)
 }
 
-/// A focus span still being extended by `--follow`, carried between passes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct OpenSpan {
-	/// The app that has focus.
+/// A focus span in memory, with source references for saving and restoring it.
+struct OpenSpan {
 	app: String,
-	/// The window that has focus.
 	window: String,
-	/// The id of the frame that opened the span, which the record id is
-	/// derived from.
+	first: FrameRef,
+	last: FrameRef,
+	url: Option<(FrameRef, String)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct FrameRef {
+	id: i64,
+	at: Timestamp,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SpanCheckpoint {
+	first: FrameRef,
+	last: FrameRef,
+	url: Option<FrameRef>,
+	tag: [u8; 32],
+}
+
+impl OpenSpan {
+	fn tag(&self, key: &CheckpointKey) -> [u8; 32] {
+		let url = self.url.as_ref().map_or("", |(_, url)| url.as_str());
+		*key.tag(&["span", &self.app, &self.window, url]).as_bytes()
+	}
+
+	fn checkpoint(&self, key: &CheckpointKey) -> SpanCheckpoint {
+		SpanCheckpoint {
+			first: self.first,
+			last: self.last,
+			url: self.url.as_ref().map(|(frame, _)| *frame),
+			tag: self.tag(key),
+		}
+	}
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct ScreenpipeState {
+	frames: Option<Timestamp>,
+	audio: Option<Timestamp>,
+	open: Option<SpanCheckpoint>,
+	last_ocr: Option<[u8; 32]>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyState {
+	#[serde(default)]
+	marks: std::collections::BTreeMap<String, Timestamp>,
+	#[serde(default, rename = "follow")]
+	_follow: bool,
+	open: Option<LegacySpan>,
+	last_text: Option<(String, String, String)>,
+}
+
+/// Used only to migrate and verify checkpoints from pre-v2 importers.
+#[derive(Deserialize)]
+struct LegacySpan {
+	app: String,
+	window: String,
 	first_id: i64,
-	/// When the span began.
 	start: Timestamp,
-	/// The newest frame seen in the span.
 	last: Timestamp,
-	/// The most recent URL seen in the span.
 	url: Option<String>,
 }
 
-/// What one pass saw, for the watermark file.
-pub(crate) struct ScreenpipePass {
-	/// The newest frame timestamp.
-	frames_mark: Option<Timestamp>,
-	/// The newest audio transcription timestamp.
-	audio_mark: Option<Timestamp>,
-	/// The span still open at the end of the pass.
-	open: Option<OpenSpan>,
-	/// The last OCR text seen, with its app and window.
-	last_text: Option<(String, String, String)>,
+impl LegacyState {
+	fn migrate(self, key: &CheckpointKey) -> (ScreenpipeState, Option<LegacySpan>) {
+		let current = ScreenpipeState {
+			frames: self.marks.get("frames").copied(),
+			audio: self.marks.get("audio").copied(),
+			open: None,
+			last_ocr: self
+				.last_text
+				.map(|(app, window, text)| ocr_tag(key, &app, &window, &text)),
+		};
+		(current, self.open)
+	}
 }
 
 /// Where a query starts.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum StartBound {
+enum StartBound {
 	/// At this time, inclusive.
 	At(Timestamp),
 	/// After this time, exclusive (the watermark).
 	After(Timestamp),
 	/// From the beginning.
 	Unbounded,
+}
+
+impl StartBound {
+	fn new(since: Option<Timestamp>, mark: Option<Timestamp>) -> Self {
+		match since {
+			Some(since) => Self::At(since),
+			None => mark.map_or(Self::Unbounded, Self::After),
+		}
+	}
 }
 
 /// How a timestamp column stores times.
@@ -160,81 +225,41 @@ impl Importer {
 	) -> Result<ImportReport, ImportError> {
 		let db = options.db.clone().unwrap_or_else(default_db);
 		if !db.exists() {
-			return Err(ImportError::Other(format!(
-				"no Screenpipe database at {}",
-				db.display()
-			)));
+			return Err(ImportError::Other(
+				"the Screenpipe database is missing".into(),
+			));
 		}
 		let location = db.canonicalize().map_or_else(
 			|_| format!("file:{}", db.display()),
 			|path| format!("file:{}", path.display()),
 		);
 		let file = state_file(&self.state_dir, "screenpipe", &location, &self.vault_id);
-		let state = SourceState::load(&file);
-
-		// An explicit --since reprocesses from there, so it resumes no span.
-		// A plain re-run continues from the watermark, picking up a span a
-		// stopped --follow left open.
-		let resume = if options.since.is_some() {
-			(None, None)
-		} else {
-			let open = state
-				.open
-				.as_ref()
-				.and_then(|value| serde_json::from_value::<OpenSpan>(value.clone()).ok());
-			(open, state.last_text.clone())
-		};
-		let frames_start = match options.since {
-			Some(since) => StartBound::At(since),
-			None => {
-				state
-					.mark("frames")
-					.map_or(StartBound::Unbounded, StartBound::After)
-			}
-		};
-		let audio_start = match options.since {
-			Some(since) => StartBound::At(since),
-			None => {
-				state
-					.mark("audio")
-					.map_or(StartBound::Unbounded, StartBound::After)
-			}
+		let key = CheckpointKey::new(self.client.identity().key(), &file);
+		let (state, legacy_open) = match Checkpoint::<ScreenpipeState, LegacyState>::load(&file)? {
+			Some(Checkpoint::Current(state)) => (state.v2, None),
+			Some(Checkpoint::Legacy(old)) => old.migrate(&key),
+			None => (ScreenpipeState::default(), None),
 		};
 
 		let (sender, receiver) = mpsc::channel(CHANNEL_CAPACITY);
-		let close_tail = !options.follow;
-		let until = options.until;
+		let source_options = options.clone();
 		let reading = tokio::task::spawn_blocking(move || {
 			produce(
 				&db,
-				until,
-				frames_start,
-				audio_start,
-				resume,
-				close_tail,
+				&source_options,
+				state,
+				legacy_open.as_ref(),
+				&key,
 				&sender,
 			)
 		});
 		let report = self.consume(receiver, options.dry_run).await?;
-		let pass = reading
+		let state = reading
 			.await
 			.map_err(|error| ImportError::Other(error.to_string()))??;
 
 		if !options.dry_run {
-			let mut next = state;
-			if let Some(mark) = pass.frames_mark {
-				next.advance("frames", mark);
-			}
-			if let Some(mark) = pass.audio_mark {
-				next.advance("audio", mark);
-			}
-			next.open = pass
-				.open
-				.map(|span| serde_json::to_value(&span))
-				.transpose()?;
-			next.last_text = pass.last_text;
-			next.follow = options.follow;
-			next.save(&file)?;
+			watermark::save(&file, &state)?;
 		}
 		Ok(report)
 	}
@@ -255,12 +280,7 @@ fn open_readonly(path: &Path) -> Result<Connection, ImportError> {
 			format!("file:{escaped}?immutable=1"),
 			OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
 		)
-		.map_err(|error| {
-			ImportError::Other(format!(
-				"could not open {} read-only: {error}",
-				path.display()
-			))
-		})
+		.map_err(|_| ImportError::Other("could not open the Screenpipe database read-only".into()))
 	}
 }
 
@@ -422,6 +442,201 @@ struct Frame {
 	url: Option<String>,
 }
 
+impl Frame {
+	fn reference(&self) -> FrameRef {
+		FrameRef {
+			id: self.id,
+			at: self.at,
+		}
+	}
+}
+
+/// Shared frame decoding for streaming and point lookups.
+struct FrameTable {
+	select: String,
+	url: bool,
+	focused: bool,
+}
+
+impl FrameTable {
+	fn decode(&self, row: &Row<'_>) -> Result<Option<Frame>, ImportError> {
+		let id = row.get(0)?;
+		let Some(at) = parse_ts(row.get(1)?) else {
+			return Ok(None);
+		};
+		let app = row.get::<_, Option<String>>(2)?.unwrap_or_default();
+		let window = row.get::<_, Option<String>>(3)?.unwrap_or_default();
+		let url = if self.url {
+			row.get::<_, Option<String>>(4)
+				.unwrap_or_default()
+				.filter(|url| !url.is_empty())
+		} else {
+			None
+		};
+
+		if self.focused {
+			let focused = match row.get::<_, SqlValue>(4 + usize::from(self.url))? {
+				SqlValue::Integer(n) => n != 0,
+				SqlValue::Real(f) => f != 0.0,
+				SqlValue::Text(text) => matches!(text.trim(), "1" | "t" | "true"),
+				SqlValue::Null | SqlValue::Blob(_) => true,
+			};
+			if !focused {
+				return Ok(None);
+			}
+		}
+
+		Ok(Some(Frame {
+			id,
+			at,
+			app,
+			window,
+			url,
+		}))
+	}
+
+	fn lookup(&self, conn: &Connection, reference: FrameRef) -> Result<Frame, ImportError> {
+		let mut statement = conn.prepare(&format!("{} WHERE \"id\" = ?", self.select))?;
+		let mut rows = statement.query([reference.id])?;
+		let frame = rows.next()?.ok_or_else(stale_span)?;
+		let frame = self.decode(frame)?.ok_or_else(stale_span)?;
+
+		if frame.at != reference.at || frame.app.is_empty() {
+			return Err(stale_span());
+		}
+
+		Ok(frame)
+	}
+}
+
+fn stale_span() -> ImportError {
+	ImportError::Other(
+		concat!(
+			"the Screenpipe span no longer matches its checkpoint. ",
+			"Restore the original source and importer identity or replay with --since"
+		)
+		.into(),
+	)
+}
+
+impl SpanCheckpoint {
+	fn restore(
+		&self,
+		conn: &Connection,
+		table: &FrameTable,
+		key: &CheckpointKey,
+	) -> Result<OpenSpan, ImportError> {
+		let first = table.lookup(conn, self.first)?;
+		let last = table.lookup(conn, self.last)?;
+		let url = self.url.map(|at| table.lookup(conn, at)).transpose()?;
+		let same_window = |frame: &Frame| frame.app == first.app && frame.window == first.window;
+
+		if !same_window(&last)
+			|| (self.url != Some(self.last) && last.url.is_some())
+			|| url
+				.as_ref()
+				.is_some_and(|frame| !same_window(frame) || frame.url.is_none())
+		{
+			return Err(stale_span());
+		}
+
+		let span = OpenSpan {
+			app: first.app,
+			window: first.window,
+			first: self.first,
+			last: self.last,
+			url: url.and_then(|frame| {
+				let reference = frame.reference();
+				frame.url.map(|url| (reference, url))
+			}),
+		};
+
+		if span.tag(key) != self.tag {
+			return Err(stale_span());
+		}
+
+		Ok(span)
+	}
+}
+
+impl LegacySpan {
+	/// Old checkpoints kept only the starting frame ID. Recover the final
+	/// frame and latest URL from the source once, during migration.
+	fn restore(
+		&self,
+		conn: &Connection,
+		table: &FrameTable,
+		kind: TsKind,
+	) -> Result<OpenSpan, ImportError> {
+		let first = FrameRef {
+			id: self.first_id,
+			at: self.start,
+		};
+		let opening = table.lookup(conn, first)?;
+
+		if opening.app != self.app || opening.window != self.window {
+			return Err(stale_span());
+		}
+
+		let mut params = vec![
+			SqlValue::Text(self.app.clone()),
+			SqlValue::Text(self.window.clone()),
+		];
+		let mut sql = format!(
+			"{} WHERE \"app_name\" = ? AND coalesce(\"window_name\", '') = ?",
+			table.select
+		);
+		// Compare text timestamps after parsing to allow different UTC
+		// spellings.
+		if kind != TsKind::Text {
+			sql.push_str(" AND \"timestamp\" <= ?");
+			params.push(bound_value(kind, self.last));
+		}
+		sql.push_str(" ORDER BY \"timestamp\" DESC, \"id\" DESC");
+		let mut statement = conn.prepare(&sql)?;
+		let mut rows = statement.query(rusqlite::params_from_iter(&params))?;
+		let mut last = None;
+		let mut url = None;
+
+		while let Some(row) = rows.next()? {
+			let Some(frame) = table.decode(row)? else {
+				continue;
+			};
+			if (frame.at, frame.id) < (self.start, self.first_id)
+				|| frame.at > self.last
+				|| frame.app != self.app
+				|| frame.window != self.window
+			{
+				continue;
+			}
+			let reference = frame.reference();
+			if frame.at == self.last {
+				last.get_or_insert(reference);
+			}
+			if url.is_none()
+				&& let Some(address) = frame.url
+			{
+				url = Some((reference, address));
+			}
+			if last.is_some() && (self.url.is_none() || url.is_some()) {
+				break;
+			}
+		}
+
+		if url.as_ref().map(|(_, url)| url) != self.url.as_ref() {
+			return Err(stale_span());
+		}
+
+		Ok(OpenSpan {
+			app: opening.app,
+			window: opening.window,
+			first,
+			last: last.ok_or_else(stale_span)?,
+			url,
+		})
+	}
+}
+
 /// Records gathered for one device until a batch is full.
 struct Batch<'a> {
 	sender: &'a mpsc::Sender<Item>,
@@ -455,8 +670,7 @@ impl Batch<'_> {
 /// The record a closed focus span becomes. `end` is capped at the frame that
 /// ended the span, so consecutive spans never overlap.
 fn span_record(span: &OpenSpan, end: Timestamp, device: DeviceId) -> Option<Record> {
-	let end = end.max(span.start);
-	if end <= span.start {
+	if end <= span.first.at {
 		return None;
 	}
 	let excluded = exclusions();
@@ -466,13 +680,13 @@ fn span_record(span: &OpenSpan, end: Timestamp, device: DeviceId) -> Option<Reco
 		id: derived_id_i64(
 			"screenpipe",
 			"frame-span:",
-			span.first_id,
-			span.start,
+			span.first.id,
+			span.first.at,
 			"apps.focus",
 		),
 		stream: APPS_FOCUS.clone(),
 		device,
-		start: span.start,
+		start: span.first.at,
 		end: Some(end),
 		text: None,
 		data: serde_json::Map::new(),
@@ -486,7 +700,7 @@ fn span_record(span: &OpenSpan, end: Timestamp, device: DeviceId) -> Option<Reco
 				.data
 				.insert("title".into(), clean(&span.window).into());
 		}
-		if let Some(url) = span.url.as_deref().filter(|url| !url.is_empty()) {
+		if let Some((_, url)) = &span.url {
 			record.data.insert("url".into(), clean(url).into());
 		}
 	}
@@ -579,19 +793,20 @@ fn audio_record(
 /// Frames stream out of the database row by row; only one span, one OCR
 /// chunk, and one batch of records are held at a time. Returns the marks
 /// and span state the caller should keep.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn produce(
+fn produce(
 	db: &Path,
-	until: Option<Timestamp>,
-	frames_start: StartBound,
-	audio_start: StartBound,
-	resume: (Option<OpenSpan>, Option<(String, String, String)>),
-	close_tail: bool,
+	options: &ScreenpipeOptions,
+	mut state: ScreenpipeState,
+	legacy_open: Option<&LegacySpan>,
+	key: &CheckpointKey,
 	sender: &mpsc::Sender<Item>,
-) -> Result<ScreenpipePass, ImportError> {
-	let conn = open_readonly(db)?;
+) -> Result<ScreenpipeState, ImportError> {
+	let connection = open_readonly(db)?;
+	// The saved references and incoming rows must come from one source
+	// snapshot.
+	let conn = connection.unchecked_transaction()?;
 	let frames = find_table(&conn, &["frames"])
-		.ok_or_else(|| ImportError::Other(format!("{} has no frames table", db.display())))?;
+		.ok_or_else(|| ImportError::Other("the Screenpipe database has no frames table".into()))?;
 	let ocr = find_table(&conn, &["ocr_text", "ocr_texts"]);
 	let audio = find_table(
 		&conn,
@@ -617,6 +832,37 @@ pub(crate) fn produce(
 	let url_column = frames_has("browser_url");
 	let focused_column = frames_has("focused");
 	let frames_ts = detect_ts_kind(&conn, &frames, ts_column);
+	let mut columns = ["id", ts_column, app_column, window_column]
+		.iter()
+		.map(|column| format!("\"{column}\""))
+		.collect::<Vec<_>>();
+	if url_column {
+		columns.push("\"browser_url\"".into());
+	}
+	if focused_column {
+		columns.push("\"focused\"".into());
+	}
+	let table = FrameTable {
+		select: format!("SELECT {} FROM \"{frames}\"", columns.join(", ")),
+		url: url_column,
+		focused: focused_column,
+	};
+	let frames_start = StartBound::new(options.since, state.frames);
+	let audio_start = StartBound::new(options.since, state.audio);
+	let until = options.until;
+
+	// A plain re-run picks up the open span left by a stopped follow run.
+	// An explicit replay starts without either pending state or OCR dedup.
+	let (mut open, mut last_ocr) = if options.since.is_some() {
+		(None, None)
+	} else {
+		let open = match (state.open.as_ref(), legacy_open) {
+			(Some(span), _) => Some(span.restore(&conn, &table, key)?),
+			(_, Some(span)) => Some(span.restore(&conn, &table, frames_ts)?),
+			(None, None) => None,
+		};
+		(open, state.last_ocr)
+	};
 
 	let label = hostname();
 	let device = device_for("screenpipe", &label);
@@ -671,23 +917,10 @@ pub(crate) fn produce(
 	let tail = span_tail(median);
 
 	// Frames, in order, merged into spans.
-	let mut params = Vec::new();
-	let frames_where = where_clause(ts_column, frames_start, until, frames_ts, &mut params);
-	let mut columns = ["id", ts_column, app_column, window_column]
-		.iter()
-		.map(|column| format!("\"{column}\""))
-		.collect::<Vec<_>>();
-	if url_column {
-		columns.push("\"browser_url\"".into());
-	}
-	if focused_column {
-		columns.push("\"focused\"".into());
-	}
 	let frames_sql = format!(
-		"SELECT {} FROM \"{frames}\"{frames_where} ORDER BY \"{ts_column}\", \"id\"",
-		columns.join(", ")
+		"{}{frames_where} ORDER BY \"{ts_column}\", \"id\"",
+		table.select
 	);
-	let (mut open, mut last_text) = resume;
 	let mut frames_mark: Option<Timestamp> = None;
 	{
 		let mut statement = conn.prepare(&frames_sql)?;
@@ -698,78 +931,55 @@ pub(crate) fn produce(
 			Vec::new()
 		};
 		while let Some(row) = rows.next()? {
-			let id: i64 = row.get(0)?;
-			let Some(at) = parse_ts(row.get::<_, SqlValue>(1)?) else {
+			let Some(frame) = table.decode(row)? else {
 				continue;
 			};
-			let app: String = row.get::<_, Option<String>>(2)?.unwrap_or_default();
-			let window: String = row.get::<_, Option<String>>(3)?.unwrap_or_default();
-			let mut url = if url_column {
-				row.get::<_, Option<String>>(4).unwrap_or_default()
-			} else {
-				None
-			};
-			if url.as_deref().is_some_and(str::is_empty) {
-				url = None;
-			}
-			if focused_column {
-				let focused = match row.get::<_, SqlValue>(if url_column { 5 } else { 4 })? {
-					SqlValue::Integer(n) => n != 0,
-					SqlValue::Real(f) => f != 0.0,
-					SqlValue::Text(text) => matches!(text.trim(), "1" | "t" | "true"),
-					SqlValue::Null | SqlValue::Blob(_) => true,
-				};
-				if !focused {
-					continue;
-				}
-			}
+			let at = frame.at;
 			frames_mark = Some(frames_mark.map_or(at, |mark| mark.max(at)));
 
 			// The span machine: same app and window extends the span; a gap
 			// beyond the threshold or a change closes it.
-			if !app.is_empty() {
+			if !frame.app.is_empty() {
+				let reference = frame.reference();
 				let extends = open.as_ref().is_some_and(|span| {
-					span.app == app && span.window == window && secs(span.last, at) <= threshold
+					span.app == frame.app
+						&& span.window == frame.window
+						&& secs(span.last.at, at) <= threshold
 				});
 				if extends {
 					let span = open.as_mut().expect("checked above");
-					span.last = at;
-					if url.is_some() {
-						span.url.clone_from(&url);
+					span.last = reference;
+					if let Some(url) = &frame.url {
+						span.url = Some((reference, url.clone()));
 					}
 				} else {
 					if let Some(span) = open.take() {
-						let end = at.min(span.last.checked_add(tail).unwrap_or(span.last));
+						let last = span.last.at;
+						let end = at.min(last.checked_add(tail).unwrap_or(last));
 						if let Some(record) = span_record(&span, end, device) {
 							batch.push(record)?;
 						}
 					}
 					open = Some(OpenSpan {
-						app: app.clone(),
-						window: window.clone(),
-						first_id: id,
-						start: at,
-						last: at,
-						url: url.clone(),
+						app: frame.app.clone(),
+						window: frame.window.clone(),
+						first: reference,
+						last: reference,
+						url: frame.url.as_ref().map(|url| (reference, url.clone())),
 					});
 				}
 			}
 
 			// OCR text, buffered a chunk at a time and joined per frame.
 			if let Some(ocr) = ocr.as_deref() {
-				ocr_chunk.push(Frame {
-					id,
-					at,
-					app,
-					window,
-					url,
-				});
+				ocr_chunk.push(frame);
 				if ocr_chunk.len() >= OCR_CHUNK {
 					emit_ocr(
 						&conn,
 						ocr,
 						&mut ocr_chunk,
-						&mut last_text,
+						&mut last_ocr,
+						key,
 						&mut batch,
 						device,
 					)?;
@@ -781,15 +991,19 @@ pub(crate) fn produce(
 				&conn,
 				ocr,
 				&mut ocr_chunk,
-				&mut last_text,
+				&mut last_ocr,
+				key,
 				&mut batch,
 				device,
 			)?;
 		}
 	}
 
-	if close_tail && let Some(span) = open.take() {
-		let end = span.last.checked_add(tail).unwrap_or(span.last);
+	if !options.follow
+		&& let Some(span) = open.take()
+	{
+		let last = span.last.at;
+		let end = last.checked_add(tail).unwrap_or(last);
 		if let Some(record) = span_record(&span, end, device) {
 			batch.push(record)?;
 		}
@@ -896,12 +1110,17 @@ pub(crate) fn produce(
 	}
 	batch.flush()?;
 
-	Ok(ScreenpipePass {
-		frames_mark,
-		audio_mark,
-		open,
-		last_text,
-	})
+	// A bounded replay behind the saved mark must not replace its context
+	// with an earlier span or OCR frame.
+	if options.since.is_none() || options.until.is_none() || frames_mark >= state.frames {
+		state.open = open.as_ref().map(|span| span.checkpoint(key));
+		state.last_ocr = last_ocr;
+	} else if let Some(span) = legacy_open {
+		state.open = Some(span.restore(&conn, &table, frames_ts)?.checkpoint(key));
+	}
+	state.frames = state.frames.max(frames_mark);
+	state.audio = state.audio.max(audio_mark);
+	Ok(state)
 }
 
 /// How long a closed span runs past its last frame.
@@ -915,7 +1134,8 @@ fn emit_ocr(
 	conn: &Connection,
 	ocr: &str,
 	chunk: &mut Vec<Frame>,
-	last_text: &mut Option<(String, String, String)>,
+	last_ocr: &mut Option<[u8; 32]>,
+	key: &CheckpointKey,
 	batch: &mut Batch<'_>,
 	device: DeviceId,
 ) -> Result<(), ImportError> {
@@ -953,13 +1173,17 @@ fn emit_ocr(
 	}
 	for frame in chunk.drain(..) {
 		let text = texts.remove(&frame.id).unwrap_or_default();
-		let repeats = last_text.as_ref().is_some_and(|(app, window, previous)| {
-			*app == frame.app && *window == frame.window && *previous == text
-		});
-		if !repeats && let Some(record) = ocr_record(&frame, &text, device) {
+		let tag = ocr_tag(key, &frame.app, &frame.window, &text);
+		if *last_ocr != Some(tag)
+			&& let Some(record) = ocr_record(&frame, &text, device)
+		{
 			batch.push(record)?;
 		}
-		*last_text = Some((frame.app, frame.window, text));
+		*last_ocr = Some(tag);
 	}
 	Ok(())
+}
+
+fn ocr_tag(key: &CheckpointKey, app: &str, window: &str, text: &str) -> [u8; 32] {
+	*key.tag(&["ocr", app, window, text]).as_bytes()
 }

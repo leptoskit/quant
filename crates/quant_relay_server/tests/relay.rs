@@ -9,6 +9,7 @@ use futures_util::StreamExt;
 use leptoskit_axum::Readiness;
 use leptoskit_db::Db;
 use quant_relay::Limits;
+use quant_relay::RegistrationMode;
 use quant_relay::RelayUrl;
 use quant_relay::dial;
 use quant_relay::key::RelayKey;
@@ -43,18 +44,18 @@ impl Served {
 }
 
 /// A relay app on a local port, over a fresh in-memory database.
-async fn serve(limits: Limits) -> (RelayUrl, RelayDb) {
-	let served = serve_at("sqlite::memory:", limits).await;
+async fn serve(registration: RegistrationMode, limits: Limits) -> (RelayUrl, RelayDb) {
+	let served = serve_at("sqlite::memory:", registration, limits).await;
 	(served.url, served.store)
 }
 
 /// A relay app on a local port, over `database` (a leptoskit database URL).
-async fn serve_at(database: &str, limits: Limits) -> Served {
+async fn serve_at(database: &str, registration: RegistrationMode, limits: Limits) -> Served {
 	let db = Db::connect(database).await.unwrap();
 	for name in db.migrate(relay_db::MIGRATIONS).await.unwrap() {
 		println!("applied migration {name}");
 	}
-	let store = RelayDb::new(db);
+	let store = RelayDb::new(db, registration);
 	let app = relay::router(store.clone(), limits, &Readiness::new());
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let address = listener.local_addr().unwrap();
@@ -79,6 +80,18 @@ fn database_dir() -> tempfile::TempDir {
 /// The `sqlite://` URL of `name` inside `dir`.
 fn database_url(dir: &tempfile::TempDir, name: &str) -> String {
 	format!("sqlite://{}", dir.path().join(name).display())
+}
+
+/// Insert an unused invite code.
+async fn add_invite(store: &RelayDb, code: &str) {
+	relay_db::NewInvite {
+		code: code.into(),
+		used_by: None,
+		used_at: None,
+	}
+	.insert(store.db())
+	.await
+	.unwrap();
 }
 
 fn limits() -> Limits {
@@ -155,11 +168,15 @@ async fn echo_from(url: &RelayUrl, key: &Arc<RelayKey>, mut control: dial::Dial)
 	}
 }
 
-/// Register `key` on `url` and echo every accepted client frame until the
-/// returned task is aborted.
-async fn start_daemon(url: &RelayUrl, key: &Arc<RelayKey>) -> tokio::task::JoinHandle<()> {
+/// Register `key` on `url`, offering `invite`, and echo every accepted client
+/// frame until the returned task is aborted.
+async fn start_daemon_with_invite(
+	url: &RelayUrl,
+	key: &Arc<RelayKey>,
+	invite: Option<&str>,
+) -> tokio::task::JoinHandle<()> {
 	let mut control = dial::dial(&url.listen()).await.unwrap();
-	dial::listen_handshake(&mut control, &url.authority, key, None)
+	dial::listen_handshake(&mut control, &url.authority, key, invite)
 		.await
 		.unwrap();
 	let daemon_url = url.clone();
@@ -167,6 +184,12 @@ async fn start_daemon(url: &RelayUrl, key: &Arc<RelayKey>) -> tokio::task::JoinH
 	tokio::spawn(async move {
 		echo_from(&daemon_url, &daemon_key, control).await;
 	})
+}
+
+/// Register `key` on `url` without an invite and echo every accepted client
+/// frame until the returned task is aborted.
+async fn start_daemon(url: &RelayUrl, key: &Arc<RelayKey>) -> tokio::task::JoinHandle<()> {
+	start_daemon_with_invite(url, key, None).await
 }
 
 /// Stop a daemon task and the control socket it holds.
@@ -249,23 +272,49 @@ async fn wait_for_usage(store: &RelayDb, rid: &str, today: &str, at_least: u64) 
 }
 
 #[tokio::test]
-async fn invites_gate_registration_once() {
-	let (url, store) = serve(limits()).await;
+async fn invite_only_fails_closed_on_an_empty_database() {
+	let (url, store) = serve(RegistrationMode::InviteOnly, limits()).await;
 
-	// No invites: any daemon that proves its key registers.
-	let open_relay = RelayKey::generate();
-	assert_eq!(try_listen(&url, &open_relay, None).await, None);
+	// A fresh database holds no invites. The first daemon to prove its key
+	// must still be refused: that is the hosted pilot's state on a new volume,
+	// and the same is true after the database is missing or reset.
+	assert_eq!(
+		try_listen(&url, &RelayKey::generate(), None)
+			.await
+			.as_deref(),
+		Some(HANDSHAKE),
+		"an unregistered daemon is refused when there are zero invites"
+	);
+	assert_eq!(
+		try_listen(&url, &RelayKey::generate(), Some("not-issued"))
+			.await
+			.as_deref(),
+		Some(HANDSHAKE),
+		"an unknown invite does not open an empty relay"
+	);
+	assert!(
+		relay_db::Registration::query()
+			.all(store.db())
+			.await
+			.unwrap()
+			.is_empty(),
+		"no registration was written"
+	);
+	assert!(
+		relay_db::Invite::query()
+			.all(store.db())
+			.await
+			.unwrap()
+			.is_empty(),
+		"registration is not gated by an inferred invite row"
+	);
+}
 
-	// One invite turns gating on for the whole relay.
+#[tokio::test]
+async fn an_invite_registers_once_and_the_daemon_reconnects_by_key() {
+	let (url, store) = serve(RegistrationMode::InviteOnly, limits()).await;
 	let code = "welcome-to-relay";
-	relay_db::NewInvite {
-		code: code.into(),
-		used_by: None,
-		used_at: None,
-	}
-	.insert(store.db())
-	.await
-	.unwrap();
+	add_invite(&store, code).await;
 
 	let first = RelayKey::generate();
 	assert_eq!(
@@ -280,16 +329,27 @@ async fn invites_gate_registration_once() {
 		Some(HANDSHAKE),
 		"a missing invite is refused"
 	);
-	assert_eq!(try_listen(&url, &first, Some(code)).await, None);
+	assert_eq!(
+		try_listen(&url, &first, Some(code)).await,
+		None,
+		"a valid unused invite registers the daemon"
+	);
 
-	// The invite is spent, and re-listening needs no new one.
+	// The invite is spent. The same registered key may reconnect without a
+	// new invite because it still proves the key the rid hashes.
+	assert_eq!(
+		try_listen(&url, &first, None).await,
+		None,
+		"a registered daemon re-listens with proof of key and no invite"
+	);
+
+	// A second daemon cannot reuse the spent invite.
 	let second = RelayKey::generate();
 	assert_eq!(
 		try_listen(&url, &second, Some(code)).await.as_deref(),
 		Some(HANDSHAKE),
 		"an invite works once"
 	);
-	assert_eq!(try_listen(&url, &first, None).await, None);
 
 	let spent = relay_db::Invite::query()
 		.filter(|invite| invite.code.eq(code))
@@ -301,17 +361,21 @@ async fn invites_gate_registration_once() {
 }
 
 #[tokio::test]
+async fn open_registration_is_an_explicit_self_host_choice() {
+	let (url, _store) = serve(RegistrationMode::Open, limits()).await;
+
+	// With open registration selected, an empty database still accepts any
+	// daemon that proves its key, and the same daemon reconnects.
+	let key = RelayKey::generate();
+	assert_eq!(try_listen(&url, &key, None).await, None);
+	assert_eq!(try_listen(&url, &key, None).await, None);
+}
+
+#[tokio::test]
 async fn a_spent_invite_cannot_take_over_a_registered_rid() {
-	let (url, store) = serve(limits()).await;
+	let (url, store) = serve(RegistrationMode::InviteOnly, limits()).await;
 	let code = "single-use";
-	relay_db::NewInvite {
-		code: code.into(),
-		used_by: None,
-		used_at: None,
-	}
-	.insert(store.db())
-	.await
-	.unwrap();
+	add_invite(&store, code).await;
 
 	let key = RelayKey::generate();
 	assert_eq!(try_listen(&url, &key, Some(code)).await, None);
@@ -345,7 +409,7 @@ async fn a_spent_invite_cannot_take_over_a_registered_rid() {
 
 #[tokio::test]
 async fn bytes_flowing_through_the_relay_are_counted() {
-	let (url, store) = serve(limits()).await;
+	let (url, store) = serve(RegistrationMode::Open, limits()).await;
 	let key = Arc::new(RelayKey::generate());
 	let rid = key.rid();
 	let mut control = dial::dial(&url.listen()).await.unwrap();
@@ -400,7 +464,7 @@ async fn the_connection_limit_holds_per_rid() {
 		connections: 1,
 		..limits()
 	};
-	let (url, _store) = serve(limits).await;
+	let (url, _store) = serve(RegistrationMode::Open, limits).await;
 	let key = Arc::new(RelayKey::generate());
 	let rid = key.rid();
 	let mut control = dial::dial(&url.listen()).await.unwrap();
@@ -440,22 +504,15 @@ async fn a_registration_and_its_spent_invite_survive_a_restart() {
 	let key = Arc::new(RelayKey::generate());
 	let rid = key.rid();
 
-	let before = serve_at(&url, limits()).await;
-	relay_db::NewInvite {
-		code: code.into(),
-		used_by: None,
-		used_at: None,
-	}
-	.insert(before.store.db())
-	.await
-	.unwrap();
+	let before = serve_at(&url, RegistrationMode::InviteOnly, limits()).await;
+	add_invite(&before.store, code).await;
 	assert_eq!(try_listen(&before.url, &key, Some(code)).await, None);
 	wait_for_registration(&before.store, &rid).await;
 	before.stop().await;
 
 	// A new relay over the same file knows the daemon and the invite it spent,
 	// so the daemon re-registers with no invite and traffic reaches it.
-	let after = serve_at(&url, limits()).await;
+	let after = serve_at(&url, RegistrationMode::InviteOnly, limits()).await;
 	let daemon = start_daemon(&after.url, &key).await;
 	let mut client = dial_client(&after.url, &rid).await;
 	let payload = vec![7_u8; 1024];
@@ -485,6 +542,39 @@ async fn a_registration_and_its_spent_invite_survive_a_restart() {
 }
 
 #[tokio::test]
+async fn a_reset_database_stays_closed_to_new_registrations() {
+	let old_dir = database_dir();
+	let old_url = database_url(&old_dir, "before-reset.sqlite3");
+	let code = "only-invite";
+	let key = Arc::new(RelayKey::generate());
+	let before = serve_at(&old_url, RegistrationMode::InviteOnly, limits()).await;
+	add_invite(&before.store, code).await;
+	assert_eq!(try_listen(&before.url, &key, Some(code)).await, None);
+	wait_for_registration(&before.store, &key.rid()).await;
+	before.stop().await;
+
+	// A new volume has neither the old registration nor its invite. The mode
+	// is configuration, so the relay stays closed instead of accepting the
+	// known daemon's key or the old code.
+	let new_dir = database_dir();
+	let new_url = database_url(&new_dir, "after-reset.sqlite3");
+	let after = serve_at(&new_url, RegistrationMode::InviteOnly, limits()).await;
+	assert_eq!(
+		try_listen(&after.url, &key, None).await.as_deref(),
+		Some(HANDSHAKE),
+		"a registration lost with the database is not restored by proof alone"
+	);
+	assert_eq!(
+		try_listen(&after.url, &RelayKey::generate(), Some(code))
+			.await
+			.as_deref(),
+		Some(HANDSHAKE),
+		"an invite that only existed in the old database is unknown"
+	);
+	after.stop().await;
+}
+
+#[tokio::test]
 async fn usage_counters_survive_a_restart() {
 	let dir = database_dir();
 	let url = database_url(&dir, "usage.sqlite3");
@@ -493,7 +583,7 @@ async fn usage_counters_survive_a_restart() {
 	let today = day(jiff::Timestamp::now());
 	let payload = vec![7_u8; 1024];
 
-	let before = serve_at(&url, limits()).await;
+	let before = serve_at(&url, RegistrationMode::Open, limits()).await;
 	let daemon = start_daemon(&before.url, &key).await;
 	let mut client = dial_client(&before.url, &rid).await;
 	assert_eq!(echo_round_trip(&mut client, &payload).await, payload);
@@ -503,7 +593,7 @@ async fn usage_counters_survive_a_restart() {
 	before.stop().await;
 
 	// The total is still there, rather than starting from zero.
-	let after = serve_at(&url, limits()).await;
+	let after = serve_at(&url, RegistrationMode::Open, limits()).await;
 	assert_eq!(
 		after.store.usage(&rid, &today).await.unwrap(),
 		counted,
@@ -532,7 +622,7 @@ async fn the_daily_byte_limit_holds_across_a_restart() {
 	let rid = key.rid();
 	let today = day(jiff::Timestamp::now());
 
-	let before = serve_at(&url, limits).await;
+	let before = serve_at(&url, RegistrationMode::Open, limits).await;
 	let daemon = start_daemon(&before.url, &key).await;
 	let mut client = dial_client(&before.url, &rid).await;
 	// One frame over the allowance closes the connection with the daily
@@ -557,7 +647,7 @@ async fn the_daily_byte_limit_holds_across_a_restart() {
 	before.stop().await;
 
 	// A new relay over the same file still refuses the daemon's clients.
-	let after = serve_at(&url, limits).await;
+	let after = serve_at(&url, RegistrationMode::Open, limits).await;
 	let daemon = start_daemon(&after.url, &key).await;
 	let reason = refused_connect(&after.url, &rid).await;
 	assert!(
