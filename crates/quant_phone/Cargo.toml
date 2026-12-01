@@ -16,8 +16,8 @@ rust-service-factory = "from_app_dirs"
 
 [features]
 default = []
-# Enabled by watch hosts (Wear OS, watchOS, Huawei Watch) so the worker pairs
-# with WATCH_SCOPES and uses watch-specific naming.
+# Enabled by Wear OS and watchOS hosts. HarmonyOS selects its native service
+# configuration through the named Leptoskit app target.
 watch = ["dep:tempfile"]
 
 [dependencies]
