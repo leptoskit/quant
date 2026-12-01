@@ -140,7 +140,7 @@ fn device_key() -> SigningKey {
 
 /// The key's uncompressed SEC1 public half, as enrolment wants it.
 fn device_public_key(key: &SigningKey) -> String {
-	URL_SAFE_NO_PAD.encode(key.verifying_key().to_sec1_bytes())
+	URL_SAFE_NO_PAD.encode(key.verifying_key().to_sec1_point(false).as_bytes())
 }
 
 /// Sign with a device key, naming the signature type once.
