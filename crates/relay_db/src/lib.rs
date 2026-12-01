@@ -5,6 +5,10 @@
 //! used, and how many bytes flowed. No request bodies, no keys, no
 //! addresses.
 //!
+//! Registration policy is explicit configuration, not a property of the rows:
+//! with no invites and no mode override, a new rendezvous id is refused. See
+//! `RelayDb::new` and `RegistrationMode`.
+//!
 //! After changing a table, run `leptoskit db migration create <name>` and
 //! commit what it writes under `migrations/`.
 

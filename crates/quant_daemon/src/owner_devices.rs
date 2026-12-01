@@ -235,7 +235,7 @@ mod tests {
 	}
 
 	fn public_key(key: &SigningKey) -> Vec<u8> {
-		key.verifying_key().to_sec1_bytes().to_vec()
+		key.verifying_key().to_sec1_point(false).as_bytes().to_vec()
 	}
 
 	fn encode(bytes: &[u8]) -> String {
@@ -288,7 +288,7 @@ mod tests {
 		let good = encode(&public_key(&key));
 		assert!(parse_public_key(&good).is_ok());
 		// A compressed point, a wrong length, and junk are all refused.
-		let compressed = key.verifying_key().to_encoded_point(true);
+		let compressed = key.verifying_key().to_sec1_point(true);
 		assert!(parse_public_key(&encode(compressed.as_bytes())).is_err());
 		assert!(parse_public_key(&encode(&[0x04; 33])).is_err());
 		assert!(parse_public_key("!!!!").is_err());
