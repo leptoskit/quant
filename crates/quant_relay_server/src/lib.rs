@@ -14,7 +14,9 @@ use leptoskit_axum::Readiness;
 use leptoskit_axum::axum::Router;
 use leptoskit_axum::serve_listener_with;
 use quant_relay::Limits;
+use quant_relay::RegistrationMode;
 use quant_relay::server::RelayOptions;
+use quant_relay::store::UnknownRegistrationMode;
 use relay_db::RelayDb;
 
 /// Read a number from `name`, falling back to `fallback`.
@@ -23,6 +25,27 @@ fn env_parse<T: std::str::FromStr>(name: &str, fallback: T) -> T {
 		.ok()
 		.and_then(|value| value.parse().ok())
 		.unwrap_or(fallback)
+}
+
+/// The registration policy from `RELAY_REGISTRATION`: `invite-only` (the
+/// default) or `open`.
+///
+/// The default is [`RegistrationMode::InviteOnly`] so a relay whose
+/// configuration is missing, or whose database is fresh or has been reset,
+/// accepts no new rendezvous id until its operator issues an invite. `open` is
+/// an explicit choice for a self-hosted relay that wants any daemon proving
+/// its key to register; an unknown value fails startup rather than falling
+/// back to open.
+pub fn registration_from_env() -> std::io::Result<RegistrationMode> {
+	match std::env::var("RELAY_REGISTRATION") {
+		Ok(value) => {
+			value.parse().map_err(|error: UnknownRegistrationMode| {
+				std::io::Error::new(std::io::ErrorKind::InvalidInput, error)
+			})
+		}
+		Err(std::env::VarError::NotPresent) => Ok(RegistrationMode::default()),
+		Err(error) => Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, error)),
+	}
 }
 
 /// The limits this relay enforces, from `RELAY_*` environment variables:
