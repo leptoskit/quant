@@ -312,7 +312,6 @@ impl Drop for ConnGuard<'_> {
 pub struct Store {
 	conn: Mutex<Connection>,
 	readers: Option<ReadPool>,
-	pub(crate) audit_tip: Mutex<Option<(i64, String)>>,
 	pub(crate) pending_floor: Mutex<HashMap<(String, String), i64>>,
 	access_epoch: std::sync::atomic::AtomicU64,
 }
@@ -402,7 +401,6 @@ impl Store {
 		Ok(Self {
 			conn: Mutex::new(conn),
 			readers,
-			audit_tip: Mutex::new(None),
 			pending_floor: Mutex::new(HashMap::new()),
 			access_epoch: std::sync::atomic::AtomicU64::new(0),
 		})

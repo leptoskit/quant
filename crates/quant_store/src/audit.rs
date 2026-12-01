@@ -6,6 +6,8 @@ use quant_access::audit::ChainBreak;
 use quant_access::audit::ChainVerifier;
 use quant_access::audit::GENESIS;
 use rusqlite::OptionalExtension;
+use rusqlite::Transaction;
+use rusqlite::TransactionBehavior;
 use rusqlite::params;
 
 use crate::Result;
@@ -13,46 +15,42 @@ use crate::Store;
 use crate::from_micros;
 use crate::micros;
 
+/// Append while holding SQLite's write lock across the tip read and insert.
+pub(crate) fn append_audit(tx: &Transaction<'_>, event: AuditEvent) -> Result<AuditEntry> {
+	let tip: Option<(i64, String)> = tx
+		.prepare_cached("SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT 1")?
+		.query_row([], |row| Ok((row.get(0)?, row.get(1)?)))
+		.optional()?;
+	let (seq, prev) = tip
+		.as_ref()
+		.map_or((1, GENESIS), |(seq, hash)| (seq + 1, hash.as_str()));
+	let entry = event.seal(u64::try_from(seq).unwrap_or(1), Timestamp::now(), prev);
+	let actor_json = serde_json::to_string(&entry.actor)?;
+	let entry_json = serde_json::to_string(&entry)?;
+	let mut insert = tx.prepare_cached(
+		"INSERT INTO audit (seq, at_us, actor, action, entry, hash) VALUES (?1, ?2, ?3, ?4, ?5, \
+		 ?6)",
+	)?;
+	insert.execute(params![
+		seq,
+		micros(entry.at),
+		actor_json,
+		entry.action,
+		entry_json,
+		entry.hash,
+	])?;
+
+	Ok(entry)
+}
+
 impl Store {
 	/// Append an event to the audit chain.
 	pub fn audit(&self, event: AuditEvent) -> Result<AuditEntry> {
-		let conn = self.conn();
-		let mut tip = self
-			.audit_tip
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
-		let (seq, prev) = if let Some((last_seq, ref last_hash)) = *tip {
-			(last_seq + 1, last_hash.as_str())
-		} else {
-			let last: Option<(i64, String)> = conn
-				.prepare_cached("SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT 1")?
-				.query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
-				.optional()?;
-			match last {
-				Some((last_seq, last_hash)) => {
-					*tip = Some((last_seq, last_hash));
-					let (s, ref h) = *tip.as_ref().expect("just set");
-					(s + 1, h.as_str())
-				}
-				None => (1, GENESIS),
-			}
-		};
-		let entry = event.seal(u64::try_from(seq).unwrap_or(1), Timestamp::now(), prev);
-		let actor_json = serde_json::to_string(&entry.actor)?;
-		let entry_json = serde_json::to_string(&entry)?;
-		let mut insert = conn.prepare_cached(
-			"INSERT INTO audit (seq, at_us, actor, action, entry, hash) VALUES (?1, ?2, ?3, ?4, \
-			 ?5, ?6)",
-		)?;
-		insert.execute(params![
-			seq,
-			micros(entry.at),
-			actor_json,
-			entry.action,
-			entry_json,
-			entry.hash,
-		])?;
-		*tip = Some((seq, entry.hash.clone()));
+		let mut conn = self.conn();
+		let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+		let entry = append_audit(&tx, event)?;
+		tx.commit()?;
+
 		Ok(entry)
 	}
 
@@ -142,11 +140,92 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+	use std::sync::Barrier;
+	use std::thread;
+
+	use quant_access::Scopes;
 	use quant_access::audit::Actor;
 	use quant_access::audit::Outcome;
+	use quant_access::auth::ClientKey;
+	use quant_crypto::VaultKey;
 
 	use super::*;
+	use crate::ClientKind;
 	use crate::test_support::store;
+
+	#[test]
+	fn ordinary_writes_continue_the_chain_after_pairing_on_another_handle() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("quant.db");
+		let key = VaultKey::generate();
+		let first = Store::open(&path, &key).unwrap();
+		let before = first
+			.audit(AuditEvent::new(
+				Actor::System,
+				"test.before",
+				"",
+				Outcome::Failed,
+			))
+			.unwrap();
+		let second = Store::open(&path, &key).unwrap();
+		let public_key = ClientKey::generate().public();
+		let client = second
+			.request_pairing(
+				"Test device",
+				ClientKind::Device,
+				public_key,
+				&Scopes::default(),
+				None,
+			)
+			.unwrap();
+		let after = first
+			.audit(AuditEvent::new(
+				Actor::System,
+				"test.after",
+				"",
+				Outcome::Failed,
+			))
+			.unwrap();
+		drop(first);
+		drop(second);
+
+		let reopened = Store::open(&path, &key).unwrap();
+		assert_eq!(reopened.verify_audit().unwrap(), Ok(3));
+		let entries = reopened.audit_log(Timestamp::MIN, 3).unwrap();
+		assert_eq!(entries[0], before);
+		assert_eq!(entries[1].action, "pair.request");
+		assert_eq!(entries[1].target, client.id.to_string());
+		assert_eq!(entries[2], after);
+		assert_eq!(reopened.client_by_key(&public_key).unwrap(), Some(client));
+	}
+
+	#[test]
+	fn concurrent_ordinary_writers_append_to_the_same_chain() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("quant.db");
+		let key = VaultKey::generate();
+		let first = Store::open(&path, &key).unwrap();
+		let second = Store::open(&path, &key).unwrap();
+		let event = || AuditEvent::new(Actor::System, "test", "", Outcome::Failed);
+		first.audit(event()).unwrap();
+		second.audit(event()).unwrap();
+
+		let start = Barrier::new(2);
+		thread::scope(|scope| {
+			for writer in [&first, &second] {
+				let start = &start;
+				scope.spawn(move || {
+					start.wait();
+					writer.audit(event()).unwrap();
+				});
+			}
+		});
+		drop(first);
+		drop(second);
+
+		let reopened = Store::open(&path, &key).unwrap();
+		assert_eq!(reopened.verify_audit().unwrap(), Ok(4));
+	}
 
 	#[test]
 	fn appends_a_verifiable_chain_and_detects_tampering() {
