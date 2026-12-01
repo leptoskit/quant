@@ -109,15 +109,24 @@ pub struct Config {
 impl Config {
 	/// The configuration for an app whose private data lives in `data`.
 	pub fn for_app(data: PathBuf) -> Self {
-		let is_watch = cfg!(any(target_os = "watchos", feature = "watch"));
-		let name = if cfg!(target_os = "watchos") {
-			"Apple Watch"
-		} else if cfg!(target_env = "ohos") {
+		// Leptoskit passes --app-target to host Cargo builds through this
+		// variable. Cargo tracks option_env! so the shared host rebuilds when
+		// switching between the two named HarmonyOS destinations.
+		let harmonyos_watch = match option_env!("LEPTOSKIT_APP_TARGET") {
+			Some("harmonyos") => Some(false),
+			Some("harmonyos-watch") => Some(true),
+			_ => None,
+		};
+		let is_watch =
+			harmonyos_watch.unwrap_or(cfg!(any(target_os = "watchos", feature = "watch")));
+		let name = if harmonyos_watch.is_some() || cfg!(target_env = "ohos") {
 			if is_watch {
 				"Huawei Watch"
 			} else {
 				"HarmonyOS phone"
 			}
+		} else if cfg!(target_os = "watchos") {
+			"Apple Watch"
 		} else if cfg!(target_os = "android") {
 			if is_watch {
 				"Wear OS watch"
