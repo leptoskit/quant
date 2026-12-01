@@ -17,9 +17,9 @@ resources and release artifacts remain destinations of this one application.
 | `desktop` | Signed macOS app plus the `quant` CLI/daemon | Local install, owner pilot, then signed public distribution after packaging gates pass. |
 | `desktop-preview` | Quant Preview macOS app (`dev.leptoskit.quant.preview`) with labelled synthetic data and no vault service or Touch ID plugin | Local design review and screenshots only. See the [preview guide](ui-preview.md). |
 | `web` | Product browser frontend and local owner gateway | Loopback development builds. Distribution follows the web gate in section 10. |
-| `android` | Debug APK of the phone app (collector incl. Health Connect, BLE, watch sync; optional Vault/Ask companion) | Development builds on the owner's own phone only ([guide](phone.md)). No release until the Android gates in section 10 pass. |
+| `android` | Debug APK in CI. A signed phone AAB is the Play upload candidate. | Development builds on the owner's own phone only ([guide](phone.md)). No release until the Android gates in section 10 pass. |
 | `ios` | Unsigned device build of the phone app (collector incl. HealthKit, BLE, WatchConnectivity; optional Vault/Ask companion) | Development builds in the simulator or on the owner's own iPhone only ([guide](phone.md)). No release until the iOS gates in section 10 pass. |
-| `wearos` | Debug Wear OS 3+ watch APK (`platforms/wearos`, incl. Pixel Watch & Samsung Galaxy Watch; built in CI) | Development builds only ([wearables guide](wearables.md)). No release until watch hardware, battery, thermal, and store gates in section 10 pass. |
+| `wearos` | Debug watch APK in CI. A separate signed Wear OS AAB is the Play upload candidate. | Development builds only ([wearables guide](wearables.md)). No release until watch hardware, battery, thermal, and store gates in section 10 pass. |
 | `watchos` | Unsigned Apple Watch app with WidgetKit extension ([Xcode host](../platforms/watchos/README.md)) | Development packages. Distribution requires the signed-app and watch hardware gates in section 10. |
 | `harmonyos` / `harmonyos-watch` | Experimental HarmonyOS phone/tablet and Huawei Watch HAP (`platforms/harmonyos`) | Experimental development builds only ([wearables guide](wearables.md)). No release until HarmonyOS SDK/device gates in section 10 pass. |
 
@@ -585,6 +585,84 @@ and an internal-testing distribution first. Record supported OS versions and
 device classes, migration behavior and a recovery strategy; mobile storefronts
 may require a replacement release rather than an immediate downgrade. Verify
 current platform/store requirements when that release is implemented.
+
+### Android and Wear OS bundle verification
+
+Both hosts use `dev.leptoskit.quant` and belong under one Play listing.
+Use the mobile track for the phone AAB and the dedicated Wear OS track
+for the watch AAB.
+Reserve each code in the release record before building. A code must be
+positive, at most 2,100,000,000, higher than the previous releases for its
+form factor, and unused across the entire listing, including test tracks
+and the other form factor. Allocate codes independently so either target
+can ship on its own schedule. Check the listing's history when assigning a
+code. The local verifier checks the bundle against the reserved code.
+[Dedicated Play tracks](https://support.google.com/googleplay/android-developer/answer/13295490),
+[Wear OS packaging](https://developer.android.com/training/wearables/packaging),
+[Android version codes](https://developer.android.com/studio/publish/versioning).
+
+From a clean checkout of the candidate, use the Leptoskit CLI revision
+pinned in `Cargo.toml`, JDK 17, Android SDK platform 36, an Android NDK and
+CMake, and Rust targets `aarch64-linux-android` and `wasm32-unknown-unknown`.
+Set `BUNDLETOOL_JAR` to the official standalone
+[bundletool 1.18.3 JAR](https://github.com/google/bundletool/releases/tag/1.18.3).
+For a rehearsal, put a fresh disposable keystore outside the checkout and
+set `LEPTOSKIT_ANDROID_KEYSTORE`, `LEPTOSKIT_ANDROID_KEYSTORE_PASSWORD`,
+`LEPTOSKIT_ANDROID_KEY_ALIAS` and `LEPTOSKIT_ANDROID_KEY_PASSWORD` to its
+values. Use the rehearsal key's public certificate fingerprint for the
+local check and keep the resulting artifacts out of release channels. For
+a Play candidate, use the registered upload key from the deployment secret
+store and the expected SHA-256 fingerprint from Play's upload certificate.
+Play signs the APKs it delivers with the app signing key. Keep the
+existing package and app signing identity for upgrades.
+[Play App Signing](https://developer.android.com/studio/publish/app-signing).
+
+Set `PHONE_VERSION_CODE` and `WATCH_VERSION_CODE` to the reserved integers
+for the targets being built and `UPLOAD_CERT_SHA256` to the public
+fingerprint. Run the two build-and-verify pairs independently as needed.
+
+```sh
+leptoskit --app-target android build --release --build-number "$PHONE_VERSION_CODE" &&
+  java -cp "$BUNDLETOOL_JAR" scripts/VerifyAndroidBundle.java android \
+    platforms/android/app/build/outputs/bundle/release/app-release.aab \
+    "$PHONE_VERSION_CODE" "$UPLOAD_CERT_SHA256"
+
+leptoskit --app-target wearos build --release --build-number "$WATCH_VERSION_CODE" &&
+  java -cp "$BUNDLETOOL_JAR" scripts/VerifyAndroidBundle.java wearos \
+    platforms/wearos/app/build/outputs/bundle/release/app-release.aab \
+    "$WATCH_VERSION_CODE" "$UPLOAD_CERT_SHA256"
+```
+
+The `native build android` and `native build wearos` entry points also accept
+`--release --build-number` and write the same target-specific outputs. The
+local gate verifies the signature on every payload entry, validates the AAB
+with bundletool, and checks the package, version, SDK levels, debuggable flag,
+ARM64 JNI library and guest container. In the packaged manifest, it checks
+that the exported phone enrollment activity accepts `quant://link` with a
+VIEW filter containing BROWSABLE and DEFAULT. For Wear OS it checks watch
+targeting and standalone mode, the exported Tile and Complication services
+with their platform binding permissions and intent actions, and the
+Complication's SHORT_TEXT type and update period of zero for push updates
+or at least 300 seconds for periodic updates. Both bundles
+target API 36. The phone has min SDK 26 and the watch has min SDK 30. Both
+currently package only `arm64-v8a`, so devices that need a 32-bit or x86
+binary are outside this package's device coverage.
+[Play target API policy](https://support.google.com/googleplay/android-developer/answer/11926878).
+
+Run `bash tests/android-release.sh` with `BUNDLETOOL_JAR`, `ANDROID_HOME`
+and `ANDROID_NDK_HOME` set and Android SDK Build Tools 36.0.0 installed.
+The test creates its own disposable key and checks signed synthetic phone
+and watch bundles and rejection of unsigned, debuggable, or incomplete
+bundles. CI still packages debug APKs for development.
+
+Keep the verifier output with the Quant and SDK SHAs, tool versions, track,
+prior version code, and previous artifact reference. Before Play testing,
+check [16 KB page compatibility](https://developer.android.com/guide/practices/page-sizes)
+for the generated APKs and their ELF libraries. Hardware, enrollment
+upgrades and Play track acceptance remain release gates. If rollout fails,
+halt the affected track and rebuild the last known-good source with a
+fresh higher version code on that track. Verify the replacement AAB and
+rerun the affected device checks before resuming.
 
 ### HarmonyOS development HAPs
 
