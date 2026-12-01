@@ -2,6 +2,7 @@
 //! and usage counters in `leptoskit_db`.
 
 use leptoskit_db::Db;
+use quant_relay::store::RegistrationMode;
 use quant_relay::store::RelayStore;
 use quant_relay::store::StoreError;
 
@@ -11,7 +12,10 @@ use crate::Usage;
 
 /// A database the relay can serve from.
 #[derive(Clone)]
-pub struct RelayDb(Db);
+pub struct RelayDb {
+	db: Db,
+	registration: RegistrationMode,
+}
 
 /// A database error, as the relay's protocol reports it. `map_err` hands
 /// over ownership, which is what this takes.
@@ -24,14 +28,15 @@ fn failed(error: leptoskit_db::DbError) -> StoreError {
 }
 
 impl RelayDb {
-	/// A relay over `db`, which the server has already migrated.
-	pub fn new(db: Db) -> Self {
-		Self(db)
+	/// A relay over `db`, which the server has already migrated, that follows
+	/// `registration` for rendezvous ids not yet in the database.
+	pub fn new(db: Db, registration: RegistrationMode) -> Self {
+		Self { db, registration }
 	}
 
 	/// The database underneath, for migrations and the invite commands.
 	pub fn db(&self) -> &Db {
-		&self.0
+		&self.db
 	}
 }
 
@@ -44,10 +49,11 @@ impl RelayStore for RelayDb {
 	) -> Result<(), StoreError> {
 		// Fast read-only check before opening a write transaction: reconnecting
 		// daemons already have a registration row and never need to take a
-		// SQLite write lock.
+		// SQLite write lock. This proof-of-key path is the same in every mode,
+		// so a mode change or an empty invite table never locks one out.
 		if let Some(existing) = Registration::query()
 			.filter(|row| row.rid.eq(rid.to_owned()))
-			.first(&self.0)
+			.first(&self.db)
 			.await
 			.map_err(failed)?
 		{
@@ -62,7 +68,7 @@ impl RelayStore for RelayDb {
 		// A manual transaction, so the semantic errors (invite spent, key
 		// mismatch) roll back without being squeezed into the database's own
 		// error type.
-		let tx = self.0.begin().await.map_err(failed)?;
+		let tx = self.db.begin().await.map_err(failed)?;
 		let result: Result<(), StoreError> = async {
 			let existing = Registration::query()
 				.filter(|row| row.rid.eq(rid.clone()))
@@ -74,26 +80,28 @@ impl RelayStore for RelayDb {
 					.then_some(())
 					.ok_or(StoreError::KeyMismatch);
 			}
-			// A relay with any invite at all gates registration: the
-			// operator who creates one means to choose who joins.
-			let has_invites = Invite::query().first(&tx).await.map_err(failed)?.is_some();
-			let invite_id = if has_invites {
-				let code = invite.ok_or(StoreError::InviteRequired)?;
-				let mut found = Invite::query()
-					.filter(|row| row.code.eq(code))
-					.first(&tx)
-					.await
-					.map_err(failed)?
-					.ok_or(StoreError::InviteUsed)?;
-				if found.used_by.is_some() {
-					return Err(StoreError::InviteUsed);
+			// The policy is explicit configuration, never inferred from the
+			// invite table. A fresh or reset database has no invites, and in
+			// invite-only mode that stays closed instead of accepting the
+			// first daemon that proves its key.
+			let invite_id = match self.registration {
+				RegistrationMode::Open => None,
+				RegistrationMode::InviteOnly => {
+					let code = invite.ok_or(StoreError::InviteRequired)?;
+					let mut found = Invite::query()
+						.filter(|row| row.code.eq(code))
+						.first(&tx)
+						.await
+						.map_err(failed)?
+						.ok_or(StoreError::InviteUsed)?;
+					if found.used_by.is_some() {
+						return Err(StoreError::InviteUsed);
+					}
+					found.used_by = Some(rid.clone());
+					found.used_at = Some(now);
+					found.save(&tx).await.map_err(failed)?;
+					Some(found.id)
 				}
-				found.used_by = Some(rid.clone());
-				found.used_at = Some(now);
-				found.save(&tx).await.map_err(failed)?;
-				Some(found.id)
-			} else {
-				None
 			};
 			crate::NewRegistration {
 				rid,
@@ -120,7 +128,7 @@ impl RelayStore for RelayDb {
 		let _ = Registration::update()
 			.filter(|row| row.rid.eq(rid.to_owned()))
 			.set(|row| row.last_seen, leptoskit_db::now())
-			.run(&self.0)
+			.run(&self.db)
 			.await;
 	}
 
@@ -128,7 +136,7 @@ impl RelayStore for RelayDb {
 		let key = format!("{rid}/{day}");
 		let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
 		let result = self
-			.0
+			.db
 			.transaction(async |tx| {
 				let result: Result<(), leptoskit_db::DbError> = async {
 					if let Some(mut row) = Usage::query()
@@ -163,7 +171,7 @@ impl RelayStore for RelayDb {
 		let key = format!("{rid}/{day}");
 		let row = Usage::query()
 			.filter(|row| row.usage_key.eq(key.clone()))
-			.first(&self.0)
+			.first(&self.db)
 			.await
 			.map_err(failed)?;
 		Ok(row.map_or(0, |row| u64::try_from(row.bytes).unwrap_or(0)))

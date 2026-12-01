@@ -671,8 +671,16 @@ impl Ctx {
 	}
 }
 
+fn main() -> Result<()> {
+	#[cfg(target_os = "macos")]
+	if let Some(result) = quant_daemon::capture::run_ocr_worker_if_requested() {
+		return Ok(result?);
+	}
+	run_cli()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn run_cli() -> Result<()> {
 	let cli = Cli::parse();
 	let local_speech_permission = matches!(
 		cli.command,

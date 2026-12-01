@@ -16,7 +16,7 @@ resources and release artifacts remain destinations of this one application.
 | `relay` | Relay server image; `deploy/relay/` | Staging, then an invite-gated pilot on one persistent instance. |
 | `desktop` | Signed macOS app plus the `quant` CLI/daemon | Local install, owner pilot, then signed public distribution after packaging gates pass. |
 | `desktop-preview` | Local UI with explicitly labelled, synthetic sample data | Design review and screenshots only; never distribute as the product. |
-| `web` | Product browser frontend | Blocked by `targets.web.unavailable`; authenticated transport is unfinished. |
+| `web` | Product browser frontend | Blocked by `targets.web.unavailable` until the guest uses the local owner gateway and passes the web gate in section 10. |
 | `android` | Debug APK of the phone app (collector incl. Health Connect, BLE, watch sync; optional Vault/Ask companion) | Development builds on the owner's own phone only ([guide](phone.md)). No release until the Android gates in section 10 pass. |
 | `ios` | Unsigned device build of the phone app (collector incl. HealthKit, BLE, WatchConnectivity; optional Vault/Ask companion) | Development builds in the simulator or on the owner's own iPhone only ([guide](phone.md)). No release until the iOS gates in section 10 pass. |
 | `wearos` | Debug Wear OS 3+ watch APK (`platforms/wearos`, incl. Pixel Watch & Samsung Galaxy Watch; built in CI) | Development builds only ([wearables guide](wearables.md)). No release until watch hardware, battery, thermal, and store gates in section 10 pass. |
@@ -41,7 +41,7 @@ claims are already present. Each affects only the destinations listed.
 | Destination | Prerequisite | Evidence required before distribution |
 | --- | --- | --- |
 | All | Record an immutable candidate and test results. Current CI checks builds/tests; it does not publish a complete release. `ci`, `application-targets` and `containers` can be started by hand (`gh workflow run ci.yml --ref <ref>`, likewise `apps.yml` and `containers.yml`; `ci.yml` and `apps.yml` also accept `-f ref=<sha>` for an exact commit). That matters because merges made by `sync-leptoskit.yml` use the repository token, which starts no `push` run, so the newest `main` commit can have no recorded run of its own. | Exact Quant SHA, SDK SHA, tool versions, checks, artifact hashes and rollback references. |
-| Containers | Verify both actual Docker builds. Both Dockerfiles copy `rust-toolchain.toml` and install that toolchain before installing the SDK CLI, pin the Rust and Debian base images by multi-architecture digest, verify the binaryen and esbuild downloads by SHA-256 (landing), and run as the numeric user `10001:10001`. `containers.yml` builds each image for `linux/amd64` and smoke-tests it read-only as that user, including a restart of the relay on the same volume. | A green `containers` run on the candidate commit, with pinned digests refreshed deliberately as their own change. |
+| Containers | Verify both actual Docker builds. Both Dockerfiles copy `rust-toolchain.toml` and install that toolchain before installing the SDK CLI, pin the Rust and Debian base images by multi-architecture digest, verify the binaryen and esbuild downloads by SHA-256 (landing), and run as the numeric user `10001:10001`. `containers.yml` builds each image for `linux/amd64`, runs it read-only as that user, checks the landing's `/`, `/privacy`, unknown-route 404 and the hydration bundle files its HTML names, and gates the relay on persistence and recovery: it seeds a synthetic invite with `/app/server invite add`, restarts on the same volume, stops writers cleanly, restores a copy into a fresh volume and finds the same invite with `/app/server invite list`. A fresh database, an empty backup or a failed restore fails the job. | A green `containers` run on the candidate commit, with pinned digests refreshed deliberately as their own change; the persisted and restored invite rows are the restart and restore evidence. |
 | Containers | Set owned app names, region, domains, registry access and machine capacity. Both checked-in Fly app names are template values (`quant-landing` in `deploy/landing/fly.toml` and `relay` in `deploy/relay/fly.toml`), and neither file sets a primary region; the commands in sections 6 and 7 pass it explicitly. | Reviewed environment inventory and successful staging deployment. |
 | Landing | Keep public claims aligned with what is released. The site states that the Mac app and the CLI are built from source, and that screenshots leave out known password managers and detected private windows rather than promising "never". | Reviewed landing copy and `/privacy` against released platforms and behavior before promotion (section 6). |
 | Relay | Prove persistent migrations, consistent backups, restore and client reconnection. | Restore drill, previous image digest and schema compatibility result. |
@@ -151,7 +151,7 @@ For shared core changes, require the core Clippy/tests on macOS and Linux as
 defined in [ci.yml](../.github/workflows/ci.yml). For each shipping target,
 require its package checks, tests, Leptoskit lint and production build from
 [apps.yml](../.github/workflows/apps.yml), and for container targets require the
-image build and read-only smoke test from
+image build and read-only route, restart and restore smoke test from
 [containers.yml](../.github/workflows/containers.yml). Run the landing's
 hydrated browser regression checks against the production bundle, not just an
 SSR response. Test SQLCipher and migrations when the SDK or SQLite dependencies
@@ -257,6 +257,15 @@ at desktop and phone widths. Run `npm run test:browser` with `QUANT_SITE_URL`
 set to this environment's site origin. Check TLS, redirects and absence of
 vault/service routes or credentials in public assets.
 
+Keep the landing server and its `/pkg` bundle from the same image digest on
+rollout and rollback. The hydration files use fixed URLs, so avoid serving
+different landing revisions at the same time. From a fresh browser context,
+confirm that documents require revalidation and `/pkg` responds with
+`Cache-Control: no-store`. A conditional bundle request carrying a previous
+release's `If-Modified-Since` must return `200` with the current bytes. On the
+first rollout of this policy, responses cached under the older freshness rules
+can still be reused until the client or intermediary revalidates them.
+
 Promote the same digest to production using production inventory values.
 Keep downloads or capture claims limited to platforms actually released.
 An unhealthy deployment or broken hydrated page is a rollback condition even
@@ -301,27 +310,33 @@ client traffic. Use `wss://`, preserve the external host through any proxy,
 and keep automatic idle shutdown disabled. Keep proxy timeouts compatible
 with the daemon's 30-second ping interval.
 
-Bootstrap invite gating on the persistent database before opening registration
-to general traffic. Run the image's `/app/server invite add` through a private
-operator console; the first invite enables gating. Keep the initial endpoint
-restricted to the pilot until this is done. Store the generated code privately;
-do not embed it in the image or a public release record.
+Bootstrap registration on the persistent database before opening the endpoint
+to general traffic. The hosted pilot runs with
+`RELAY_REGISTRATION="invite-only"` from `deploy/relay/fly.toml`, so a fresh
+volume refuses every new rendezvous id until an invite exists. Run the image's
+`/app/server invite add` through a private operator console before the pilot
+daemon starts, or it will be refused and retry. Keep the initial endpoint
+restricted to the pilot until the invite exists and a daemon without one has
+been refused. Store the generated code privately; do not embed it in the image
+or a public release record. Do not set `RELAY_REGISTRATION=open` on the pilot.
 
 ### End-to-end acceptance
 
 Use a synthetic daemon and a second client, then repeat for the owner pilot:
 
-1. Configure the daemon with `quant relay set wss://<relay-host>` and a pilot
-   invite where required. Confirm `quant relay status` and outbound connection.
+1. Configure the daemon with
+   `quant relay set wss://<relay-host> --invite <pilot-code>`. Confirm
+   `quant relay status` and outbound connection.
 2. Pair and approve the client with limited scopes, lookback and expiry.
 3. Make the direct path unreachable and prove the request actually used the
    relay; a healthy direct request is not a relay test.
 4. Verify certificate-pin mismatch rejection, unapproved-client rejection,
    insufficient-scope rejection, a successful permitted request and its audit
    entry. Verify revoked grants stop working.
-5. Restart the relay. Confirm existing sockets reconnect and registrations,
-   invite state and usage counters survive. An empty database is a failed
-   persistence test, not a successful restart.
+5. Restart the relay. Confirm existing daemons reconnect by proof of key
+   without a new invite, and registrations, invite state and usage counters
+   survive. An empty database is a failed persistence test, not a successful
+   restart.
 6. Exercise configured limits and an interrupted upload/retry without duplicate
    ingestion or unbounded backlog. Check logs contain no payloads or keys.
 
@@ -444,6 +459,16 @@ architectures whose final packages were tested.
   Record the attribution of both invocations and confirm startup and background
   transcription never show a Speech Recognition prompt. Repeat after a signed
   upgrade and check pause/resume, screen lock, sleep/wake and offline recovery.
+- Screen OCR runs on demand in an internal mode of the signed `quant`
+  executable. A fresh Vision worker has up to 15 seconds for Fast or 120
+  seconds for Accurate to allow for model compilation. Once warmed up,
+  OCR has a five-second deadline. When a Vision error supports fallback,
+  Accurate and Fast share the same deadline.
+  A timeout or frame larger than the 64 MiB OCR input limit leaves text
+  absent and still stores metadata and any enabled JPEG. Pause and
+  shutdown cancel OCR and reap the worker during warmup too. Verify both
+  OCR modes with a synthetic frame and check pause/resume on the
+  installed daemon.
 - A previous-version vault upgrades without losing records, media, grants,
   client identities or audit continuity. Uninstall preserves owner data unless
   deletion is separately requested through the existing owner-controlled path.
@@ -480,6 +505,10 @@ For the relay, stop writers for a consistent database/volume backup, preserve
 any WAL/journal files, and save it outside the active volume. Record snapshot
 IDs and image/schema versions. Automatic Fly snapshots are supplementary,
 not the only backup; see [snapshot recovery](https://docs.fly.io/volumes/snapshots).
+The container gate repeats that copy path: it seeds a synthetic invite through
+`/app/server invite add`, stops the relay cleanly, copies `/data` and restores
+it into a fresh volume, then requires `/app/server invite list` to find the
+same row. A fresh or empty database is a failed restore.
 
 Take backups before every state-changing upgrade and schedule regular backups
 between releases. Choose retention, maximum acceptable data loss and recovery
@@ -487,6 +516,20 @@ time for the pilot, then measure them in a restore drill. Verify backups on
 an isolated copy: unlock the vault, query known records and verify the audit
 chain; for relay state, verify registrations/invites/counters and reconnect a
 synthetic client. Keep the original copy untouched until recovery succeeds.
+
+Vault open and unlock fail if `vault.json` is present and `quant.db` is
+missing, empty, or uninitialized. Stop all vault writers, preserve the
+incomplete directory, and restore a verified, consistent vault backup into a
+separate directory. Use the manifest, database, media and any SQLite sidecars
+from the same backup. Unlock the restored copy and verify known records and the
+audit chain before returning it to service.
+
+An interrupted `quant init` can leave files in the requested directory before
+publishing `vault.json`. Keep that directory for inspection. If the operation
+was creating a fresh vault, rerun `quant init` with a new or empty directory.
+The default vault directory may already contain Quant’s `clients/` and
+`logs/` directories. Initialization preserves both when creating the first
+local vault.
 
 ### Rollback decisions
 
@@ -503,13 +546,17 @@ Migrations run on relay startup and vault open. Do not apply down migrations
 automatically or assume an old image can open newer state. Where restore loses
 newer data, retain the post-failure copy and record that loss/reconciliation.
 
-Specifically for vault schema 9 (`PRAGMA user_version = 9`, which adds
-`companion_messages` and `companion_citations`), rolling back the daemon to a
-pre-schema-9 binary requires stopping all writers cleanly and restoring the
-verified pre-upgrade vault backup (`vault.json`, `quant.db`, sealed `media/`,
-and any WAL/journal files) before starting the older daemon; retain the
-post-upgrade vault copy if any post-upgrade records or messages need
-reconciliation.
+The current vault schema is 10 (`PRAGMA user_version = 10`). Migration 9
+added `companion_messages` and `companion_citations`. Migration 10 added
+indexes. This build reads the schema version after the key check and rejects
+negative versions and versions above 10 before configuring WAL or applying
+migrations. Binaries built before this guard may silently open newer state.
+
+Before rolling back across a schema increase, stop all writers cleanly and
+retain a copy of the post-upgrade vault for reconciliation. Restore the
+verified pre-upgrade backup (`vault.json`, `quant.db`, sealed `media/` and
+any WAL or journal files) before starting the older daemon. This applies even
+when the upgrade only added indexes.
 
 ### Observation and handover
 
@@ -549,6 +596,13 @@ audio boundaries, upload retry/deduplication, bounded disk/memory, low storage,
 low battery, network loss and revocation of each capture permission. Confirm
 captured data is not exported to public infrastructure or unapproved models.
 
+For iOS, run `scripts/build-ios.sh device` and `scripts/build-ios.sh simulator`
+against the pinned SDK and retain both deployment check results with the
+candidate revision. The linked apps must declare iOS 17.0. Every object in
+each native archive must target the corresponding platform and require
+iOS 17.0 or earlier. Verify the same minimum on signed release artifacts and
+exercise the app on the oldest supported iOS version before distribution.
+
 Also exercise an external `quant://link` on both platforms, cold and while
 running: Quant must open with a reviewable Connect card, send nothing until
 Connect is tapped, and never replace a paired vault merely because a link
@@ -560,6 +614,46 @@ and an internal-testing distribution first. Record supported OS versions and
 device classes, migration behavior and a recovery strategy; mobile storefronts
 may require a replacement release rather than an immediate downgrade. Verify
 current platform/store requirements when that release is implemented.
+
+### Local product web gateway
+
+Run `quant daemon` on the owner's machine, then run the gateway from a second
+terminal under the same account.
+
+```sh
+cargo run --locked -p quant_web_server
+```
+
+Use the same `--vault` argument on both commands for a custom vault. The
+gateway connects over the vault's private Unix socket. Its socket directory
+must be owned by the current user, deny access to group and other users, and
+have a real directory as the final path component. The gateway listens at
+`http://127.0.0.1:7718` by default. `--port` changes both the port and the
+accepted origin. Keep this HTTP listener on the trusted owner's machine,
+without reverse proxies or port forwarding.
+
+Serve the future guest and its assets on this listener. Use relative URLs
+with `credentials: "omit"` and `X-Quant-Web: 1` on every API request.
+The browser supplies the exact `Origin` on both POST requests. Keep the
+passphrase in the login form and request body, then clear it after submission.
+Keep the session handle only in page memory. Clear it on successful logout or
+a `401` from status or logout. Keep credentials out of browser storage, URLs,
+cookies, and logs.
+
+| Route | Request and response |
+| --- | --- |
+| `POST /api/owner/login` | Send `{"passphrase":"…"}` with `Content-Type: application/json`. Success returns `200` with `{"session":"…"}`, an opaque random handle. `401` means the passphrase was refused and `429` means the daemon is throttling unlock attempts. |
+| `GET /api/owner/status` | Send `Authorization: Bearer <session>`. Returns JSON with `expires_at` and the daemon's `status` object. Prompt for a new login on `401`. |
+| `POST /api/owner/logout` | Send `Authorization: Bearer <session>`. Returns `204` and revokes access at the gateway. The gateway also closes the daemon session when the daemon responds. Missing or invalid authorization returns `401`. |
+
+The gateway holds a single owner session in memory and keeps the daemon
+credential server-side. A fresh login replaces the session, and either
+process restarting invalidates browser access. The daemon's 15-minute expiry
+applies. Responses use `Cache-Control: no-store`.
+
+Run `cargo test --locked -p quant_web_server` to exercise the listener with a
+synthetic vault. Guest integration and browser verification are still release
+gates. Any future network listener needs HTTPS.
 
 ### Phone, Vault, and Ask pilot verification and recovery
 
@@ -640,8 +734,9 @@ Gates before adopting LeptosKit Cloud once those SDK limits are lifted:
   plain `lk deploy` ship to Cloud.
 - Run the relay as exactly one always-on instance (`min = 1`, `max = 1`,
   `sleep = "never"`), because its connection routing is in process memory.
-- Provide another route for `relay invite add` before using invite gating there,
-  because Cloud has no way to run a one-off command in a container.
+- Provide another route for `relay invite add` before deploying the relay
+  there, because Cloud has no way to run a one-off command in a container and
+  invite-only registration starts closed.
 - Verify on the live service that UID 10001 can write the mounted `/data` volume
   and that a `wss://` connection survives more than two minutes idle through its
   proxy.

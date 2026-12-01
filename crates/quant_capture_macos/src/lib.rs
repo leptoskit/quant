@@ -71,6 +71,9 @@ pub const SOURCES: [&str; 5] = ["apps", "input", "screen", "audio", "rewind"];
 
 /// Start capturing. Each enabled source runs on its own thread until the
 /// returned handle is stopped or dropped.
+///
+/// On macOS, call `run_ocr_worker_if_requested` at the start of the
+/// executable so an enabled screen source can start its OCR subprocess.
 pub fn spawn(config: CaptureConfig, sink: Arc<dyn Sink>, device: DeviceId) -> CaptureHandle {
 	let stop = Stop::default();
 	#[cfg(target_os = "macos")]
@@ -89,6 +92,13 @@ pub fn spawn(config: CaptureConfig, sink: Arc<dyn Sink>, device: DeviceId) -> Ca
 		Vec::new()
 	};
 	CaptureHandle { stop, threads }
+}
+
+/// Dispatch the internal macOS screen OCR mode, if requested. Call this
+/// before parsing application arguments or starting capture.
+#[cfg(target_os = "macos")]
+pub fn run_ocr_worker_if_requested() -> Option<std::io::Result<()>> {
+	macos::ocr::run_if_requested()
 }
 
 /// Running capture threads. Dropping the handle stops them too.

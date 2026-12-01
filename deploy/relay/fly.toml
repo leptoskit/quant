@@ -14,6 +14,12 @@ kill_timeout = "30s"
   # `crates/quant_relay` by path.
   dockerfile = "deploy/relay/Dockerfile"
 
+# The hosted pilot is closed to new registrations until an operator issues an
+# invite, including on a fresh volume. Self-hosted relays can opt into open
+# registration with RELAY_REGISTRATION = "open".
+[env]
+  RELAY_REGISTRATION = "invite-only"
+
 [http_service]
   internal_port = 3000
   force_https = true
