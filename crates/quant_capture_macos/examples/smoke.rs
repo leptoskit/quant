@@ -94,6 +94,14 @@ impl Sink for PrintSink {
 }
 
 fn main() {
+	#[cfg(target_os = "macos")]
+	if let Some(result) = quant_capture_macos::run_ocr_worker_if_requested() {
+		if result.is_err() {
+			std::process::exit(1);
+		}
+		return;
+	}
+
 	tracing_subscriber::fmt()
 		.with_env_filter(
 			tracing_subscriber::EnvFilter::try_from_default_env()

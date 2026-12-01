@@ -1,21 +1,23 @@
 # Reviewing the interface
 
 The real macOS UI can be built with disconnected, illustrative data. This is
-for design review and screenshots; no sample records are written to a vault.
-The preview has a visible label and its action handler changes only its local
-state. It does not follow the live service or invoke biometric authentication.
+for design review and screenshots. Quant Preview opens a window with a visible
+synthetic-data label. Its actions change in-memory state, including locking
+and unlocking the preview. The app bundle identifier is
+`dev.leptoskit.quant.preview`, and the host runs without a vault service or
+Touch ID plugin.
 
-Use the CLI matching the root SDK pin:
+Use the CLI matching the root SDK pin.
 
 ```sh
-leptoskit --app-target desktop-preview build
+scripts/build-macos.sh desktop-preview
+open .leptoskit/macos/App.app
 ```
 
-Run the app with isolated local paths and capture its own native views:
+For screenshots, run the executable directly so it receives the capture
+settings.
 
 ```sh
-QUANT_HOME=/tmp/quant-ui-preview-vault \
-QUANT_CONFIG=/tmp/quant-ui-preview-clients \
 QUANT_SNAPSHOT="$PWD/test-results/ui-review/desktop" \
 QUANT_SNAPSHOT_APPEARANCE=light \
 QUANT_SNAPSHOT_DELAY=1 \
@@ -23,14 +25,13 @@ QUANT_SNAPSHOT_STEPS='capture:overview;press:Saved moments;capture:moments;press
 .leptoskit/macos/App.app/Contents/MacOS/App
 ```
 
-The host still has a resident service, isolated by the paths above. The guest
-uses only the `ui-preview` fixture. Captures are PNGs of the actual native
-interface, not HTML mockups. Use `QUANT_SNAPSHOT_APPEARANCE=dark` to capture
-the dark palette. These settings affect this app process only.
+Captures are PNGs of the native interface. Use `QUANT_SNAPSHOT_APPEARANCE=dark`
+to capture the dark palette. These settings affect this app process only.
 
 The preview and desktop targets currently write to the same generated macOS
-bundle. Rebuild with `leptoskit --app-target desktop build --release` before
-any real packaging or distribution, then verify the preview label is absent.
+bundle path. Rebuild with `scripts/build-macos.sh desktop --release`
+before packaging, then verify that `Contents/Info.plist` gives the bundle
+identifier `dev.leptoskit.quant`.
 Never publish an artifact built with `ui-preview` enabled. See the
 [deployment plan](deployment-plan.md).
 
