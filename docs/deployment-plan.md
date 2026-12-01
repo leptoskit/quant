@@ -538,7 +538,7 @@ evidence below. A first release of each platform requires:
 | iOS | Native host and permitted background collection, explicit consent and visible capture state, encrypted bounded spool, interruption/restart handling, and evidence of what continues when backgrounded/locked. Document unsupported data sources instead of promising Android-equivalent capture. |
 | Wear OS (`wearos`) | Wear OS 3+ device verification (Pixel Watch and Samsung Galaxy Watch), Health Services / optional Samsung Health Sensor SDK permission flows, Tile/Complication updates, companion sync fallback, and real-device battery/thermal measurements. |
 | watchOS (`watchos`) | Apple Watch hardware verification, `HealthKit` workout/passive delivery, `WatchConnectivity` companion sync, `WidgetKit` complication timelines, and real-device battery/thermal measurements. |
-| HarmonyOS (`harmonyos`, `harmonyos-watch`) | Qualified SDK/host/toolchain, Huawei Watch Sensor/Health/WearEngine hardware verification, signing and device tests. Keep its experimental status explicit until those pass. |
+| HarmonyOS (`harmonyos`, `harmonyos-watch`) | Verify the [generated entry for both targets](wearables.md#harmonyos-host-source-check). Build and verify signed HAPs with the official HarmonyOS SDK and Hvigor, then test launch, permission prompts, and Sensor/Health/WearEngine integrations on hardware. Both targets remain experimental until those checks pass. |
 
 For Android and iOS, require emulator/simulator regression tests and real-device
 permission, background, battery and thermal measurements. Emulators do not
