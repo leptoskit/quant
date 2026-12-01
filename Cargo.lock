@@ -6511,12 +6511,16 @@ dependencies = [
  "leptoskit_plugin_ble",
  "leptoskit_plugin_health",
  "leptoskit_plugin_pedometer",
- "leptoskit_plugin_secure_store",
  "leptoskit_plugin_thermal",
  "leptoskit_plugin_watch_sync",
  "leptoskit_plugin_wearable",
+ "quant_harmonyos_secure_store",
  "quant_phone",
 ]
+
+[[package]]
+name = "quant_harmonyos_secure_store"
+version = "0.1.0"
 
 [[package]]
 name = "quant_import"

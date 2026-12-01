@@ -105,13 +105,22 @@ host path, so use one copy per target.
 # Phone/tablet copy
 leptoskit --app-target harmonyos native prepare harmonyos
 node scripts/check-harmonyos-host.cjs harmonyos .
+node scripts/test-harmonyos-secure-store.cjs .
 
 # Watch copy
 leptoskit --app-target harmonyos-watch native prepare harmonyos
 node scripts/check-harmonyos-host.cjs harmonyos-watch .
+node scripts/test-harmonyos-secure-store.cjs .
 ```
 
 The checker reads the generated launch handler, page profile, permissions,
-and ArkTS registrant. Both targets remain experimental. See the
+and ArkTS registrant. The secure-store test uses Node.js 22.15 or later to
+exercise the generated adapter and dispatcher with simulated Asset Store
+responses. Quant stores the spool key in app-local Asset Store records with
+sync disabled. The adapter supports secrets up to 1,023 bytes, and requires
+`SystemCapability.Security.Asset`, which Huawei excludes from lite wearables.
+[Huawei Asset Store Kit overview](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/asset-store-kit-overview)
+
+Both targets remain experimental. See the
 [HarmonyOS release gates](deployment-plan.md#10-gates-for-future-product-web-and-mobile-releases)
 for packaging and hardware verification.
