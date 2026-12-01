@@ -641,6 +641,13 @@ impl Ctx {
 		Identity::path(&Identity::default_dir(), &self.profile)
 	}
 
+	fn profile_identity(&self, name: impl FnOnce() -> String) -> Result<(PathBuf, Identity)> {
+		let path = self.identity_path();
+		let identity = Identity::load_or_create(&path, name)
+			.with_context(|| format!("could not open identity at {}", path.display()))?;
+		Ok((path, identity))
+	}
+
 	fn client(&self) -> Result<Client> {
 		let path = self.identity_path();
 		let identity = Identity::load(&path).with_context(|| {
@@ -918,15 +925,9 @@ fn init(cx: &Ctx, no_keychain: bool) -> Result<()> {
 }
 
 async fn pair(cx: &Ctx, name: Option<String>, kind: Kind, scopes: &[String]) -> Result<()> {
-	let path = cx.identity_path();
-	let identity = match Identity::load(&path) {
-		Ok(identity) => identity,
-		Err(_) => {
-			Identity::generate(
-				name.unwrap_or_else(|| format!("quant {} on {}", cx.profile, hostname())),
-			)
-		}
-	};
+	let (path, identity) = cx.profile_identity(|| {
+		name.unwrap_or_else(|| format!("quant {} on {}", cx.profile, hostname()))
+	})?;
 	let mut client = Client::new(cx.endpoint.clone(), identity);
 	// An agent must say what it is; the CLI pairs as itself.
 	let agent = (kind == Kind::Agent).then(|| {
@@ -1278,15 +1279,8 @@ async fn mcp(cx: &Ctx, scopes: &[String], setup: bool) -> Result<()> {
 		);
 		return Ok(());
 	}
-	let path = cx.identity_path();
-	let client = if let Ok(identity) = Identity::load(&path) {
-		Client::new(cx.endpoint.clone(), identity)
-	} else {
-		Client::new(
-			cx.endpoint.clone(),
-			Identity::generate(format!("{} (MCP)", cx.profile)),
-		)
-	};
+	let (path, identity) = cx.profile_identity(|| format!("{} (MCP)", cx.profile))?;
+	let client = Client::new(cx.endpoint.clone(), identity);
 	// The server pairs on `initialize`, once the MCP client has said who it
 	// is: the environment says what to claim, and `clientInfo` refines it.
 	let setup = quant_mcp::AgentSetup {
