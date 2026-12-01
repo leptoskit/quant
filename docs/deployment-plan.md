@@ -457,6 +457,16 @@ architectures whose final packages were tested.
   current speech backend checks authorization without requesting it. Verify
   the authorization path before release. Repeat after a signed upgrade and
   check pause/resume, screen lock, sleep/wake and offline recovery.
+- Screen OCR runs on demand in an internal mode of the signed `quant`
+  executable. A fresh Vision worker has up to 15 seconds for Fast or 120
+  seconds for Accurate to allow for model compilation. Once warmed up,
+  OCR has a five-second deadline. When a Vision error supports fallback,
+  Accurate and Fast share the same deadline.
+  A timeout or frame larger than the 64 MiB OCR input limit leaves text
+  absent and still stores metadata and any enabled JPEG. Pause and
+  shutdown cancel OCR and reap the worker during warmup too. Verify both
+  OCR modes with a synthetic frame and check pause/resume on the
+  installed daemon.
 - A previous-version vault upgrades without losing records, media, grants,
   client identities or audit continuity. Uninstall preserves owner data unless
   deletion is separately requested through the existing owner-controlled path.
