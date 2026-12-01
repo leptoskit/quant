@@ -46,9 +46,9 @@ claims are already present. Each affects only the destinations listed.
 | Landing | Keep public claims aligned with what is released. The site states that the Mac app and the CLI are built from source, and that screenshots leave out known password managers and detected private windows rather than promising "never". | Reviewed landing copy and `/privacy` against released platforms and behavior before promotion (section 6). |
 | Relay | Prove persistent migrations, consistent backups, restore and client reconnection. | Restore drill, previous image digest and schema compatibility result. |
 | Desktop | Verify the separated daemon/UI login entries (resolved in code). The daemon's LaunchAgent label is `dev.leptoskit.quant.daemon`; the menu-bar app's login entry keeps the bundle identifier `dev.leptoskit.quant`. `quant service install` and `uninstall` move or remove an entry the old installer wrote under the old label, recognised by its `daemon` argument, and never touch the app's own entry. | On an installed build, toggling "Open Quant at login" leaves the daemon's entry alone (section 8). |
-| Desktop | Package and update the daemon as well as the menu-bar app. The app is currently a client of a separately installed daemon. The `desktop` job of `application-targets` now uploads a development artifact named `quant-desktop-macos` (a tarball of `App.app` and the release `quant` binary, ad-hoc signed, not notarized); it is for the owner's own pilot, not a distribution package. | Fresh-machine installation, stable executable paths, daemon discovery and upgrade/uninstall tests. |
+| Desktop | The `desktop` job uploads `quant-desktop-macos-dev`, an ad-hoc ZIP containing the menu-bar app and daemon in the documented installation layout. Section 8 defines the Developer ID packaging path. | Fresh-machine installation, daemon discovery and signed upgrade/uninstall tests. |
 | Desktop | Produce a distribution signature. The SDK build currently applies an ad-hoc signature; `--release` alone is insufficient. | Developer ID signature, required entitlements, notarization and Gatekeeper checks. |
-| Desktop | Verify capture consent for the `quant` executable. The desktop packaging job checks its embedded `Info.plist`, including the `dev.leptoskit.quant.daemon` identifier, microphone and speech purpose strings, and versions. It also verifies the staged executable's code signature. | Verify first-use attribution, denial and revocation, and approved capture and transcription from an installed build (section 8). |
+| Desktop | Verify capture consent for the `quant` executable. The desktop packaging job checks its embedded `Info.plist`, including the `dev.leptoskit.quant.daemon` identifier, microphone and speech purpose strings, and versions. It verifies both signatures after extracting the development ZIP. | Verify first-use attribution, denial and revocation, and approved capture and transcription from an installed build (section 8). |
 | Desktop | Synchronize package/app versions and architecture support. | Workspace/config version, plist version/build number, CLI version and native architecture recorded together. |
 | Web/mobile | Complete the product web target (the only target marked `unavailable` in `leptoskit.toml`) and measure the mobile and watch development builds. `android`, `ios`, `wearos`, `watchos`, `harmonyos` and `harmonyos-watch` are selectable so that development builds can be made; none of them is released. | A working target plus the acceptance evidence in section 10; removing `unavailable` alone does not qualify, and a selectable target building does not either. |
 | Android and Wear OS | Advance the SDK pin past the foreground-service crash fixed in https://github.com/leptoskit/leptoskit/pull/1027. With the SDK pinned before that fix, the Android app crashes about a second after launch on Android 14 and later because the SDK's background plugin restarts its foreground service without a service type (`InvalidForegroundServiceTypeException`), reproduced on Android 14 and Android 16 phones. | Before any Android or Wear OS build is handed to anyone, the SDK pin includes that fix and the app is seen to stay running on an Android 14 or later device with its collecting notification showing. |
@@ -172,7 +172,8 @@ leptoskit --app-target landing build --release
 leptoskit --app-target relay lint --no-clippy --deny-warnings
 leptoskit --app-target relay build --release
 leptoskit --app-target desktop lint --no-clippy --deny-warnings
-leptoskit --app-target desktop build --release
+SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \
+  leptoskit --app-target desktop build --release
 cargo build --locked --release -p quant_cli --bin quant
 ```
 
@@ -341,35 +342,83 @@ ID `dev.leptoskit.quant`, the CLI's signing identifier
 `dev.leptoskit.quant.daemon`, and the signing team across updates unless an
 identity migration has been designed and tested.
 
-Package the menu-bar app and CLI/daemon together with a documented, stable
-installation layout. Configure daemon startup only after the owner initializes
-or selects a vault. Preserve `QUANT_HOME`, client configuration and keychain
-identity on upgrades; never run `quant init` as an upgrade step. An installation
-without a keychain-stored vault key must support the documented interactive
-unlock path rather than launching an unattended process that cannot unlock.
+The ZIP contains a single `Quant.app`. Installing it in `/Applications` puts
+the menu-bar executable at `/Applications/Quant.app/Contents/MacOS/App` and the
+CLI and daemon at `/Applications/Quant.app/Contents/MacOS/quant`. Replace the
+whole bundle on upgrade so removed resources cannot survive and invalidate
+the signature. See [installing, upgrading and removing Quant](desktop.md#install-and-upgrade).
 
-Use Developer ID distribution, hardened runtime and the reviewed entitlements.
-Sign nested executable code before the outer bundle and verify every shipped
-executable. Do not substitute a blanket signing command for checking the
-package's actual contents. Apple describes these requirements in
-[Developer ID distribution](https://developer.apple.com/developer-id/).
-
-After signing, submit a packaging copy with a preconfigured keychain profile:
+Build both artifacts from the same checkout with the pinned Leptoskit CLI
+and Rust toolchain, on the architecture being packaged:
 
 ```sh
-xcrun notarytool submit "$QUANT_NOTARIZATION_ARCHIVE" \
-  --keychain-profile "$QUANT_NOTARY_PROFILE" --wait
-xcrun stapler staple "$QUANT_SIGNED_APP"
-xcrun stapler validate "$QUANT_SIGNED_APP"
-codesign --verify --strict --verbose=2 "$QUANT_SIGNED_APP"
-spctl --assess --type execute --verbose=2 "$QUANT_SIGNED_APP"
+leptoskit --app-target desktop build --release
+cargo build --locked --release -p quant_cli --bin quant
+scripts/package-macos.sh dev .leptoskit/macos/App.app target/release/quant \
+  "/tmp/quant-desktop-macos-$(uname -m)-$(git rev-parse HEAD)-dev.zip"
 ```
 
-Require an accepted notarization result and inspect its log. Staple the app,
-then recreate a final ZIP if ZIP distribution is used; the ZIP submitted for
-notarization is not automatically the final download. Record checksums after
-this step. Apple documents the sequence in its
-[notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+The desktop CI job uploads this ad-hoc build as `quant-desktop-macos-dev`.
+The ZIP filename records the actual checked-out revision and architecture.
+Use a separate copy for Developer ID signing. Set `QUANT_TEAM_ID` to the
+release team, `QUANT_APP_SIGN_ID` to its Developer ID Application identity,
+and `QUANT_APP_PROFILE` to its Developer ID provisioning profile for
+`dev.leptoskit.quant`. The app's team-qualified application identifier
+provides a stable default access group for Touch ID. The daemon uses the
+Audio Input entitlement under the hardened runtime and still needs the
+owner's permission. [macOS provisioning profiles](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)
+and [hardened runtime resource access](https://developer.apple.com/documentation/xcode/configuring-the-hardened-runtime).
+
+```sh
+stage=$(mktemp -d)
+app="$stage/Quant.app"
+ditto .leptoskit/macos/App.app "$app"
+install -m 0755 target/release/quant "$app/Contents/MacOS/quant"
+cp "$QUANT_APP_PROFILE" "$app/Contents/embedded.provisionprofile"
+sed "s/@TEAM_ID@/${QUANT_TEAM_ID}/g" platforms/macos/App.entitlements > "$stage/App.entitlements"
+codesign --force --sign "$QUANT_APP_SIGN_ID" --options runtime --timestamp \
+  --identifier dev.leptoskit.quant.daemon --entitlements platforms/macos/Daemon.entitlements \
+  "$app/Contents/MacOS/quant"
+codesign --force --sign "$QUANT_APP_SIGN_ID" --options runtime --timestamp \
+  --entitlements "$stage/App.entitlements" "$app"
+scripts/package-macos.sh release "$QUANT_TEAM_ID" "$app" "$stage/Quant-notary.zip"
+```
+
+The release command verifies the menu-bar bundle, embedded CLI metadata and
+both code signatures before writing the archive. It checks the Developer ID
+Application certificate chain and team, hardened runtime, secure timestamp,
+reviewed entitlements, and app profile identifiers. It also verifies a
+disposable expansion of the ZIP. Each ZIP carries one matching architecture
+for both executables. Keep the default designated requirements when signing.
+
+After signing, submit the candidate with a preconfigured keychain profile:
+
+```sh
+xcrun notarytool submit "$stage/Quant-notary.zip" \
+  --keychain-profile "$QUANT_NOTARY_PROFILE" --wait
+xcrun notarytool log "$QUANT_NOTARY_SUBMISSION_ID" \
+  --keychain-profile "$QUANT_NOTARY_PROFILE" "$stage/notary-log.json"
+# Continue after the submission is accepted and the log is reviewed.
+xcrun stapler staple "$app"
+xcrun stapler validate "$app"
+spctl --assess --type execute --verbose=2 "$app"
+scripts/package-macos.sh release "$QUANT_TEAM_ID" "$app" \
+  "$stage/Quant-$(uname -m)-$(git rev-parse HEAD).zip"
+```
+
+Record the checked-out commit, pinned toolchain and SDK, architecture,
+notarization ID and log, and the final ZIP's SHA-256. Set
+`QUANT_NOTARY_SUBMISSION_ID` from the submission result. Verify the downloaded
+ZIP before moving its app to the installation path. [Apple's notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+
+For a local packaging smoke check, expand the ZIP under a temporary directory
+and move the bundle into a scratch `Applications` folder. Expand a second
+archive separately, move the first bundle aside, then move the second bundle
+to the same path. After both moves, check the nested signatures with
+`codesign --verify --deep --strict` and run only the bundled CLI's
+`--version`. Compare disposable vault and client configuration snapshots
+across the replacement and confirm only the bundle moved. Keep the first
+bundle available to repeat the same replacement in reverse.
 
 ### Installed-build acceptance
 

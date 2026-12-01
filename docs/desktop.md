@@ -76,26 +76,71 @@ and separate purpose strings for Microphone and Speech Recognition. macOS
 handles the Screen Recording prompt separately.
 
 The desktop packaging job signs the staged CLI ad hoc so its signature binds
-the plist. To inspect a local release build, sign a temporary copy and read its
-metadata with the Xcode tools:
+the plist. To inspect an expanded development or release ZIP, use the Xcode
+tools on its signed CLI:
 
 ```sh
-cargo build --locked --release -p quant_cli --bin quant
+quant=./Quant.app/Contents/MacOS/quant
 stage=$(mktemp -d)
-cp target/release/quant "$stage/quant"
-codesign --force --sign - "$stage/quant"
-codesign --verify --strict --verbose=2 -R='identifier "dev.leptoskit.quant.daemon"' "$stage/quant"
-xcrun otool -l "$stage/quant" | sed -n '/sectname __info_plist/,+4p'
-xcrun segedit "$stage/quant" -extract __TEXT __info_plist "$stage/Info.plist"
+codesign --verify --strict --verbose=2 -R='identifier "dev.leptoskit.quant.daemon"' "$quant"
+xcrun segedit "$quant" -extract __TEXT __info_plist "$stage/Info.plist"
 plutil -lint "$stage/Info.plist"
 plutil -p "$stage/Info.plist"
-"$stage/quant" --version
+"$quant" --version
 rm -r "$stage"
 ```
 
 The artifact checks verify the metadata and signature. Consent and permission
 persistence across updates require testing the installed daemon in a macOS user
 session. See [installed-build acceptance](deployment-plan.md#installed-build-acceptance).
+
+## Install and upgrade
+
+Expand the signed release ZIP, then move `Quant.app` into `/Applications`.
+The CLI and daemon share the executable at
+`/Applications/Quant.app/Contents/MacOS/quant`. Installing the bundle only
+copies files. Vault setup, daemon startup, login enrollment, and capture
+permissions are separate actions you take after installation.
+
+Select your existing vault with `QUANT_HOME` or use the default described
+above. For a new vault, deliberately run `quant init` using the installed CLI.
+Use the following command in a terminal to open a vault interactively,
+including vaults without a keychain-stored key:
+
+```sh
+/Applications/Quant.app/Contents/MacOS/quant daemon --no-capture
+```
+
+Enter the vault passphrase if prompted. When you want capture, start the
+daemon without `--no-capture` and respond to the macOS permission prompts.
+If the vault key is available to the installed executable from the keychain
+and you want capture to start at login, explicitly run the installed
+`quant service install` for that vault. It starts the daemon and enables
+capture immediately. The menu-bar app's own login setting is independent.
+
+For an upgrade, stop the daemon cleanly and quit the menu-bar app before
+backing up the vault and client configuration. If the daemon runs as a
+LaunchAgent, stop the loaded job with
+`launchctl bootout "gui/$(id -u)/dev.leptoskit.quant.daemon"`. This preserves
+its plist and arguments. Keep the previous signed bundle outside
+`/Applications`, then move the new bundle into the same path. Resume the
+daemon as before. For an existing login job pointing to that path, load its
+saved definition again with
+`launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.leptoskit.quant.daemon.plist"`.
+If migrating from a development path, re-enroll any desired login entries
+explicitly from the stable path and recheck keychain and capture access.
+The bundle upgrade leaves `QUANT_HOME`, `QUANT_CONFIG`, and keychain items in
+place. Use the same settings to open the existing vault.
+
+For rollback, stop both processes and put the prior signed bundle back at
+the same path. If the newer daemon migrated the vault to an incompatible
+format, follow the [vault restore procedure](deployment-plan.md#rollback-decisions)
+before starting the prior daemon. To uninstall, turn off **Open Quant at
+login** if enabled, quit the app, and use the installed
+`quant service uninstall` if you enrolled the daemon. Stop any manually
+started daemon, then move only `/Applications/Quant.app` to the Trash.
+Keep the vault, client configuration, and keychain items for reinstall or
+recovery.
 
 ### Open at login
 
