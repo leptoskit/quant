@@ -64,7 +64,6 @@ jobs:
           - target: ios
             runner: macos-latest
             packages: -p quant_app -p quant_model -p quant_phone
-            build: build
           - target: relay
             runner: ubuntu-latest
             packages: -p relay -p relay_db
@@ -126,14 +125,72 @@ jobs:
       - name: Add the Android Rust target
         if: matrix.target == 'android' || matrix.target == 'wearos'
         run: rustup target add aarch64-linux-android
-      - name: Add the iOS Rust target
+      - name: Add the iOS Rust targets
         if: matrix.target == 'ios'
-        run: rustup target add aarch64-apple-ios
+        # Both simulator architectures: the CLI picks one from the runner.
+        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
       - name: Add the macOS bundle metadata generator
         if: matrix.target == 'desktop'
         run: echo "$GITHUB_WORKSPACE/platforms/macos" >> "$GITHUB_PATH"
       - name: Build
+        if: matrix.target != 'ios'
         run: leptoskit --app-target ${{ matrix.target }} ${{ matrix.build }}
+      - name: Build and verify the iOS device app
+        if: matrix.target == 'ios'
+        run: scripts/build-ios.sh device
+      - name: Run the iPhone UI test in a simulator
+        if: matrix.target == 'ios'
+        # The test drives the normal app through XCTest, not a manual device
+        # session. Pick the newest available iPhone simulator at run time so
+        # the gate follows the runner's Xcode instead of naming a model or UDID.
+        run: |
+          set -euo pipefail
+          scripts/build-ios.sh simulator
+          # Use a separate app container and keychain identity for UI tests.
+          sed -i '' 's/dev\.leptoskit\.quant/dev.leptoskit.quant.uitest/g' .leptoskit/ios/Host.xcodeproj/project.pbxproj
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier dev.leptoskit.quant.uitest' .leptoskit/ios/Info.plist
+          simulator=$(python3 - <<'PY'
+          import json
+          import re
+          import subprocess
+
+          devices = json.loads(
+              subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "--json"])
+          )["devices"]
+
+          def version(runtime):
+              match = re.search(r"iOS-(\d+)(?:-(\d+))?(?:-(\d+))?$", runtime)
+              return tuple(int(part) for part in match.groups("0")) if match else ()
+
+          candidates = [
+              (version(runtime), device["udid"])
+              for runtime, items in devices.items()
+              for device in items
+              if device.get("isAvailable")
+              and device.get("deviceTypeIdentifier", "").startswith(
+                  "com.apple.CoreSimulator.SimDeviceType.iPhone"
+              )
+          ]
+          print(max(candidates)[1])
+          PY
+          )
+          xcrun simctl boot "$simulator" 2>/dev/null || true
+          xcrun simctl bootstatus "$simulator" -b
+          # The simulator app was built for the runner's architecture. Testing
+          # every standard architecture would also compile x86_64 on Apple
+          # Silicon, where the Swift package products are arm64 only.
+          xcodebuild -quiet -project .leptoskit/ios/Host.xcodeproj -scheme App \
+            -destination "id=$simulator" -configuration Debug \
+            -derivedDataPath .leptoskit/ios/build \
+            -resultBundlePath "$RUNNER_TEMP/quant-ios-ui.xcresult" \
+            ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.target == 'ios'
+        with:
+          name: quant-ios-ui-tests
+          path: ${{ runner.temp }}/quant-ios-ui.xcresult
+          if-no-files-found: ignore
       - name: Build the quant CLI and daemon
         if: matrix.target == 'desktop'
         # The macOS app ships this binary, and the release runbook requires it.

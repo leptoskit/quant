@@ -28,6 +28,8 @@ use jiff::Timestamp;
 use quant_core::DeviceId;
 use quant_core::Record;
 use quant_core::StreamId;
+use serde::Deserialize;
+use serde::Serialize;
 use serde_json::Map;
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -44,7 +46,9 @@ use crate::device_for;
 use crate::exclusions;
 use crate::parse_text_ts;
 use crate::state_file;
-use crate::watermark::SourceState;
+use crate::watermark;
+use crate::watermark::Checkpoint;
+use crate::watermark::CheckpointKey;
 
 /// Events per REST page.
 const PAGE: usize = 1_000;
@@ -130,6 +134,45 @@ impl AwEvent {
 	}
 }
 
+#[derive(Default, Serialize, Deserialize)]
+struct ActivityWatchState {
+	/// Keyed bucket identifiers, whose source names often contain hostnames.
+	buckets: BTreeMap<String, Timestamp>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyState {
+	#[serde(default)]
+	marks: BTreeMap<String, Timestamp>,
+	#[serde(default, rename = "follow")]
+	_follow: bool,
+}
+
+impl ActivityWatchState {
+	fn migrate(old: LegacyState, key: &CheckpointKey) -> Self {
+		Self {
+			buckets: old
+				.marks
+				.into_iter()
+				.filter_map(|(name, at)| {
+					let id = name.strip_prefix("bucket:")?;
+					Some((bucket_key(key, id), at))
+				})
+				.collect(),
+		}
+	}
+
+	fn advance(&mut self, bucket: String, at: Timestamp) {
+		let mark = self.buckets.entry(bucket).or_insert(at);
+		*mark = (*mark).max(at);
+	}
+}
+
+fn bucket_key(key: &CheckpointKey, id: &str) -> String {
+	key.tag(&["bucket", id]).to_hex().to_string()
+}
+
 impl Importer {
 	/// One `ActivityWatch` pass: read what is new, ingest it, and advance the
 	/// watermark unless this is a dry run.
@@ -152,28 +195,26 @@ impl Importer {
 			None => format!("url:{url}"),
 		};
 		let state_path = state_file(&self.state_dir, "activitywatch", &location, &self.vault_id);
-		let state = SourceState::load(&state_path);
+		let key = CheckpointKey::new(self.client.identity().key(), &state_path);
+		let state = Checkpoint::<ActivityWatchState, LegacyState>::load(&state_path)?
+			.map(|state| state.migrate(|old| ActivityWatchState::migrate(old, &key)))
+			.unwrap_or_default();
 
 		let (sender, receiver) = mpsc::channel(CHANNEL_CAPACITY);
-		let marks = state.marks.clone();
 		let since = options.since;
 		let until = options.until;
 		let source = match &file {
 			Some(path) => Source::File(path.clone()),
 			None => Source::Rest(url),
 		};
-		let reading = tokio::spawn(produce(source, since, until, marks, sender));
+		let reading = tokio::spawn(produce(source, since, until, state, key, sender));
 		let report = self.consume(receiver, options.dry_run).await?;
-		let marks = reading
+		let state = reading
 			.await
 			.map_err(|error| ImportError::Other(error.to_string()))??;
 
 		if !options.dry_run {
-			let mut next = state;
-			for (bucket, mark) in marks {
-				next.advance(&bucket, mark);
-			}
-			next.save(&state_path)?;
+			watermark::save(&state_path, &state)?;
 		}
 		Ok(report)
 	}
@@ -201,7 +242,7 @@ impl AwClient {
 	fn new(base: &str) -> Result<Self, ImportError> {
 		let uri: hyper::Uri = base
 			.parse()
-			.map_err(|error| ImportError::Other(format!("{base} is not a URL: {error}")))?;
+			.map_err(|_| ImportError::Other("invalid ActivityWatch URL".into()))?;
 		if uri.scheme_str() != Some("http") {
 			return Err(ImportError::Other(
 				"the ActivityWatch URL must be plain http on this machine".into(),
@@ -209,7 +250,7 @@ impl AwClient {
 		}
 		let host = uri
 			.host()
-			.ok_or_else(|| ImportError::Other(format!("{base} names no host")))?
+			.ok_or_else(|| ImportError::Other("the ActivityWatch URL names no host".into()))?
 			.to_owned();
 		let port = uri.port_u16().unwrap_or(80);
 		let authority = uri.authority().map(ToString::to_string).unwrap_or_default();
@@ -226,12 +267,7 @@ impl AwClient {
 	async fn connect(&mut self) -> Result<(), ImportError> {
 		let tcp = tokio::net::TcpStream::connect((self.host.as_str(), self.port))
 			.await
-			.map_err(|error| {
-				ImportError::Other(format!(
-					"cannot reach ActivityWatch at {}:{}: {error}",
-					self.host, self.port
-				))
-			})?;
+			.map_err(|error| ImportError::Other(format!("cannot reach ActivityWatch: {error}")))?;
 		let _ = tcp.set_nodelay(true);
 		let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tcp))
 			.await
@@ -280,20 +316,32 @@ impl AwClient {
 			Err(error) => return Err(error),
 		};
 		let status = response.status();
+
+		if !status.is_success() {
+			return Err(ImportError::Other(format!(
+				"ActivityWatch answered {status}"
+			)));
+		}
+
 		let body = response
 			.into_body()
 			.collect()
 			.await
 			.map_err(|error| ImportError::Other(format!("http: {error}")))?
 			.to_bytes();
-		if !status.is_success() {
-			return Err(ImportError::Other(format!(
-				"ActivityWatch answered {status}: {}",
-				String::from_utf8_lossy(&body)
-			)));
-		}
-		Ok(serde_json::from_slice(&body)?)
+		decode_source_json(&body)
 	}
+}
+
+/// Invalid source data can end up in CLI errors, so report its location only.
+fn decode_source_json(bytes: &[u8]) -> Result<Value, ImportError> {
+	serde_json::from_slice(bytes).map_err(|error| {
+		ImportError::Other(format!(
+			"invalid ActivityWatch JSON at line {}, column {}",
+			error.line(),
+			error.column()
+		))
+	})
 }
 
 /// Read every relevant bucket's new events and send the records they map
@@ -302,9 +350,16 @@ async fn produce(
 	source: Source,
 	since: Option<Timestamp>,
 	until: Option<Timestamp>,
-	marks: BTreeMap<String, Timestamp>,
+	mut state: ActivityWatchState,
+	key: CheckpointKey,
 	sender: mpsc::Sender<Item>,
-) -> Result<BTreeMap<String, Timestamp>, ImportError> {
+) -> Result<ActivityWatchState, ImportError> {
+	let mark_for = |bucket: &Bucket| {
+		if since.is_some() {
+			return None;
+		}
+		state.buckets.get(&bucket_key(&key, &bucket.id)).copied()
+	};
 	let buckets: Vec<(Bucket, Vec<AwEvent>)> = match &source {
 		Source::File(path) => buckets_from_file(path).await?,
 		Source::Rest(base) => {
@@ -313,11 +368,7 @@ async fn produce(
 			for bucket in buckets_from_rest(&mut client).await? {
 				// An explicit --since reprocesses from there, so it ignores
 				// the watermark; without one, the watermark is the start.
-				let mark = if since.is_some() {
-					None
-				} else {
-					marks.get(&format!("bucket:{}", bucket.id)).copied()
-				};
+				let mark = mark_for(&bucket);
 				let events = fetch_events(&mut client, &bucket.id, since.or(mark), until).await?;
 				pairs.push((bucket, events));
 			}
@@ -329,11 +380,7 @@ async fn produce(
 	let windowed: Vec<(Bucket, Vec<AwEvent>)> = buckets
 		.into_iter()
 		.map(|(bucket, events)| {
-			let mark = if since.is_some() {
-				None
-			} else {
-				marks.get(&format!("bucket:{}", bucket.id)).copied()
-			};
+			let mark = mark_for(&bucket);
 			let events = events
 				.into_iter()
 				.filter(|event| {
@@ -360,7 +407,6 @@ async fn produce(
 		}
 	}
 
-	let mut newest = BTreeMap::new();
 	for (bucket, events) in &windowed {
 		let records = match bucket.kind {
 			BucketKind::Window => window_records(bucket, events, &browsers),
@@ -382,10 +428,10 @@ async fn produce(
 				.map_err(|_| ImportError::Other("the import was cancelled".into()))?;
 		}
 		if let Some(last) = events.iter().map(|event| event.at).max() {
-			newest.insert(format!("bucket:{}", bucket.id), last);
+			state.advance(bucket_key(&key, &bucket.id), last);
 		}
 	}
-	Ok(newest)
+	Ok(state)
 }
 
 /// Percent-encode a path segment or query value.
@@ -485,7 +531,7 @@ async fn buckets_from_file(path: &Path) -> Result<Vec<(Bucket, Vec<AwEvent>)>, I
 		.await
 		.map_err(|error| ImportError::Other(error.to_string()))?
 		.map_err(|error| ImportError::Other(format!("cannot read the export: {error}")))?;
-	let value: Value = serde_json::from_slice(&exported)?;
+	let value = decode_source_json(&exported)?;
 	let raw = take_raw_buckets(value).ok_or_else(|| {
 		ImportError::Other("the export has no buckets; is it an ActivityWatch export?".into())
 	})?;

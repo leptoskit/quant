@@ -61,10 +61,33 @@ cargo install --path crates/quant_cli
 quant init                 # choose a passphrase; the key also goes in your keychain
 quant service install      # run the daemon at login
 
-# Connect Claude Code. The first run asks the vault to pair and prints a code.
-claude mcp add quant -- quant mcp --profile claude --scope '*:summary'
+# Register Quant as a stdio server in Claude Code's local scope for this project.
+claude mcp add --transport stdio --scope local quant -- \
+  quant mcp --profile claude --scope '*:summary'
+```
+
+Start `claude` in this project and ask it to call `quant_access_status`. While
+the pairing is pending, that tool prints the code to approve. Approve only the
+scopes you mean to share:
+
+```sh
 quant approve K7QD-M2XA --scope health:summary --scope apps:summary --lookback-hours 720
 ```
+
+Claude Code lists the server's tools when it connects. Until you approve, Quant
+advertises only `quant_access_status`; the grant then decides the rest:
+`summary` scopes add the aggregate reads, `read` adds records and search, and
+`raw` adds screenshots and audio. Quant does not push tool-list updates, so
+after approving run `/mcp` in Claude Code and choose **Reconnect** (or restart
+it). `quant_access_status` then shows the granted scopes; `claude mcp get quant`
+shows the registration and `claude mcp list` reports its connection status.
+Claude Code's own tool permissions still apply: a Quant grant decides what the
+server offers, not what Claude Code may run without asking.
+
+Anything a granted tool returns is sent to the model provider you chose for
+Claude Code, as part of that conversation's context. Grant only the scopes you
+are willing to share with that provider; `raw` is a deliberate choice, not a
+default.
 
 The daemon captures this Mac as soon as it starts. macOS asks once for **Screen Recording** (screenshots and window titles); grant it to `quant` in System Settings → Privacy & Security. Microphone capture is off until you turn it on:
 
