@@ -6653,6 +6653,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "quant_web_server"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "blake3",
+ "bytes",
+ "clap",
+ "getrandom 0.4.3",
+ "hex",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jiff",
+ "quant_api",
+ "quant_client",
+ "quant_core",
+ "quant_crypto",
+ "quant_daemon",
+ "quant_store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
