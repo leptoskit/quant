@@ -58,6 +58,15 @@ render = "csr"
 name = "quant-macos-info"
 command = "quant-macos-info"
 
+[frontends.owner]
+package = "quant_app"
+render = "csr"
+
+[frontends.owner.inputs]
+web = "web/owner"
+assets = "assets/brand"
+public = "public/owner"
+
 [frontends.landing]
 package = "landing_app"
 server_package = "landing"
@@ -148,12 +157,9 @@ crate = "relay_db"
 migrations = "crates/relay_db/migrations"
 url_env = "DATABASE_URL"
 
-# These destinations belong to this application. Their transports/hosts must
-# be integrated before selection can build a working Quant client.
 [targets.web]
 platform = "web"
-frontend = "app"
-unavailable = "The local owner web gateway is available for development; the product guest still needs to connect to it."
+frontend = "owner"
 
 # The phone collector. Its guest is the same `quant_app` crate with the
 # `android` feature, which swaps the desktop window for the phone's screen.

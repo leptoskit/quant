@@ -274,7 +274,7 @@ public website and relay deploy independently without becoming separate apps.
 | `ios` | `platforms/ios`, `crates/quant_phone`, `crates/quant_app` | The same collector on an iPhone; app usage is lock and unlock only. A development build, not yet run on a device. |
 | `wearos`, `watchos` | `platforms/wearos`, `platforms/watchos`, `crates/quant_phone`, `crates/quant_app` | Watch collectors (Wear OS 3+ and Apple Watch). Development builds, not releases. |
 | `harmonyos`, `harmonyos-watch` | `platforms/harmonyos`, `crates/quant_phone`, `crates/quant_app` | Experimental HarmonyOS phone, tablet, and watch collectors. Development builds, not releases. |
-| `web` | `crates/quant_app` | Product browser frontend; marked `unavailable` until its authenticated browser transport is implemented. |
+| `web` | `crates/quant_app`, `crates/quant_web_server` | Local owner sign-in and daemon vault status in the browser. Development builds for loopback use. |
 
 From the repository root:
 
@@ -283,6 +283,7 @@ leptoskit targets
 scripts/build-macos.sh desktop --release
 leptoskit --app-target landing dev
 leptoskit --app-target relay build --release
+leptoskit --app-target web build --release
 scripts/android-device.sh          # build the phone app and run it on a USB phone
 scripts/ios-device.sh              # the same in the iOS simulator, or on an iPhone
 ```
@@ -293,6 +294,12 @@ Use the CLI from the SDK revision pinned in `Cargo.toml`. Public assets live in
 The original core crates remain unchanged in role: capture, encrypted storage,
 permissions, derivation, CLI and MCP. `cargo test` selects those core packages;
 target-specific checks run separately in CI within the same workspace.
+
+With `quant daemon` running, use `cargo run --locked -p quant_web_server -- --assets dist/web`
+and open [the local owner console](http://127.0.0.1:7718). For a custom vault,
+pass the same `--vault` to both processes. The browser build and the public
+landing site run on separate listeners. See the local gateway instructions
+and browser checks. [Deployment plan](docs/deployment-plan.md#local-product-web-gateway)
 
 See [project layout](docs/project-layout.md), [desktop](docs/desktop.md),
 [phone](docs/phone.md), [landing](docs/landing.md), and [relay](docs/relay.md). Follow the

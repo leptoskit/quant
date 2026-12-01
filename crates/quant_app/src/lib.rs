@@ -22,6 +22,9 @@ pub mod ui;
 #[cfg(any(not(target_arch = "wasm32"), feature = "watch"))]
 pub mod watch;
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", feature = "csr"))]
+mod web;
+
 #[cfg(all(feature = "ui-preview", target_arch = "wasm32", not(feature = "phone")))]
 mod preview;
 
