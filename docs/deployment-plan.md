@@ -526,6 +526,13 @@ audio boundaries, upload retry/deduplication, bounded disk/memory, low storage,
 low battery, network loss and revocation of each capture permission. Confirm
 captured data is not exported to public infrastructure or unapproved models.
 
+For iOS, run `scripts/build-ios.sh device` and `scripts/build-ios.sh simulator`
+against the pinned SDK and retain both deployment check results with the
+candidate revision. The linked apps must declare iOS 17.0. Every object in
+each native archive must target the corresponding platform and require
+iOS 17.0 or earlier. Verify the same minimum on signed release artifacts and
+exercise the app on the oldest supported iOS version before distribution.
+
 Also exercise an external `quant://link` on both platforms, cold and while
 running: Quant must open with a reviewable Connect card, send nothing until
 Connect is tapped, and never replace a paired vault merely because a link
