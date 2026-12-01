@@ -1,0 +1,82 @@
+#!/bin/sh
+set -eu
+
+# Leptoskit's generation hook runs under the native build lock. Its macOS
+# bundler reads one platform plist for all targets, then seals it with codesign.
+request=$(cat)
+hook_value() {
+    printf '%s' "$request" | plutil -extract "$1" raw -expect string -o - -
+}
+
+hook=$(hook_value hook)
+if [ "$hook" != generate ]; then
+    echo '{"ok":true}'
+    exit 0
+fi
+platform=$(hook_value context.platform)
+if [ "$platform" != macos ]; then
+    echo '{"ok":true}'
+    exit 0
+fi
+
+root=$(hook_value context.root)
+setting() {
+    awk -F '"' -v table="[$1]" -v key="$2" '
+        $0 == table { in_table = 1; next }
+        /^[[:space:]]*\[/ { in_table = 0 }
+        in_table && $1 ~ ("^[[:space:]]*" key "[[:space:]]*=[[:space:]]*$") {
+            print $2
+            exit
+        }
+    ' "$root/leptoskit.toml"
+}
+
+target=${LEPTOSKIT_APP_TARGET:-$(setting app default_target)}
+case "$target" in
+    desktop)
+        name=Quant
+        role='<key>LSUIElement</key><true/>'
+        ;;
+    desktop-preview)
+        name='Quant Preview'
+        role=''
+        ;;
+    *)
+        echo "Unsupported Quant macOS target: $target" >&2
+        exit 1
+        ;;
+esac
+
+identifier=$(setting "targets.$target.native" package_id)
+version=$(setting app version)
+# CFBundleShortVersionString uses the numeric core of app.version, like the SDK.
+version=${version%%[-+]*}
+if ! printf '%s\n' "$identifier" | grep -Eq '^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)+$' ||
+    ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+    echo "Expected a package ID for $target and an app version in leptoskit.toml" >&2
+    exit 1
+fi
+
+directory="$root/.leptoskit/macos"
+mkdir -p "$directory"
+temporary=$(mktemp "$directory/.Info.plist.XXXXXX")
+trap 'rm -f "$temporary"' EXIT
+cat > "$temporary" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>$identifier</string>
+<key>CFBundleName</key><string>$name</string>
+<key>CFBundleDisplayName</key><string>$name</string>
+<key>CFBundleExecutable</key><string>App</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+$role
+</dict></plist>
+EOF
+mv -f "$temporary" "$directory/Info.plist"
+echo '{"ok":true,"written":[".leptoskit/macos/Info.plist"]}'

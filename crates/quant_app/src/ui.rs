@@ -18,6 +18,7 @@ use leptoskit::prelude::Dimension;
 use leptoskit::prelude::Element;
 use leptoskit::prelude::Get;
 use leptoskit::prelude::GetUntracked;
+#[cfg(not(feature = "ui-preview"))]
 use leptoskit::prelude::PasswordInput;
 use leptoskit::prelude::PathData;
 use leptoskit::prelude::RwSignal;
@@ -1280,13 +1281,11 @@ fn locked(text: &str) -> Element {
 
 /// Touch ID flows that need the native guest's Secure Enclave key. They run
 /// only on the native macOS guest; there is no software-key fallback anywhere.
-#[cfg(all(target_arch = "wasm32", feature = "macos"))]
+#[cfg(all(target_arch = "wasm32", feature = "macos", not(feature = "ui-preview")))]
 pub(crate) mod touch_id {
 	use leptoskit::prelude::Set;
 	use leptoskit::prelude::WithUntracked;
-	#[cfg(not(feature = "ui-preview"))]
 	use leptoskit_plugin_device_keys::Biometry;
-	#[cfg(not(feature = "ui-preview"))]
 	use leptoskit_plugin_device_keys::Hardware;
 	use leptoskit_plugin_device_keys::KeyError;
 	use leptoskit_plugin_device_keys::Policy;
@@ -1295,14 +1294,12 @@ pub(crate) mod touch_id {
 	use quant_model::ReplyData;
 
 	use super::State;
-	#[cfg(not(feature = "ui-preview"))]
 	use super::TouchIdAvailability;
 
 	/// The Secure Enclave key alias.
 	const ALIAS: &str = "quant-owner";
 
 	/// Check the hardware and enrollment, and record it on `state`.
-	#[cfg(not(feature = "ui-preview"))]
 	#[cfg_attr(
 		feature = "phone",
 		allow(dead_code, reason = "the phone's screen has no Touch ID")
@@ -1451,6 +1448,7 @@ pub(crate) mod touch_id {
 	}
 }
 
+#[cfg(not(feature = "ui-preview"))]
 fn start_unlock_touch_id(state: &State) {
 	#[cfg(all(target_arch = "wasm32", feature = "macos"))]
 	leptoskit::guest::spawn(touch_id::unlock(state.clone()));
@@ -1459,15 +1457,19 @@ fn start_unlock_touch_id(state: &State) {
 }
 
 fn start_set_up_touch_id(state: &State) {
-	#[cfg(all(target_arch = "wasm32", feature = "macos"))]
+	#[cfg(all(target_arch = "wasm32", feature = "macos", not(feature = "ui-preview")))]
 	leptoskit::guest::spawn(touch_id::set_up(state.clone()));
-	#[cfg(not(all(target_arch = "wasm32", feature = "macos")))]
+	#[cfg(not(all(target_arch = "wasm32", feature = "macos", not(feature = "ui-preview"))))]
 	let _ = state;
 }
 
 fn turn_off_touch_id(state: &State) {
 	state.send(Command::TouchIdOff);
-	#[cfg(all(target_arch = "wasm32", feature = "macos"))]
+	delete_touch_id_key();
+}
+
+fn delete_touch_id_key() {
+	#[cfg(all(target_arch = "wasm32", feature = "macos", not(feature = "ui-preview")))]
 	leptoskit::guest::spawn(touch_id::delete_key());
 }
 
@@ -1511,8 +1513,7 @@ fn revoke_device(state: &State, id: &str, this_mac: bool) {
 		device: id.to_owned(),
 	});
 	if this_mac {
-		#[cfg(all(target_arch = "wasm32", feature = "macos"))]
-		leptoskit::guest::spawn(touch_id::delete_key());
+		delete_touch_id_key();
 	}
 }
 
@@ -1534,6 +1535,20 @@ fn owner_bar(state: &State) -> Element {
 		))
 }
 
+#[cfg(feature = "ui-preview")]
+fn unlock_form(state: &State) -> Element {
+	let state = state.clone();
+	Button("Unlock preview")
+		.class(PRIMARY)
+		.test_id("unlock")
+		.on_press(move || {
+			state.send(Command::Unlock {
+				passphrase: String::new(),
+			})
+		})
+}
+
+#[cfg(not(feature = "ui-preview"))]
 fn unlock_form(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let passphrase = state.passphrase;
