@@ -1,9 +1,6 @@
 import SwiftUI
-import HealthKit
-import LeptosKitBridge
+import WatchKit
 
-/// Apple Watch (watchOS 10+) host for Quant's sensor-first `WatchScreen` and
-/// `quant-phone` encrypted spool service.
 @main
 struct QuantWatchApp: App {
     @WKApplicationDelegateAdaptor(QuantWatchDelegate.self) var delegate
@@ -39,36 +36,32 @@ final class QuantWatchDelegate: NSObject, WKApplicationDelegate {
     }
 }
 
-@MainActor
-final class QuantWatchHostModel: ObservableObject {
-    @Published var statusText: String = "Quant"
-    @Published var detailText: String = "Starting watch host…"
-    private var dispatcher: NativeDispatcher?
-
-    func start() {
-        guard dispatcher == nil else { return }
-        let next = NativeDispatcher()
-        dispatcher = next
-        statusText = "Quant"
-        detailText = "Wrist sensors ready"
-    }
-}
-
 struct QuantWatchRootView: View {
-    @StateObject private var model = QuantWatchHostModel()
+    @StateObject private var guest = WatchGuest()
 
     var body: some View {
-        VStack(spacing: 6) {
-            Text(model.statusText)
-                .font(.headline)
-            Text(model.detailText)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+        GeometryReader { geometry in
+            Group {
+                switch guest.phase {
+                case .loading:
+                    ProgressView("Opening Quant")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                case let .ready(controls):
+                    QuantWatchScreen(controls: controls, press: guest.press)
+                case let .failed(diagnostic):
+                    ScrollView {
+                        ContentUnavailableView(
+                            "Quant unavailable",
+                            systemImage: "exclamationmark.circle",
+                            description: Text(verbatim: diagnostic)
+                        )
+                    }
+                }
+            }
+            .onChange(of: geometry.size, initial: true) { _, size in
+                guest.layout(size)
+            }
         }
-        .padding()
-        .task {
-            model.start()
-        }
+        .preferredColorScheme(.dark)
     }
 }

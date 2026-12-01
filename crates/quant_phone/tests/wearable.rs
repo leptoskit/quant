@@ -125,7 +125,7 @@ struct WorkerHarness {
 	thread: Option<std::thread::JoinHandle<()>>,
 	shared: Arc<Shared>,
 	next: u64,
-	_dir: tempfile::TempDir,
+	dir: tempfile::TempDir,
 }
 
 impl WorkerHarness {
@@ -150,7 +150,7 @@ impl WorkerHarness {
 			thread: Some(thread),
 			shared,
 			next: 1,
-			_dir: dir,
+			dir,
 		}
 	}
 
@@ -191,14 +191,18 @@ impl WorkerHarness {
 	fn snapshot(&self) -> Snapshot {
 		self.shared.snapshot_since(0).unwrap()
 	}
-}
 
-impl Drop for WorkerHarness {
-	fn drop(&mut self) {
+	fn stop(&mut self) {
 		drop(self.jobs.take());
 		if let Some(thread) = self.thread.take() {
 			let _ = thread.join();
 		}
+	}
+}
+
+impl Drop for WorkerHarness {
+	fn drop(&mut self) {
+		self.stop();
 	}
 }
 
@@ -212,6 +216,9 @@ fn bounded_boot_counter(timestamp: f64, reported_steps: u64) -> Vec<u8> {
 	out.extend_from_slice(&0.0_f64.to_le_bytes());
 	out
 }
+
+#[path = "wearable/complication.rs"]
+mod complication;
 
 #[tokio::test]
 async fn watch_and_companion_sync_pair_collect_and_deliver() {
@@ -319,6 +326,10 @@ async fn watch_and_companion_sync_pair_collect_and_deliver() {
 	.unwrap();
 	let w_frame = Reading::Wearable(&w_batch).encode().unwrap();
 	assert!(worker.send(Job::Reading(w_frame.clone())).await.ok);
+	assert_eq!(
+		worker.snapshot().latest_heart_rate_time_ms,
+		Some(now_ms - 5_000)
+	);
 
 	let ble_batch = ble::NotificationBatch {
 		dropped: 0,
@@ -334,6 +345,10 @@ async fn watch_and_companion_sync_pair_collect_and_deliver() {
 	.unwrap();
 	let ble_frame = Reading::Ble(&ble_batch).encode().unwrap();
 	assert!(worker.send(Job::Reading(ble_frame)).await.ok);
+	assert_eq!(
+		worker.snapshot().latest_heart_rate_time_ms,
+		Some(now_ms - 2_000)
+	);
 
 	// Pause local phone collection — companion watch ferrying must still
 	// succeed without mutating phone `steps_today` or `Source::Wearable`.
@@ -355,6 +370,7 @@ async fn watch_and_companion_sync_pair_collect_and_deliver() {
 
 	let snap = worker.snapshot();
 	assert_eq!(snap.latest_heart_rate_bpm, Some(68));
+	assert_eq!(snap.latest_heart_rate_time_ms, None);
 	// Only the local wearable reading counts toward phone `steps_today`.
 	assert_eq!(snap.steps_today, Some(350));
 	assert_eq!(snap.watch_name.as_deref(), Some("Pixel Watch 3"));

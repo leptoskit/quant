@@ -1,0 +1,12 @@
+SDKROOT = watchos
+SUPPORTED_PLATFORMS = watchos watchsimulator
+WATCHOS_DEPLOYMENT_TARGET = 10.0
+ARCHS[sdk=watchos*] = arm64_32
+ARCHS[sdk=watchsimulator*] = $(NATIVE_ARCH_ACTUAL)
+TARGETED_DEVICE_FAMILY = 4
+SWIFT_VERSION = 6.0
+ALWAYS_SEARCH_USER_PATHS = NO
+GENERATE_INFOPLIST_FILE = YES
+CURRENT_PROJECT_VERSION = 1
+QUANT_WATCH_GENERATED = $(SRCROOT)/../../.leptoskit/watchos
+#include? "../../.leptoskit/watchos/Metadata.xcconfig"

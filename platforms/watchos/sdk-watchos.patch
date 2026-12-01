@@ -1,0 +1,140 @@
+diff --git a/leptoskit_bridge_ffi/Package.swift b/leptoskit_bridge_ffi/Package.swift
+index 7e56629..c35d47c 100644
+--- a/leptoskit_bridge_ffi/Package.swift
++++ b/leptoskit_bridge_ffi/Package.swift
+@@ -67,6 +67,7 @@ let package = Package(
+             name: "LeptosKitBridge",
+             dependencies: ["CLeptosKitBridge"],
+             path: "apple",
++            exclude: ["NativeCameraBinding.swift", "NativeLivePhotoBinding.swift", "NativeMapBinding.swift"],
+             linkerSettings: [
+                 .linkedLibrary("leptoskit_bridge_ffi"),
+                 .linkedLibrary("c++", .when(platforms: [.macOS, .iOS, .watchOS]))
+diff --git a/leptoskit_bridge_ffi/mobile/NativeRequestExecutor.swift b/leptoskit_bridge_ffi/mobile/NativeRequestExecutor.swift
+index da8482a..d7c10aa 100644
+--- a/leptoskit_bridge_ffi/mobile/NativeRequestExecutor.swift
++++ b/leptoskit_bridge_ffi/mobile/NativeRequestExecutor.swift
+@@ -64,7 +64,7 @@ final class NativeRequestExecutor {
+     /// Starts in place where the runtime can: a plugin that answers at once
+     /// replies in this turn rather than one main-actor turn later.
+     private static func start(_ body: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+-        if #available(iOS 26.0, macOS 26.0, *) { return Task.immediate { await body() } }
++        if #available(iOS 26.0, macOS 26.0, watchOS 26.0, *) { return Task.immediate { await body() } }
+
+         return Task { await body() }
+     }
+diff --git a/leptoskit_bridge_ffi/mobile/RenderTransaction.swift b/leptoskit_bridge_ffi/mobile/RenderTransaction.swift
+index bf22ce0..a1c0133 100644
+--- a/leptoskit_bridge_ffi/mobile/RenderTransaction.swift
++++ b/leptoskit_bridge_ffi/mobile/RenderTransaction.swift
+@@ -1,3 +1,4 @@
++import CoreGraphics
+ import Foundation
+ import QuartzCore
+
+@@ -259,6 +260,7 @@ struct VectorStroke: Decodable, Equatable {
+     }
+ }
+
++#if !os(watchOS)
+ /// Runs `body` with implicit layer animations off, committing after it returns.
+ ///
+ /// A commit flushes layout, which can ask the host view to paint its vector layers again. Committing once
+@@ -398,3 +400,4 @@ struct VectorLayers {
+         )
+     }
+ }
++#endif
+diff --git a/leptoskit_plugin_location/apple/LocationPlugin.swift b/leptoskit_plugin_location/apple/LocationPlugin.swift
+index 9517d34..76edd5b 100644
+--- a/leptoskit_plugin_location/apple/LocationPlugin.swift
++++ b/leptoskit_plugin_location/apple/LocationPlugin.swift
+@@ -5,6 +5,8 @@ import LeptosKitBridge
+ import UIKit
+ #elseif os(macOS)
+ import AppKit
++#elseif os(watchOS)
++import WatchKit
+ #endif
+
+ // swiftlint:disable file_length
+@@ -348,6 +350,10 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
+     private func requireForeground() throws {
+         guard NSApplication.shared.isActive else { throw PluginError.cancelled }
+     }
++    #elseif os(watchOS)
++    private func requireForeground() throws {
++        guard WKApplication.shared().applicationState == .active else { throw PluginError.cancelled }
++    }
+     #endif
+
+     public func close() {
+@@ -516,6 +522,8 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
+         #if os(iOS)
+
+         return UIApplication.didEnterBackgroundNotification
++        #elseif os(watchOS)
++        return WKApplication.didEnterBackgroundNotification
+         #else
+         // A system authorization dialog can itself remove focus; hiding the
+         // app still cancels its waiter without attempting to dismiss that dialog.
+@@ -661,8 +669,8 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
+         return manager.accuracyAuthorization == .fullAccuracy ? 2 : 1
+     }
+
+-    #if os(iOS)
+-    /// Reads the authorization state, including iOS's "when in use" grant.
++    #if os(iOS) || os(watchOS)
++    /// Reads the authorization state, including the "when in use" grant.
+     private func statusCode(_ status: CLAuthorizationStatus) -> UInt32 {
+         switch status {
+         case .notDetermined: 1
+diff --git a/leptoskit_plugin_wearable/apple/WearablePlugin.swift b/leptoskit_plugin_wearable/apple/WearablePlugin.swift
+index 8da2a88..a0a4403 100644
+--- a/leptoskit_plugin_wearable/apple/WearablePlugin.swift
++++ b/leptoskit_plugin_wearable/apple/WearablePlugin.swift
+@@ -225,7 +225,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
+         }
+     }
+
+-    private static func encodeQuantitySample(_ sample: HKQuantitySample) -> Data? {
++    nonisolated private static func encodeQuantitySample(_ sample: HKQuantitySample) -> Data? {
+         let startMs = Int64(sample.startDate.timeIntervalSince1970 * 1000)
+         let endMs = Int64(sample.endDate.timeIntervalSince1970 * 1000)
+         switch sample.quantityType.identifier {
+@@ -315,7 +315,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
+         return mask
+     }
+
+-    private static func encodeHeartRate(timeMs: Int64, bpm: Double, accuracy: UInt32) -> Data {
++    nonisolated private static func encodeHeartRate(timeMs: Int64, bpm: Double, accuracy: UInt32) -> Data {
+         var out = Data()
+         appendU32(&out, 0)
+         appendI64(&out, timeMs)
+@@ -324,7 +324,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
+         return out
+     }
+
+-    private static func encodeInstantDouble(kind: UInt32, timeMs: Int64, value: Double) -> Data {
++    nonisolated private static func encodeInstantDouble(kind: UInt32, timeMs: Int64, value: Double) -> Data {
+         var out = Data()
+         appendU32(&out, kind)
+         appendI64(&out, timeMs)
+@@ -332,7 +332,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
+         return out
+     }
+
+-    private static func encodeSteps(startMs: Int64, endMs: Int64, count: Int64) -> Data {
++    nonisolated private static func encodeSteps(startMs: Int64, endMs: Int64, count: Int64) -> Data {
+         var out = Data()
+         appendU32(&out, 4)
+         appendI64(&out, startMs)
+@@ -341,7 +341,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
+         return out
+     }
+
+-    private static func encodeIntervalDouble(kind: UInt32, startMs: Int64, endMs: Int64, value: Double) -> Data {
++    nonisolated private static func encodeIntervalDouble(kind: UInt32, startMs: Int64, endMs: Int64, value: Double) -> Data {
+         var out = Data()
+         appendU32(&out, kind)
+         appendI64(&out, startMs)
