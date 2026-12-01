@@ -46,6 +46,18 @@ harmonyos = ["phone"]
 harmonyos-watch = ["watch", "harmonyos"]
 # The DevTools agents; `leptoskit dev` turns this on, `leptoskit build` never does.
 devtools = ["leptoskit/devtools"]
+# The browser guest uses the owner gateway, with no native bridge.
+web = [
+	"leptoskit/web",
+	"dep:gloo-net",
+	"dep:jiff",
+	"dep:leptos",
+	"dep:serde",
+	"dep:wasm-bindgen",
+	"dep:web-sys",
+	"dep:zeroize",
+]
+csr = ["web", "leptos/csr"]
 
 [dependencies]
 leptoskit = { workspace = true }
@@ -57,7 +69,10 @@ leptoskit_watch = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 base64 = { workspace = true, optional = true }
-leptoskit_bridge = { workspace = true }
+gloo-net = { version = "0.7", default-features = false, features = ["http", "json"], optional = true }
+jiff = { workspace = true, features = ["js"], optional = true }
+leptos = { version = "0.9.0-rc0", default-features = false, optional = true }
+leptoskit_bridge = { workspace = true, optional = true }
 leptoskit_plugin_app_usage = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_background = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_battery = { workspace = true, features = ["guest"], optional = true }
@@ -72,6 +87,11 @@ leptoskit_plugin_thermal = { workspace = true, features = ["guest"], optional = 
 leptoskit_plugin_watch_sync = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_wearable = { workspace = true, features = ["guest"], optional = true }
 leptoskit_watch = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+# Match the CLI's embedded wasm-bindgen.
+wasm-bindgen = { version = "=0.2.129", optional = true }
+web-sys = { version = "0.3", optional = true }
+zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
 leptoskit_testing = { workspace = true }
