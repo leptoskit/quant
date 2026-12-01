@@ -121,6 +121,35 @@ sync disabled. The adapter supports secrets up to 1,023 bytes, and requires
 `SystemCapability.Security.Asset`, which Huawei excludes from lite wearables.
 [Huawei Asset Store Kit overview](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/asset-store-kit-overview)
 
+### HarmonyOS native service check
+
+The two destinations share a native host. Pass `--app-target harmonyos` for
+the phone or `--app-target harmonyos-watch` for the watch. The launcher selects
+the watch by default. Set `QUANT_HARMONYOS_TARGET=harmonyos` to build the phone
+with `scripts/harmonyos-device.sh build`. Leptoskit passes the destination to
+Cargo as `LEPTOSKIT_APP_TARGET`, which the Rust service reads at compile time.
+
+With a CLI and bridge that support HarmonyOS app services, run the native prepare
+commands above and confirm that `.leptoskit/harmonyos/registrant.rs` defers
+`quant_phone::from_app_dirs` and `capabilities.json` lists `quant-phone` as an
+available service. Save each target's generated files before switching targets
+in one checkout. The checked-in SDK pin predates HarmonyOS service support.
+
+Run the synthetic pairing check with the same target values on the host machine.
+It reads the scopes the local daemon actually received. Run the watch between
+two phone builds in one checkout to exercise Cargo's rebuild on a target change.
+
+```sh
+for target in harmonyos harmonyos-watch harmonyos; do
+    LEPTOSKIT_APP_TARGET="$target" mbx test --locked -p quant_phone --test wearable \
+        native_app_configuration_requests_the_destination_pairing_scopes -- --nocapture
+done
+```
+
+The phone requests `apps:write` in addition to `health:write`, `motion:write`,
+`location:write`, `device:write`, and `sensor:write`. The watch requests those
+five shared scopes.
+
 Both targets remain experimental. See the
 [HarmonyOS release gates](deployment-plan.md#10-gates-for-future-product-web-and-mobile-releases)
 for packaging and hardware verification.
