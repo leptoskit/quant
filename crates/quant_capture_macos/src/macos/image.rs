@@ -20,8 +20,11 @@ use objc2_core_graphics::CGImageAlphaInfo;
 use objc2_core_graphics::CGInterpolationQuality;
 use objc2_foundation::NSArray;
 use objc2_foundation::NSDictionary;
+use objc2_foundation::NSError;
 use objc2_image_io::CGImageDestination;
 use objc2_image_io::kCGImageDestinationLossyCompressionQuality;
+use objc2_vision::VNErrorCode;
+use objc2_vision::VNErrorDomain;
 use objc2_vision::VNImageOption;
 use objc2_vision::VNImageRequestHandler;
 use objc2_vision::VNRecognizeTextRequest;
@@ -77,20 +80,89 @@ pub(crate) fn grayscale(image: &CGImage, width: usize, height: usize) -> Option<
 	Some(pixels)
 }
 
+/// Draw into an exactly sized, tightly packed RGBA8 buffer.
+pub(super) fn draw_rgba(
+	image: &CGImage,
+	width: usize,
+	height: usize,
+	pixels: &mut [u8],
+) -> Option<()> {
+	let row = width.checked_mul(4)?;
+
+	if pixels.len() != row.checked_mul(height)? {
+		return None;
+	}
+
+	let space = CGColorSpace::new_device_rgb()?;
+	// SAFETY: the buffer matches the RGBA8 dimensions and outlives the context.
+	let context = unsafe {
+		CGBitmapContextCreate(
+			pixels.as_mut_ptr().cast::<c_void>(),
+			width,
+			height,
+			8,
+			row,
+			Some(&space),
+			CGImageAlphaInfo::PremultipliedLast.0,
+		)
+	}?;
+	let rect = CGRect::new(CGPoint::ZERO, CGSize::new(width as f64, height as f64));
+	CGContext::draw_image(Some(&context), rect, Some(image));
+	Some(())
+}
+
+#[derive(Debug)]
+pub(super) struct VisionText {
+	pub(super) text: String,
+	pub(super) used_fallback: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum VisionError {
+	Failed,
+	TimedOut,
+}
+
 /// Read the text in `image`, top to bottom, one line per observation. If the
 /// accurate recogniser fails (its model can fail to load, for example when
-/// the disk is full) the fast one is tried instead.
-pub(crate) fn recognize_text(image: &CGImage, level: OcrLevel) -> Result<String, String> {
-	match recognize_with(image, level) {
-		Err(error) if level == OcrLevel::Accurate => {
-			tracing::warn!(%error, "accurate OCR failed; falling back to fast");
-			recognize_with(image, OcrLevel::Fast)
+/// the disk is full) the fast one is tried within the same deadline.
+pub(super) fn recognize_text(image: &CGImage, level: OcrLevel) -> Result<VisionText, VisionError> {
+	recognize_at_level(level, |level| recognize_with(image, level))
+}
+
+fn recognize_at_level(
+	level: OcrLevel,
+	mut recognize: impl FnMut(OcrLevel) -> Result<String, VisionError>,
+) -> Result<VisionText, VisionError> {
+	match recognize(level) {
+		Err(VisionError::Failed) if level == OcrLevel::Accurate => {
+			Ok(VisionText {
+				text: recognize(OcrLevel::Fast)?,
+				used_fallback: true,
+			})
 		}
-		result => result,
+		result => {
+			Ok(VisionText {
+				text: result?,
+				used_fallback: false,
+			})
+		}
 	}
 }
 
-fn recognize_with(image: &CGImage, level: OcrLevel) -> Result<String, String> {
+fn vision_error(error: &NSError) -> VisionError {
+	// SAFETY: this constant points to Vision's error domain string.
+	let domain = unsafe { VNErrorDomain };
+	if error.code() == VNErrorCode::Timeout.0
+		&& domain.is_some_and(|domain| error.domain().isEqualToString(domain))
+	{
+		return VisionError::TimedOut;
+	}
+
+	VisionError::Failed
+}
+
+fn recognize_with(image: &CGImage, level: OcrLevel) -> Result<String, VisionError> {
 	let request = VNRecognizeTextRequest::new();
 	match level {
 		OcrLevel::Fast => {
@@ -102,6 +174,7 @@ fn recognize_with(image: &CGImage, level: OcrLevel) -> Result<String, String> {
 			request.setUsesLanguageCorrection(true);
 		}
 	}
+
 	let options = NSDictionary::<VNImageOption, AnyObject>::new();
 	// SAFETY: the options dictionary is empty, so its generic types hold.
 	let handler = unsafe {
@@ -114,7 +187,7 @@ fn recognize_with(image: &CGImage, level: OcrLevel) -> Result<String, String> {
 	let as_request: &VNRequest = &request;
 	handler
 		.performRequests_error(&NSArray::from_slice(&[as_request]))
-		.map_err(|error| error.localizedDescription().to_string())?;
+		.map_err(|error| vision_error(&error))?;
 	let lines: Vec<String> = request
 		.results()
 		.map(|observations| {
@@ -209,25 +282,52 @@ pub(crate) fn render_text(
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::control::Stop;
+	use crate::macos::ocr::tests::vision_ocr;
 
 	#[test]
 	fn ocr_reads_rendered_text_and_jpeg_encodes() {
-		let image = render_text("Quant reads the screen", 900, 160);
-		let text = recognize_text(&image, OcrLevel::Accurate).unwrap();
-		assert!(text.contains("Quant reads the screen"), "OCR read {text:?}");
-		let fast = recognize_text(&image, OcrLevel::Fast).unwrap();
-		assert!(
-			fast.to_lowercase().contains("quant"),
-			"fast OCR read {fast:?}"
-		);
+		let frame = render_text("Quant reads the screen", 900, 160);
+		let stop = Stop::default();
+		let mut ocr = vision_ocr();
+		let accurate = ocr.recognize(&frame, OcrLevel::Accurate, &stop).unwrap();
+		assert!(!accurate.used_fallback);
+		assert_eq!(accurate.text, "Quant reads the screen");
 
-		let jpeg = encode_jpeg(&image, 0.6).unwrap();
+		let fast = ocr.recognize(&frame, OcrLevel::Fast, &stop).unwrap();
+		assert!(!fast.used_fallback);
+		assert_eq!(fast.text, "Quant reads the screen");
+
+		let jpeg = encode_jpeg(&frame, 0.6).unwrap();
 		assert_eq!(
 			&jpeg[..3],
 			&[0xff, 0xd8, 0xff],
 			"JPEG start-of-image marker"
 		);
 		assert!(jpeg.len() > 1000);
+	}
+
+	#[test]
+	fn accurate_failure_retries_fast_but_vision_timeout_does_not() {
+		let mut levels = Vec::new();
+		let result = recognize_at_level(OcrLevel::Accurate, |level| {
+			levels.push(level);
+			match level {
+				OcrLevel::Accurate => Err(VisionError::Failed),
+				OcrLevel::Fast => Ok("Synthetic fallback".into()),
+			}
+		})
+		.unwrap();
+		assert_eq!(levels, [OcrLevel::Accurate, OcrLevel::Fast]);
+		assert!(result.used_fallback);
+		assert_eq!(result.text, "Synthetic fallback");
+
+		let error = recognize_at_level(OcrLevel::Accurate, |level| {
+			assert_eq!(level, OcrLevel::Accurate);
+			Err(VisionError::TimedOut)
+		})
+		.unwrap_err();
+		assert_eq!(error, VisionError::TimedOut);
 	}
 
 	#[test]
