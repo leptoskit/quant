@@ -36,7 +36,7 @@ async fn watch_guest_publishes_a_live_sample_and_clears_on_pause() {
 	assert_eq!(worker.snapshot().link, Link::Ready);
 	worker.stop();
 
-	let data = worker._dir.path().join("data");
+	let data = worker.dir.path().join("data");
 	let mut guest = Guest::open(&wasm, &data);
 	guest.until(|g| g.reading.is_some()).await;
 	guest.sample(71);

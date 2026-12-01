@@ -124,7 +124,7 @@ struct WorkerHarness {
 	thread: Option<std::thread::JoinHandle<()>>,
 	shared: Arc<Shared>,
 	next: u64,
-	_dir: tempfile::TempDir,
+	dir: tempfile::TempDir,
 }
 
 impl WorkerHarness {
@@ -143,7 +143,7 @@ impl WorkerHarness {
 			thread: Some(thread),
 			shared,
 			next: 1,
-			_dir: dir,
+			dir,
 		}
 	}
 
