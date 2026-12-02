@@ -11,6 +11,7 @@ use quant_api::History;
 use quant_api::HistoryDevice;
 use quant_api::ServedRecord;
 use quant_core::DeviceId;
+use quant_core::RecordId;
 use quant_model::HistoryFilter;
 use quant_model::HistoryKind;
 use quant_model::HistoryQuery;
@@ -84,24 +85,25 @@ pub fn day_label(days: u32, now: Timestamp, tz: &TimeZone) -> String {
 pub fn view(query: HistoryQuery, history: &History, now: Timestamp, tz: &TimeZone) -> HistoryView {
 	let mut rows: Vec<HistoryRow> = Vec::new();
 	// A call and the clip kept from it are one row.
-	let calls: std::collections::HashMap<String, &ServedRecord> = history
+	let calls: std::collections::HashMap<RecordId, &ServedRecord> = history
 		.records
 		.iter()
 		.filter(|record| record.stream.as_str() == "comms.call")
-		.map(|record| (record.id.to_string(), record))
+		.map(|record| (record.id, record))
 		.collect();
-	let clips: std::collections::HashMap<String, &ServedRecord> = history
+	let clips: std::collections::HashMap<RecordId, &ServedRecord> = history
 		.records
 		.iter()
-		.filter_map(|record| string(record, "call").map(|call| (call, record)))
-		.filter(|(call, record)| record.stream.as_str() == "audio.clip" && calls.contains_key(call))
+		.filter(|record| record.stream.as_str() == "audio.clip")
+		.filter_map(|record| linked(record, "call").map(|call| (call, record)))
+		.filter(|(call, _)| calls.contains_key(call))
 		.collect();
 	// Records arrive newest first; a fold grows backwards in time.
 	let mut fold: Option<Fold> = None;
 	for record in &history.records {
 		let kind = kind(record.stream.as_str());
 		if kind == HistoryKind::Moment
-			&& string(record, "call").is_some_and(|call| calls.contains_key(&call))
+			&& linked(record, "call").is_some_and(|call| calls.contains_key(&call))
 		{
 			continue;
 		}
@@ -129,11 +131,7 @@ pub fn view(query: HistoryQuery, history: &History, now: Timestamp, tz: &TimeZon
 		}
 		let mut next = row(record, kind, &history.devices, tz);
 		if kind == HistoryKind::Call {
-			call_row(
-				&mut next,
-				record,
-				clips.get(&record.id.to_string()).copied(),
-			);
+			call_row(&mut next, record, clips.get(&record.id).copied());
 		}
 		rows.push(next);
 	}
@@ -284,8 +282,9 @@ fn text(record: &ServedRecord, kind: HistoryKind) -> Option<String> {
 /// clip's id rides along so deleting the row deletes both.
 fn call_row(row: &mut HistoryRow, call: &ServedRecord, clip: Option<&ServedRecord>) {
 	let clip_id = clip
-		.map(|clip| clip.id.to_string())
-		.or_else(|| string(call, "clip"));
+		.map(|clip| clip.id)
+		.or_else(|| linked(call, "clip"))
+		.map(|id| id.to_string());
 	let audio = string(call, "audio");
 	let kept = clip_id.is_some();
 	row.badge = Some(
@@ -319,6 +318,12 @@ fn call_row(row: &mut HistoryRow, call: &ServedRecord, clip: Option<&ServedRecor
 	{
 		row.ids.push(clip_id);
 	}
+}
+
+/// A record id kept in another record's data. The data holds it as JSON,
+/// which is not how ids display, so it is parsed to compare.
+fn linked(record: &ServedRecord, key: &str) -> Option<RecordId> {
+	string(record, key).and_then(|id| id.parse().ok())
 }
 
 /// A clip's transcript without the title it starts with.
@@ -619,9 +624,12 @@ mod tests {
 			Some("Call on FaceTime\n\nwe agreed to move the launch"),
 		);
 		clip.data.insert("title".into(), "Call on FaceTime".into());
-		clip.data.insert("call".into(), call.id.to_string().into());
+		// As the daemon writes them: ids as JSON.
+		clip.data
+			.insert("call".into(), serde_json::to_value(call.id).unwrap());
 		clip.media = Some(quant_core::MediaRef::of(b"call", "audio/mp4"));
-		call.data.insert("clip".into(), clip.id.to_string().into());
+		call.data
+			.insert("clip".into(), serde_json::to_value(clip.id).unwrap());
 		call.data.insert("audio".into(), "kept".into());
 		let moment = record("audio.clip", "2026-12-02T09:00", None, Some("Idea"));
 		let page = history(vec![call.clone(), clip.clone(), moment]);
