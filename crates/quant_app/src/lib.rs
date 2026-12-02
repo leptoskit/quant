@@ -126,7 +126,18 @@ mod entry {
 		let phone_generation = Arc::new(AtomicU64::new(0));
 		let phone_gen = Arc::clone(&phone_generation);
 		let history: RwSignal<ui::HistoryPanel> = RwSignal::new(ui::HistoryPanel::default());
+		let capture: RwSignal<ui::CapturePanel> = RwSignal::new(ui::CapturePanel::default());
 		let send: ui::Send = Arc::new(move |command| {
+			if matches!(
+				command,
+				Command::CaptureSettings | Command::ChangeCapture(_)
+			) {
+				leptoskit::guest::spawn(async move {
+					let reply = bridge::send(&command).await;
+					ui::finish_capture(capture, reply);
+				});
+				return;
+			}
 			if matches!(command, Command::History(_)) {
 				leptoskit::guest::spawn(async move {
 					let reply = bridge::send(&command).await;
@@ -167,6 +178,7 @@ mod entry {
 		state.problem = problem;
 		state.phone = phone;
 		state.history = history;
+		state.capture = capture;
 		state.set_phone_generation(phone_generation);
 		leptoskit::guest::spawn(follow(state.clone()));
 		#[cfg(feature = "macos")]

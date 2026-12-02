@@ -588,13 +588,16 @@ fn row_card(state: &State, row: &HistoryRow, asked: bool) -> Element {
 		meta.push_str(" · ");
 		meta.push_str(source);
 	}
+	let mut heading = View()
+		.class("flex-row items-center gap-2")
+		.child(Text(&row.title).class("text-sm font-semibold text-[#1B1840] dark:text-[#F4F1FF]"));
+	if let Some(badge) = &row.badge {
+		heading = heading.child(badge_pill(badge));
+	}
 	let mut text = View().class("flex-1 gap-1").child(
 		View()
 			.class("flex-row items-center justify-between gap-2")
-			.child(
-				Text(&row.title)
-					.class("flex-1 text-sm font-semibold text-[#1B1840] dark:text-[#F4F1FF]"),
-			)
+			.child(heading.class("flex-1"))
 			.child(Text(meta).class(CAPTION)),
 	);
 	if let Some(body) = &row.text {
@@ -624,9 +627,20 @@ fn row_card(state: &State, row: &HistoryRow, asked: bool) -> Element {
 					.on_press(move || cancel(&no)),
 			)
 	} else {
+		let mut actions = View().class("flex-row justify-end gap-2");
+		if let Some(clip) = row.play.clone() {
+			let state = state.clone();
+			actions = actions.child(
+				Button("▶ Play")
+					.class(CONTROL)
+					.accessibility_label(format!("Play {}", row.title))
+					.test_id(format!("history-play-{first}"))
+					.on_press(move || state.send(Command::Play { id: clip.clone() })),
+			);
+		}
 		let state = state.clone();
 		let id = first.clone();
-		View().class("flex-row justify-end").child(
+		actions.child(
 			Button("Delete")
 				.class(QUIET)
 				.accessibility_label(format!("Delete {}", row.title))
@@ -645,6 +659,25 @@ fn row_card(state: &State, row: &HistoryRow, asked: bool) -> Element {
 		.test_id(format!("history-row-{first}"))
 		.child(mark(row.kind))
 		.child(text.child(action))
+}
+
+/// A small pill beside a row's title: whether a call was recorded.
+fn badge_pill(badge: &str) -> Element {
+	let class = match badge {
+		"Recorded" => {
+			"px-2 py-1 rounded-full text-[10px] font-semibold bg-[#E6F6F1] text-[#1E8F6A] \
+			 dark:bg-[#123A30] dark:text-[#5BE0B3]"
+		}
+		"Not recorded" => {
+			"px-2 py-1 rounded-full text-[10px] font-semibold bg-[#F1EFFC] text-[#6A6590] \
+			 dark:bg-[#1E1A4A] dark:text-[#A9A3D6]"
+		}
+		_ => {
+			"px-2 py-1 rounded-full text-[10px] font-semibold bg-[#EEEBFF] text-[#6B5BF5] \
+			 dark:bg-[#251F5C] dark:text-[#B7AEFF]"
+		}
+	};
+	Text(badge).class(class)
 }
 
 /// The round mark beside a row, tinted by kind.

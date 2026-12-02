@@ -11,6 +11,7 @@ use quant_api::History;
 use quant_api::HistoryDevice;
 use quant_api::ServedRecord;
 use quant_core::DeviceId;
+use quant_model::HistoryFilter;
 use quant_model::HistoryKind;
 use quant_model::HistoryQuery;
 use quant_model::HistoryRow;
@@ -82,10 +83,31 @@ pub fn day_label(days: u32, now: Timestamp, tz: &TimeZone) -> String {
 /// The window's view of a daemon history page.
 pub fn view(query: HistoryQuery, history: &History, now: Timestamp, tz: &TimeZone) -> HistoryView {
 	let mut rows: Vec<HistoryRow> = Vec::new();
+	// A call and the clip kept from it are one row.
+	let calls: std::collections::HashMap<String, &ServedRecord> = history
+		.records
+		.iter()
+		.filter(|record| record.stream.as_str() == "comms.call")
+		.map(|record| (record.id.to_string(), record))
+		.collect();
+	let clips: std::collections::HashMap<String, &ServedRecord> = history
+		.records
+		.iter()
+		.filter_map(|record| string(record, "call").map(|call| (call, record)))
+		.filter(|(call, record)| record.stream.as_str() == "audio.clip" && calls.contains_key(call))
+		.collect();
 	// Records arrive newest first; a fold grows backwards in time.
 	let mut fold: Option<Fold> = None;
 	for record in &history.records {
 		let kind = kind(record.stream.as_str());
+		if kind == HistoryKind::Moment
+			&& string(record, "call").is_some_and(|call| calls.contains_key(&call))
+		{
+			continue;
+		}
+		if query.filter == HistoryFilter::Calls && kind != HistoryKind::Call {
+			continue;
+		}
 		if kind == HistoryKind::Screen {
 			let app = app(record).unwrap_or_default();
 			if let Some(open) = &mut fold
@@ -105,7 +127,15 @@ pub fn view(query: HistoryQuery, history: &History, now: Timestamp, tz: &TimeZon
 		if let Some(done) = fold.take() {
 			rows.push(done.row(&history.devices, tz));
 		}
-		rows.push(row(record, kind, &history.devices, tz));
+		let mut next = row(record, kind, &history.devices, tz);
+		if kind == HistoryKind::Call {
+			call_row(
+				&mut next,
+				record,
+				clips.get(&record.id.to_string()).copied(),
+			);
+		}
+		rows.push(next);
 	}
 	if let Some(done) = fold.take() {
 		rows.push(done.row(&history.devices, tz));
@@ -250,6 +280,60 @@ fn text(record: &ServedRecord, kind: HistoryKind) -> Option<String> {
 		.and_then(|text| words::snippet(text, TEXT))
 }
 
+/// A call's row: what was said on it, and whether its audio was kept. The
+/// clip's id rides along so deleting the row deletes both.
+fn call_row(row: &mut HistoryRow, call: &ServedRecord, clip: Option<&ServedRecord>) {
+	let clip_id = clip
+		.map(|clip| clip.id.to_string())
+		.or_else(|| string(call, "clip"));
+	let audio = string(call, "audio");
+	let kept = clip_id.is_some();
+	row.badge = Some(
+		match (kept, audio.as_deref(), call.data.get("keep_audio")) {
+			(true, ..) => "Recorded",
+			(false, None, Some(serde_json::Value::Bool(true))) => "Saving…",
+			_ => "Not recorded",
+		}
+		.to_owned(),
+	);
+	row.text = match clip {
+		Some(clip) => {
+			transcript(clip).or_else(|| {
+				Some(match string(clip, "transcript_status").as_deref() {
+					Some("pending") | None => "Transcribing on this Mac…".to_owned(),
+					Some("no speech found") => "No speech was heard.".to_owned(),
+					Some(other) => format!("No transcript: {other}"),
+				})
+			})
+		}
+		None => {
+			audio
+				.as_deref()
+				.and_then(|audio| audio.strip_prefix("not kept: "))
+				.map(|why| words::snippet(why, TEXT).unwrap_or_else(|| why.to_owned()))
+		}
+	};
+	row.play.clone_from(&clip.map(|clip| clip.id.to_string()));
+	if let Some(clip_id) = clip_id
+		&& !row.ids.contains(&clip_id)
+	{
+		row.ids.push(clip_id);
+	}
+}
+
+/// A clip's transcript without the title it starts with.
+fn transcript(clip: &ServedRecord) -> Option<String> {
+	let text = clip.text.as_deref()?;
+	let rest = match string(clip, "title") {
+		Some(title) => text.strip_prefix(title.as_str()).unwrap_or(text),
+		None => text,
+	}
+	.trim();
+	(!rest.is_empty())
+		.then(|| words::snippet(rest, TEXT))
+		.flatten()
+}
+
 fn duration(start: Timestamp, end: Option<Timestamp>) -> Option<String> {
 	let end = end?;
 	(end > start).then(|| words::duration(end.duration_since(start)))
@@ -274,6 +358,9 @@ fn row(
 		text: text(record, kind),
 		source: source(record, devices),
 		hour: hour(record.start, tz),
+		play: (kind == HistoryKind::Moment && record.media.is_some())
+			.then(|| record.id.to_string()),
+		badge: None,
 	}
 }
 
@@ -339,6 +426,8 @@ impl Fold {
 			text: self.text,
 			source: source(&self.first, devices),
 			hour: hour(self.earliest, tz),
+			play: None,
+			badge: None,
 		}
 	}
 }
@@ -510,6 +599,68 @@ mod tests {
 		assert_eq!(view.rows[1].title, "Location");
 		assert_eq!(view.rows[1].text.as_deref(), Some("51.5000, -0.1200"));
 		assert_eq!(view.rows[1].source.as_deref(), Some("Phone"));
+	}
+
+	#[test]
+	fn a_call_and_its_kept_audio_are_one_row() {
+		let now = at("2026-12-02T18:00");
+		let mut call = record(
+			"comms.call",
+			"2026-12-02T10:00",
+			Some("FaceTime"),
+			Some("Call on FaceTime"),
+		);
+		call.end = Some(at("2026-12-02T10:30"));
+		call.data.insert("keep_audio".into(), true.into());
+		let mut clip = record(
+			"audio.clip",
+			"2026-12-02T09:59",
+			None,
+			Some("Call on FaceTime\n\nwe agreed to move the launch"),
+		);
+		clip.data.insert("title".into(), "Call on FaceTime".into());
+		clip.data.insert("call".into(), call.id.to_string().into());
+		clip.media = Some(quant_core::MediaRef::of(b"call", "audio/mp4"));
+		call.data.insert("clip".into(), clip.id.to_string().into());
+		call.data.insert("audio".into(), "kept".into());
+		let moment = record("audio.clip", "2026-12-02T09:00", None, Some("Idea"));
+		let page = history(vec![call.clone(), clip.clone(), moment]);
+
+		let everything = view(HistoryQuery::default(), &page, now, &tz());
+		assert_eq!(everything.rows.len(), 2);
+		let row = &everything.rows[0];
+		assert_eq!(row.title, "Call on FaceTime");
+		assert_eq!(row.text.as_deref(), Some("we agreed to move the launch"));
+		assert_eq!(row.badge.as_deref(), Some("Recorded"));
+		assert_eq!(row.play, Some(clip.id.to_string()));
+		assert_eq!(row.ids, vec![call.id.to_string(), clip.id.to_string()]);
+
+		// The Calls filter fetches clips to show transcripts, but lists calls.
+		let calls = view(
+			HistoryQuery {
+				filter: HistoryFilter::Calls,
+				..HistoryQuery::default()
+			},
+			&page,
+			now,
+			&tz(),
+		);
+		assert_eq!(calls.rows.len(), 1);
+
+		// A call whose audio could not be kept says why.
+		let mut missed = call.clone();
+		missed.data.remove("clip");
+		missed.data.insert(
+			"audio".into(),
+			"not kept: Rewind had no audio for this call".into(),
+		);
+		let alone = view(HistoryQuery::default(), &history(vec![missed]), now, &tz());
+		assert_eq!(alone.rows[0].badge.as_deref(), Some("Not recorded"));
+		assert_eq!(
+			alone.rows[0].text.as_deref(),
+			Some("Rewind had no audio for this call")
+		);
+		assert_eq!(alone.rows[0].play, None);
 	}
 
 	#[test]

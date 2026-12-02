@@ -98,6 +98,8 @@ quant capture set --exclude-app com.apple.Notes --ocr accurate
 quant capture pause --minutes 30   # or `quant capture resume`
 ```
 
+Calls are noticed from which app holds the microphone (Zoom, FaceTime, Teams, Slack, WhatsApp, Meet in a browser and others, on macOS 14.2 or later). By default each call's stretch of the Rewind buffer, both sides mixed, is kept as a clip titled "Call on Zoom" and transcribed on the Mac, so an agent you approve can read the transcript. Recording laws differ: in many places, such as California and Germany, everyone on the call must agree first, so tell people you are recording. Turn call recording off in the window's **Capture** tab, or with `quant capture set` and the `calls` settings in `quant capture show`. The Capture tab also sets the listener, screenshot hours and the apps that are never captured.
+
 Everything captured shows up in the window's **History** tab (or `quant history`), where you can delete one item or a whole stretch of time: `quant forget <id>`, or `quant purge --stream '*' --from -1h --overlapping` for "the last hour, everywhere". See [the desktop app](docs/desktop.md#history).
 
 Screenshots leave out known password managers and detected private or incognito browser windows, and their window titles are not recorded; which app was in front, and for how long, still is. Review the exclusions with `quant capture show` before relying on them. Changing what is captured, or pausing it, needs your passphrase, so an agent cannot quietly turn capture off. Use `quant daemon --no-capture` to serve the vault without recording.
@@ -257,7 +259,7 @@ A scope is `<target>:<permission>`. Targets are `*`, a family (`health`), or a s
 | `motion`   | `motion.accelerometer`, `motion.gyroscope`, `motion.orientation`, `motion.posture`, `motion.gait` |
 | `location` | `location.fix`, `location.visit`                                                            |
 | `device`   | `device.battery`, `device.state`, `device.power`: battery level, screen and lock transitions, charging, low-power and thermal state |
-| `comms`    | `comms.notification`                                                                        |
+| `comms`    | `comms.call`: a call noticed on a device, linked to its kept `audio.clip`; `comms.notification` |
 | `sensor`   | Anything from custom hardware: `sensor.<vendor>.<channel>`                                   |
 | `memory`   | `memory.note`, `memory.episode`, `memory.daily`, `memory.weekly`, `memory.profile`: what you or an agent wrote or derived, and claims about who you are |
 

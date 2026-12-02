@@ -58,6 +58,7 @@ use quant_client::OwnerSession;
 use quant_core::MediaRef;
 use quant_core::OwnerDeviceId;
 use quant_model::AuditRow;
+use quant_model::CaptureChange;
 use quant_model::GrantRow;
 use quant_model::HistoryQuery;
 use quant_model::HistoryView;
@@ -80,6 +81,7 @@ use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
 use crate::history;
+use crate::settings;
 use crate::words;
 
 /// How often to look while the menu or window is open.
@@ -213,6 +215,10 @@ pub enum Job {
 	Forget(Vec<String>),
 	/// Delete everything in a stretch of time.
 	ForgetSpan(Span),
+	/// Read what this Mac captures.
+	CaptureSettings,
+	/// Change what this Mac captures.
+	ChangeCapture(CaptureChange),
 }
 
 impl Job {
@@ -230,6 +236,9 @@ impl Job {
 			Job::TouchIdOff | Job::RevokeDevice(_) => "Unlock to manage Touch ID".to_owned(),
 			Job::History(_) => "Unlock to see your history".to_owned(),
 			Job::Forget(_) | Job::ForgetSpan(_) => "Unlock to delete from your history".to_owned(),
+			Job::CaptureSettings | Job::ChangeCapture(_) => {
+				"Unlock to change what Quant captures".to_owned()
+			}
 			_ => return None,
 		})
 	}
@@ -513,7 +522,11 @@ impl Worker {
 		}
 		let skip_refresh = matches!(
 			job,
-			Job::TouchIdChallenge | Job::OpenAtLogin(_) | Job::PhoneLink | Job::History(_)
+			Job::TouchIdChallenge
+				| Job::OpenAtLogin(_)
+				| Job::PhoneLink
+				| Job::History(_)
+				| Job::CaptureSettings
 		);
 		let moments = matches!(
 			job,
@@ -675,6 +688,8 @@ impl Worker {
 			Job::History(query) => self.history(query).await,
 			Job::Forget(ids) => self.forget(&ids).await,
 			Job::ForgetSpan(span) => self.forget_span(span).await,
+			Job::CaptureSettings => self.capture_settings().await,
+			Job::ChangeCapture(change) => self.change_capture(&change).await,
 		}
 	}
 
@@ -723,6 +738,50 @@ impl Worker {
 			now,
 			&self.config.tz,
 		))))
+	}
+
+	async fn capture_settings(&self) -> Result<Done, String> {
+		let owner = self.owner.as_ref().ok_or("Unlock first")?;
+		let config = owner.capture_config().await.map_err(|e| problem(&e))?;
+		Ok(Done::Data(ReplyData::Capture(settings::read(
+			&config,
+			&self.recent_apps().await,
+		))))
+	}
+
+	async fn change_capture(&self, change: &CaptureChange) -> Result<Done, String> {
+		let owner = self.owner.as_ref().ok_or("Unlock first")?;
+		let mut config = owner.capture_config().await.map_err(|e| problem(&e))?;
+		settings::apply(&mut config, change)?;
+		let stored = owner
+			.set_capture_config(&config)
+			.await
+			.map_err(|e| problem(&e))?;
+		Ok(Done::Data(ReplyData::Capture(settings::read(
+			&stored,
+			&self.recent_apps().await,
+		))))
+	}
+
+	/// Apps in front over the last week, to offer as exclusions. Nothing is
+	/// offered when the history can't be read.
+	async fn recent_apps(&self) -> Vec<(String, String)> {
+		let Some(owner) = self.owner.as_ref() else {
+			return Vec::new();
+		};
+		let now = Timestamp::now();
+		owner
+			.history(&HistoryRequest {
+				streams: vec!["apps.focus".to_owned()],
+				from: Some(now - jiff::SignedDuration::from_hours(24 * 7)),
+				to: Some(now),
+				search: None,
+				limit: Some(1000),
+				bucket_seconds: None,
+			})
+			.await
+			.map(|page| settings::recent_apps(&page))
+			.unwrap_or_default()
 	}
 
 	async fn forget(&mut self, ids: &[String]) -> Result<Done, String> {

@@ -18,6 +18,8 @@ pub struct CaptureConfig {
 	pub audio: AudioConfig,
 	/// Rolling audio buffer ("Rewind").
 	pub rewind: RewindConfig,
+	/// Noticing calls, and keeping their audio.
+	pub calls: CallsConfig,
 }
 
 /// How hard Vision tries when reading text off the screen.
@@ -68,6 +70,52 @@ pub struct ScreenConfig {
 	/// Ask macOS for Screen Recording permission (showing the system prompt)
 	/// when it has not been granted.
 	pub request_permission: bool,
+	/// When screenshots may be taken, in local time. `None` takes them at
+	/// any hour.
+	pub schedule: Option<Schedule>,
+}
+
+/// Hours of the week a source may run, in local time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Schedule {
+	/// The first hour, 0 to 23.
+	pub from_hour: u8,
+	/// The hour it stops, 1 to 24, not included. Earlier than `from_hour`
+	/// runs overnight, so 22 to 6 covers the night.
+	pub to_hour: u8,
+	/// Days it runs, 1 (Monday) to 7 (Sunday). Empty is every day.
+	pub days: Vec<u8>,
+}
+
+impl Default for Schedule {
+	/// Working hours: 9 to 18, Monday to Friday.
+	fn default() -> Self {
+		Self {
+			from_hour: 9,
+			to_hour: 18,
+			days: vec![1, 2, 3, 4, 5],
+		}
+	}
+}
+
+impl Schedule {
+	/// Whether the schedule covers `hour` (0 to 23) on `weekday` (1 is
+	/// Monday). An overnight schedule counts the early hours as part of the
+	/// day it started on, so 22 to 6 on Fridays covers Saturday 03:00.
+	pub fn allows(&self, hour: u8, weekday: u8) -> bool {
+		let from = self.from_hour.min(23);
+		let to = self.to_hour.min(24);
+		let day = |weekday: u8| self.days.is_empty() || self.days.contains(&weekday);
+		if from == to {
+			return day(weekday);
+		}
+		if from < to {
+			return (from..to).contains(&hour) && day(weekday);
+		}
+		let yesterday = if weekday <= 1 { 7 } else { weekday - 1 };
+		(hour >= from && day(weekday)) || (hour < to && day(yesterday))
+	}
 }
 
 impl Default for ScreenConfig {
@@ -84,6 +132,7 @@ impl Default for ScreenConfig {
 			excluded_bundle_ids: default_excluded_bundle_ids(),
 			excluded_title_patterns: default_excluded_title_patterns(),
 			request_permission: true,
+			schedule: None,
 		}
 	}
 }
@@ -281,6 +330,61 @@ impl Default for RewindConfig {
 	}
 }
 
+/// Settings for the `calls` source: noticing calls from which apps use the
+/// microphone, and keeping their audio from the Rewind buffer.
+///
+/// Noticing a call reads only which processes have audio running, never any
+/// audio. Keeping it saves the call's stretch of the Rewind buffer (the
+/// microphone and what the Mac played) as an `audio.clip` and transcribes it
+/// on this Mac, so `record` does nothing while `rewind` is off.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CallsConfig {
+	/// Whether to notice calls at all.
+	pub enabled: bool,
+	/// Keep each call's audio and transcribe it.
+	pub record: bool,
+	/// Apps whose microphone use is a call, by bundle id or process name. A
+	/// trailing `*` matches any suffix; case is ignored.
+	pub apps: Vec<String>,
+	/// Count a browser using the microphone as a call, for Meet, Zoom, Teams
+	/// and the like in a tab.
+	pub browsers: bool,
+	/// Seconds of audio kept from before the call was noticed.
+	pub lead_in_secs: u32,
+	/// Calls shorter than this are ignored, in seconds.
+	pub min_secs: u32,
+	/// How long the microphone must be free before a call counts as over,
+	/// in seconds.
+	pub end_after_secs: u32,
+	/// Milliseconds between checks.
+	pub poll_ms: u64,
+}
+
+impl Default for CallsConfig {
+	fn default() -> Self {
+		Self {
+			enabled: true,
+			record: true,
+			apps: default_call_apps(),
+			browsers: true,
+			lead_in_secs: 5,
+			min_secs: 20,
+			end_after_secs: 10,
+			poll_ms: 2000,
+		}
+	}
+}
+
+/// Calling and meeting apps, as bundle id patterns or process names.
+pub fn default_call_apps() -> Vec<String> {
+	crate::calls::KNOWN_APPS
+		.iter()
+		.filter(|app| !app.browser)
+		.map(|app| app.pattern.to_owned())
+		.collect()
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -290,6 +394,9 @@ mod tests {
 		let config = CaptureConfig::default();
 		assert!(config.screen.enabled && config.apps.enabled && config.input.enabled);
 		assert!(!config.audio.enabled);
+		assert!(config.calls.enabled && config.calls.record && config.calls.browsers);
+		assert!(config.calls.apps.iter().any(|app| app == "us.zoom.*"));
+		assert_eq!(config.screen.schedule, None);
 		assert_eq!(config.screen.interval_secs, 10);
 		assert_eq!(config.audio.max_segment_secs, 30);
 	}
@@ -319,5 +426,28 @@ mod tests {
 			serde_json::from_str::<CaptureConfig>(&json).unwrap(),
 			config
 		);
+	}
+
+	#[test]
+	fn schedules_cover_working_hours_and_nights() {
+		let work = Schedule::default();
+		assert!(work.allows(9, 1) && work.allows(17, 5));
+		assert!(!work.allows(18, 1) && !work.allows(8, 3) && !work.allows(12, 6));
+
+		let nights = Schedule {
+			from_hour: 22,
+			to_hour: 6,
+			days: vec![5],
+		};
+		// Friday night runs into Saturday morning, and no other night.
+		assert!(nights.allows(23, 5) && nights.allows(3, 6));
+		assert!(!nights.allows(3, 5) && !nights.allows(12, 5) && !nights.allows(23, 6));
+
+		let always = Schedule {
+			from_hour: 0,
+			to_hour: 24,
+			days: Vec::new(),
+		};
+		assert!((0..24).all(|hour| always.allows(hour, 7)));
 	}
 }

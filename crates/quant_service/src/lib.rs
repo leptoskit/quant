@@ -36,6 +36,7 @@ mod playback;
 )]
 mod resident;
 mod service;
+mod settings;
 #[cfg_attr(
 	not(target_os = "macos"),
 	allow(

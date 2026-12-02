@@ -393,6 +393,150 @@ pub enum Command {
 	/// Permanently delete everything captured in a stretch of time, on every
 	/// device, including spans that only overlap it.
 	ForgetSpan(Span),
+	/// What this Mac captures. Answers a [`Reply`] whose data is a
+	/// [`CaptureSettings`]. Needs an owner session.
+	CaptureSettings,
+	/// Change what this Mac captures. Answers the new [`CaptureSettings`].
+	ChangeCapture(CaptureChange),
+}
+
+/// What this Mac captures, as the Capture tab shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[allow(
+	clippy::struct_excessive_bools,
+	reason = "each flag is one switch in the Capture tab"
+)]
+pub struct CaptureSettings {
+	/// The Rewind buffer: the last hours of audio, kept to save after the
+	/// fact.
+	pub rewind: bool,
+	/// How many hours it keeps.
+	pub rewind_hours: u32,
+	/// Whether it hears the microphone.
+	pub rewind_mic: bool,
+	/// Whether it hears what the Mac plays.
+	pub rewind_system: bool,
+	/// The listener: speech transcribed as it happens.
+	pub listener: bool,
+	/// Noticing calls.
+	pub calls: bool,
+	/// Keeping each call's audio and transcript.
+	pub keep_calls: bool,
+	/// Counting a browser on the microphone as a call.
+	pub call_browsers: bool,
+	/// Screenshots.
+	pub screen: bool,
+	/// Seconds between screenshots.
+	pub screen_every_secs: u64,
+	/// When screenshots are taken, or `None` for any time.
+	pub screen_hours: Option<ScreenHours>,
+	/// Private browsing windows are never captured.
+	pub skip_private: bool,
+	/// Apps never captured.
+	pub excluded: Vec<AppChoice>,
+	/// Apps used lately that are still captured, to exclude with one tap.
+	pub recent: Vec<AppChoice>,
+}
+
+/// Hours screenshots are taken, in local time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ScreenHours {
+	/// The first hour, 0 to 23.
+	pub from: u8,
+	/// The hour they stop, 1 to 24.
+	pub to: u8,
+	/// Monday to Friday only.
+	pub weekdays: bool,
+}
+
+impl Default for ScreenHours {
+	fn default() -> Self {
+		Self {
+			from: 9,
+			to: 18,
+			weekdays: true,
+		}
+	}
+}
+
+/// An app, as the exclusion list shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AppChoice {
+	/// What the settings store: a bundle id, or a pattern ending in `*`.
+	pub id: String,
+	/// What to call it, such as "1Password".
+	pub name: String,
+}
+
+/// One change to what this Mac captures.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case")]
+pub enum CaptureChange {
+	/// Turn the Rewind buffer on or off.
+	Rewind {
+		/// On.
+		on: bool,
+	},
+	/// Let the Rewind buffer hear the microphone.
+	RewindMic {
+		/// On.
+		on: bool,
+	},
+	/// Let the Rewind buffer hear what the Mac plays.
+	RewindSystem {
+		/// On.
+		on: bool,
+	},
+	/// Transcribe speech as it happens.
+	Listener {
+		/// On.
+		on: bool,
+	},
+	/// Notice calls.
+	Calls {
+		/// On.
+		on: bool,
+	},
+	/// Keep each call's audio and transcript.
+	KeepCalls {
+		/// On.
+		on: bool,
+	},
+	/// Count calls in a browser.
+	CallBrowsers {
+		/// On.
+		on: bool,
+	},
+	/// Take screenshots.
+	Screen {
+		/// On.
+		on: bool,
+	},
+	/// How often to take screenshots.
+	ScreenEvery {
+		/// Seconds between them.
+		secs: u64,
+	},
+	/// When to take screenshots; `None` is any time.
+	ScreenHours {
+		/// The hours.
+		hours: Option<ScreenHours>,
+	},
+	/// Never capture private browsing windows.
+	SkipPrivate {
+		/// On.
+		on: bool,
+	},
+	/// Never capture an app.
+	Exclude {
+		/// Its bundle id or pattern.
+		app: String,
+	},
+	/// Capture an app again.
+	Include {
+		/// Its bundle id or pattern, as listed.
+		app: String,
+	},
 }
 
 /// What the history shows.
@@ -484,7 +628,7 @@ impl HistoryFilter {
 					"comms.call",
 				]
 			}
-			HistoryFilter::Calls => &["comms.call"],
+			HistoryFilter::Calls => &["comms.call", "audio.clip"],
 			HistoryFilter::Screens => &["screen"],
 			HistoryFilter::Apps => &["apps"],
 			HistoryFilter::Places => &["location"],
@@ -560,6 +704,13 @@ pub struct HistoryRow {
 	pub source: Option<String>,
 	/// The local hour it started in, for grouping.
 	pub hour: u8,
+	/// A saved clip to play with [`Command::Play`]: a call's kept audio or a
+	/// saved moment.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub play: Option<String>,
+	/// A short note on the row, such as "Recorded" or "Not recorded".
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub badge: Option<String>,
 }
 
 /// The history the window shows: one day or hour, newest first.
@@ -599,6 +750,8 @@ pub enum ReplyData {
 	PhoneLink(PhoneLink),
 	/// The history asked for.
 	History(HistoryView),
+	/// What this Mac captures.
+	Capture(CaptureSettings),
 }
 
 /// A pairing link for a phone, and the QR code the window draws for it.

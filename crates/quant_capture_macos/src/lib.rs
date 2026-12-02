@@ -16,16 +16,20 @@
 //! - **rewind** (on by default): a rolling buffer of the last day of microphone
 //!   and system audio as `audio.buffer` chunks, so a moment can be saved after
 //!   it happened. It never transcribes while recording; see [`rewind`].
+//! - **calls** (on by default): a `comms.call` record for each call, noticed
+//!   from which apps have the microphone open; see [`calls`]. The daemon keeps
+//!   the call's stretch of the Rewind buffer as a clip.
 //!
 //! Every source reports how it is doing through [`Sink::status`] under the
-//! names `screen`, `apps`, `input`, `audio` and `rewind`, including when
-//! macOS refuses a permission. On other platforms [`spawn`] reports every
+//! names `screen`, `apps`, `input`, `audio`, `rewind` and `calls`, including
+//! when macOS refuses a permission. On other platforms [`spawn`] reports every
 //! source unavailable and starts nothing.
 
 // Capture has to call Apple's Objective-C and C APIs.
 #![allow(unsafe_code)]
 
 mod aac;
+pub mod calls;
 mod config;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod control;
@@ -54,7 +58,9 @@ use std::thread::JoinHandle;
 pub use aac::AacFile;
 pub use aac::AacWriter;
 pub use aac::Piece;
+pub use aac::Placed;
 pub use aac::join;
+pub use aac::mix;
 pub use config::*;
 use control::Stop;
 use quant_core::DeviceId;
@@ -67,7 +73,7 @@ pub use transcribe::Transcribe;
 pub use transcribe::transcribe;
 
 /// The names sources report their status under, in start order.
-pub const SOURCES: [&str; 5] = ["apps", "input", "screen", "audio", "rewind"];
+pub const SOURCES: [&str; 6] = ["apps", "input", "screen", "audio", "rewind", "calls"];
 
 /// Start capturing. Each enabled source runs on its own thread until the
 /// returned handle is stopped or dropped.
@@ -211,6 +217,7 @@ mod tests {
 			"audio.transcript",
 			"audio.buffer",
 			"audio.clip",
+			"comms.call",
 			"device.state",
 		] {
 			assert!(
@@ -240,6 +247,10 @@ mod tests {
 			rewind: RewindConfig {
 				enabled: false,
 				..RewindConfig::default()
+			},
+			calls: CallsConfig {
+				enabled: false,
+				..CallsConfig::default()
 			},
 		};
 		let handle = spawn(config, sink.clone(), DeviceId::new());

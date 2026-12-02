@@ -49,8 +49,11 @@ use quant_model::ScopeChoice;
 use quant_model::Snapshot;
 use quant_model::SourceRow;
 
+mod capture;
 mod history;
 
+pub use capture::CapturePanel;
+pub use capture::finish as finish_capture;
 pub use history::HistoryPanel;
 pub use history::finish as finish_history;
 
@@ -59,6 +62,8 @@ pub use history::finish as finish_history;
 pub enum Tab {
 	/// The daemon and its capture sources.
 	Status,
+	/// What this Mac captures, and what it never does.
+	Capture,
 	/// Everything captured, to find and delete.
 	History,
 	/// Saved moments.
@@ -74,8 +79,9 @@ pub enum Tab {
 }
 
 impl Tab {
-	const ALL: [Tab; 7] = [
+	const ALL: [Tab; 8] = [
 		Tab::Status,
+		Tab::Capture,
 		Tab::History,
 		Tab::Moments,
 		Tab::Agents,
@@ -87,6 +93,7 @@ impl Tab {
 	fn label(self) -> &'static str {
 		match self {
 			Tab::Status => "Status",
+			Tab::Capture => "Capture",
 			Tab::History => "History",
 			Tab::Moments => "Moments",
 			Tab::Agents => "Agents",
@@ -155,6 +162,8 @@ pub struct State {
 	pub phone: RwSignal<PhonePanel>,
 	/// The History tab.
 	pub history: RwSignal<HistoryPanel>,
+	/// The Capture tab.
+	pub capture: RwSignal<CapturePanel>,
 	phone_generation: Arc<AtomicU64>,
 	send: Send,
 }
@@ -173,6 +182,7 @@ impl State {
 			touch_id: RwSignal::new(TouchIdAvailability::default()),
 			phone: RwSignal::new(PhonePanel::Closed),
 			history: RwSignal::new(HistoryPanel::default()),
+			capture: RwSignal::new(CapturePanel::default()),
 			phone_generation: Arc::new(AtomicU64::new(0)),
 			send,
 		}
@@ -328,10 +338,11 @@ fn tabs(state: &State) -> Element {
 				)
 				.children(Tab::ALL.into_iter().map(|each| {
 					Button(each.label())
+						// Eight tabs fit one row of the default window.
 						.class(if each == open {
-							"px-3 py-2 rounded-lg bg-[#6B5BF5] text-white text-xs font-semibold"
+							"px-2 py-2 rounded-lg bg-[#6B5BF5] text-white text-xs font-semibold"
 						} else {
-							"px-3 py-2 rounded-lg bg-transparent text-[#4A4478] \
+							"px-2 py-2 rounded-lg bg-transparent text-[#4A4478] \
 							 dark:text-[#CFC8FF] text-xs"
 						})
 						.test_id(format!("tab-{}", each.label()))
@@ -343,7 +354,8 @@ fn tabs(state: &State) -> Element {
 
 fn body(state: &State) -> Element {
 	let tab = state.tab;
-	let (status, history, moments, agents, devices, questions, audit) = (
+	let (status, capture, history, moments, agents, devices, questions, audit) = (
+		state.clone(),
 		state.clone(),
 		state.clone(),
 		state.clone(),
@@ -357,6 +369,10 @@ fn body(state: &State) -> Element {
 		.child(Show(
 			move || tab.get() == Tab::Status,
 			move || status_tab(&status),
+		))
+		.child(Show(
+			move || tab.get() == Tab::Capture,
+			move || capture::tab(&capture),
 		))
 		.child(Show(
 			move || tab.get() == Tab::History,
@@ -1863,6 +1879,8 @@ mod tests {
 					text: Some("we ship on friday".into()),
 					source: None,
 					hour: 14,
+					play: Some("rec-clip".into()),
+					badge: Some("Recorded".into()),
 				},
 				HistoryRow {
 					ids: vec!["rec-s1".into(), "rec-s2".into()],
@@ -1873,6 +1891,8 @@ mod tests {
 					text: Some("Quarterly budget".into()),
 					source: None,
 					hour: 13,
+					play: None,
+					badge: None,
 				},
 			],
 			hours: (0..15).map(|h| if h >= 13 { 4 } else { 0 }).collect(),
@@ -2020,6 +2040,210 @@ mod tests {
 		tester.pump();
 		assert!(tester.get_by_text("Call on Zoom").is_err());
 		assert_eq!(state.history.get_untracked(), HistoryPanel::default());
+	}
+
+	#[test]
+	fn history_plays_a_recorded_call() {
+		let (mut tester, state, sent) = harness(unlocked());
+		tester.tap(&Finder::test_id("tab-History")).unwrap();
+		answer(&state);
+		tester.pump();
+		tester.get_by_text("Recorded").unwrap();
+		sent.lock().unwrap().clear();
+		tester
+			.tap(&Finder::test_id("history-play-rec-call"))
+			.unwrap();
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[Command::Play {
+				id: "rec-clip".into()
+			}]
+		);
+	}
+
+	fn capture_settings() -> quant_model::CaptureSettings {
+		use quant_model::AppChoice;
+		quant_model::CaptureSettings {
+			rewind: true,
+			rewind_hours: 24,
+			rewind_mic: true,
+			rewind_system: true,
+			listener: false,
+			calls: true,
+			keep_calls: true,
+			call_browsers: true,
+			screen: true,
+			screen_every_secs: 10,
+			screen_hours: None,
+			skip_private: true,
+			excluded: vec![AppChoice {
+				id: "com.1password.*".into(),
+				name: "1Password".into(),
+			}],
+			recent: vec![AppChoice {
+				id: "com.apple.Notes".into(),
+				name: "Notes".into(),
+			}],
+		}
+	}
+
+	fn settle_capture(state: &State, settings: quant_model::CaptureSettings) {
+		finish_capture(
+			state.capture,
+			Reply {
+				ok: true,
+				error: None,
+				data: Some(ReplyData::Capture(settings)),
+			},
+		);
+	}
+
+	#[test]
+	fn capture_settings_need_the_owner() {
+		let (mut tester, _, sent) = harness(ready());
+		tester.tap(&Finder::test_id("tab-Capture")).unwrap();
+		tester
+			.get_by_text(
+				"Unlock to choose what Quant captures: the listener, calls, screenshots, and the \
+				 apps it never records.",
+			)
+			.unwrap();
+		assert!(sent.lock().unwrap().is_empty());
+	}
+
+	#[test]
+	fn capture_switches_send_one_change_each() {
+		use quant_model::CaptureChange;
+		let (mut tester, state, sent) = harness_sized(unlocked(), 2400.0);
+		tester.tap(&Finder::test_id("tab-Capture")).unwrap();
+		assert_eq!(sent.lock().unwrap().as_slice(), [Command::CaptureSettings]);
+		tester.get_by_text("Reading your settings…").unwrap();
+		settle_capture(&state, capture_settings());
+		tester.pump();
+		tester
+			.get_by_text("Keep call audio and a transcript")
+			.unwrap();
+		tester.get_by_text("Before you record a call").unwrap();
+		tester.get_by_text("1Password").unwrap();
+
+		sent.lock().unwrap().clear();
+		tester
+			.toggle(&Finder::test_id("capture-listener"), true)
+			.unwrap();
+		tester
+			.toggle(&Finder::test_id("capture-keep-calls"), false)
+			.unwrap();
+		tester.tap(&Finder::test_id("capture-every-30")).unwrap();
+		tester
+			.tap(&Finder::test_id("capture-exclude-com.apple.Notes"))
+			.unwrap();
+		tester
+			.tap(&Finder::test_id("capture-include-com.1password.*"))
+			.unwrap();
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[
+				Command::ChangeCapture(CaptureChange::Listener { on: true }),
+				Command::ChangeCapture(CaptureChange::KeepCalls { on: false }),
+				Command::ChangeCapture(CaptureChange::ScreenEvery { secs: 30 }),
+				Command::ChangeCapture(CaptureChange::Exclude {
+					app: "com.apple.Notes".into()
+				}),
+				Command::ChangeCapture(CaptureChange::Include {
+					app: "com.1password.*".into()
+				}),
+			]
+		);
+	}
+
+	#[test]
+	fn capture_hours_step_an_hour_at_a_time() {
+		use quant_model::CaptureChange;
+		use quant_model::ScreenHours;
+		let (mut tester, state, sent) = harness_sized(unlocked(), 2400.0);
+		tester.tap(&Finder::test_id("tab-Capture")).unwrap();
+		settle_capture(&state, capture_settings());
+		tester.pump();
+		sent.lock().unwrap().clear();
+		tester.tap(&Finder::test_id("capture-hours-set")).unwrap();
+		assert_eq!(
+			sent.lock().unwrap().last(),
+			Some(&Command::ChangeCapture(CaptureChange::ScreenHours {
+				hours: Some(ScreenHours::default())
+			}))
+		);
+		settle_capture(
+			&state,
+			quant_model::CaptureSettings {
+				screen_hours: Some(ScreenHours::default()),
+				..capture_settings()
+			},
+		);
+		tester.pump();
+		tester.get_by_text("09:00").unwrap();
+		tester.get_by_text("18:00").unwrap();
+		tester
+			.tap(&Finder::test_id("capture-from-earlier"))
+			.unwrap();
+		tester.tap(&Finder::test_id("capture-to-later")).unwrap();
+		tester.tap(&Finder::test_id("capture-weekdays")).unwrap();
+		let sent = sent.lock().unwrap();
+		assert_eq!(
+			&sent[sent.len() - 3..],
+			[
+				Command::ChangeCapture(CaptureChange::ScreenHours {
+					hours: Some(ScreenHours {
+						from: 8,
+						to: 18,
+						weekdays: true
+					})
+				}),
+				Command::ChangeCapture(CaptureChange::ScreenHours {
+					hours: Some(ScreenHours {
+						from: 9,
+						to: 19,
+						weekdays: true
+					})
+				}),
+				Command::ChangeCapture(CaptureChange::ScreenHours {
+					hours: Some(ScreenHours {
+						from: 9,
+						to: 18,
+						weekdays: false
+					})
+				}),
+			]
+		);
+	}
+
+	#[test]
+	fn capture_adds_an_app_by_id_and_clears_the_field() {
+		use quant_model::CaptureChange;
+		let (mut tester, state, sent) = harness_sized(unlocked(), 2400.0);
+		tester.tap(&Finder::test_id("tab-Capture")).unwrap();
+		settle_capture(&state, capture_settings());
+		tester.pump();
+		sent.lock().unwrap().clear();
+		tester.tap(&Finder::test_id("capture-add-app-go")).unwrap();
+		assert!(
+			sent.lock().unwrap().is_empty(),
+			"nothing typed, nothing sent"
+		);
+		tester
+			.enter_text(&Finder::test_id("capture-add-app"), "com.apple.MobileSMS")
+			.unwrap();
+		tester.tap(&Finder::test_id("capture-add-app-go")).unwrap();
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[Command::ChangeCapture(CaptureChange::Exclude {
+				app: "com.apple.MobileSMS".into()
+			})]
+		);
+		assert_eq!(state.capture.get_untracked().typed, "");
+		// Locking forgets the settings and what was typed.
+		state.snapshot.set(ready());
+		tester.pump();
+		assert_eq!(state.capture.get_untracked(), CapturePanel::default());
 	}
 
 	#[test]

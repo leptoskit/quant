@@ -9,6 +9,7 @@
 pub mod ambient;
 pub mod audio_save;
 mod authn;
+pub mod calls;
 pub mod capture;
 mod claims;
 mod companion;

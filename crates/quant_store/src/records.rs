@@ -25,6 +25,7 @@ use crate::micros;
 
 /// The Rewind buffer's stream.
 const AUDIO_BUFFER: &str = "audio.buffer";
+const CALL: &str = "comms.call";
 
 /// What happened to a batch of records.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -898,30 +899,41 @@ impl Store {
 		};
 		let mut records = 0;
 		let mut derived = 0;
-		for id in ids {
+		let mut queue: Vec<RecordId> = ids.to_vec();
+		while let Some(id) = queue.pop() {
 			let found = tx
 				.query_row(
-					"SELECT stream, start_us, end_us FROM records WHERE id = ?1",
+					"SELECT stream, start_us, end_us, data FROM records WHERE id = ?1",
 					[id.0.as_bytes().as_slice()],
 					|r| {
 						Ok((
 							r.get::<_, String>(0)?,
 							r.get::<_, i64>(1)?,
 							r.get::<_, Option<i64>>(2)?,
+							r.get::<_, Option<String>>(3)?,
 						))
 					},
 				)
 				.optional()?;
-			let Some((stream, start, end)) = found else {
+			let Some((stream, start, end, data)) = found else {
 				continue;
 			};
 			records += tx.execute(
 				"DELETE FROM records WHERE id = ?1",
 				[id.0.as_bytes().as_slice()],
 			)?;
+			// Forgetting a call forgets the audio kept from it.
+			if stream == CALL
+				&& let Some(clip) = data
+					.and_then(|data| serde_json::from_str::<serde_json::Value>(&data).ok())
+					.and_then(|data| data.get("clip").cloned())
+					.and_then(|clip| serde_json::from_value::<RecordId>(clip).ok())
+			{
+				queue.push(clip);
+			}
 			// Forgetting what was said also forgets the sound of it: the
 			// Rewind buffer's chunks under the span go too.
-			if stream.starts_with("audio.") && stream != AUDIO_BUFFER {
+			if (stream.starts_with("audio.") && stream != AUDIO_BUFFER) || stream == CALL {
 				records += tx.execute(
 					"DELETE FROM records WHERE stream = ?1 AND start_us <= ?3
 					 AND coalesce(end_us, start_us) >= ?2",
@@ -1496,6 +1508,40 @@ mod tests {
 		assert_eq!(store.record(under.id).unwrap(), None);
 		assert!(store.record(before.id).unwrap().is_some());
 		assert!(store.record(after.id).unwrap().is_some());
+	}
+
+	#[test]
+	fn forgetting_a_call_forgets_its_clip_and_the_rewind_audio() {
+		let store = store();
+		let device = DeviceId::new();
+		let chunk = |from: i64| {
+			Record::new("audio.buffer".parse().unwrap(), device)
+				.starting(at(from))
+				.ending(at(from + 60))
+		};
+		let clip = Record::new("audio.clip".parse().unwrap(), device)
+			.starting(at(55))
+			.ending(at(182))
+			.with("title", "Call on Zoom")
+			.with_text("Call on Zoom\n\nthe launch slips a week")
+			.with_media(MediaRef::of(b"call audio", "audio/mp4"));
+		let call = Record::new("comms.call".parse().unwrap(), device)
+			.starting(at(60))
+			.ending(at(180))
+			.with("app", "Zoom")
+			.with("clip", serde_json::json!(clip.id));
+		let (under, after) = (chunk(120), chunk(400));
+		store
+			.insert_records(&[call.clone(), clip.clone(), under.clone(), after.clone()])
+			.unwrap();
+		assert_eq!(store.forget(&[call.id]).unwrap().0, 3);
+		assert_eq!(store.record(clip.id).unwrap(), None);
+		assert_eq!(store.record(under.id).unwrap(), None);
+		assert!(store.record(after.id).unwrap().is_some());
+		let hits = store
+			.search(&RecordQuery::new(Selector::all(), range(0, 600)).search("launch"))
+			.unwrap();
+		assert!(hits.is_empty());
 	}
 
 	#[test]

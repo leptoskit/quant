@@ -109,6 +109,16 @@ impl<'a> Screen<'a> {
 			self.status.set(true, Some(reason));
 			return;
 		}
+		if let Some(schedule) = &self.config.schedule {
+			let now = jiff::Zoned::now();
+			let hour = u8::try_from(now.hour()).unwrap_or(0);
+			let weekday = u8::try_from(now.weekday().to_monday_one_offset()).unwrap_or(1);
+			if !schedule.allows(hour, weekday) {
+				self.status
+					.set(true, Some("paused: outside screenshot hours"));
+				return;
+			}
+		}
 		let focus = system::frontmost();
 		if self.excluded(focus.as_ref()) {
 			self.status.set(

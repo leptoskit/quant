@@ -6,7 +6,10 @@ use leptoskit::prelude::GetUntracked;
 use leptoskit::prelude::RwSignal;
 use leptoskit::prelude::Set;
 use leptoskit::prelude::Update;
+use quant_model::AppChoice;
 use quant_model::AuditRow;
+use quant_model::CaptureChange;
+use quant_model::CaptureSettings;
 use quant_model::Command;
 use quant_model::GrantRow;
 use quant_model::HistoryFilter;
@@ -25,6 +28,7 @@ use quant_model::ReplyData;
 use quant_model::Snapshot;
 use quant_model::SourceRow;
 
+use crate::ui::CapturePanel;
 use crate::ui::HistoryPanel;
 use crate::ui::PhonePanel;
 use crate::ui::State;
@@ -36,7 +40,26 @@ pub(crate) fn state() -> State {
 	let phone = RwSignal::new(PhonePanel::Closed);
 	let history = RwSignal::new(HistoryPanel::default());
 	let rows = RwSignal::new(history_rows());
+	let capture = RwSignal::new(CapturePanel::default());
+	let settings = RwSignal::new(capture_settings());
 	let mut state = State::new(Arc::new(move |command| {
+		if let Command::ChangeCapture(change) = &command {
+			settings.update(|settings| change_settings(settings, change));
+		}
+		if matches!(
+			command,
+			Command::CaptureSettings | Command::ChangeCapture(_)
+		) {
+			crate::ui::finish_capture(
+				capture,
+				Reply {
+					ok: true,
+					error: None,
+					data: Some(ReplyData::Capture(settings.get_untracked())),
+				},
+			);
+			return;
+		}
 		match &command {
 			Command::History(query) => {
 				let view = history_view(query, &rows.get_untracked());
@@ -99,7 +122,83 @@ pub(crate) fn state() -> State {
 	state.snapshot = signal;
 	state.phone = phone;
 	state.history = history;
+	state.capture = capture;
 	state
+}
+
+/// Illustrative settings: the defaults, with Rewind and calls on.
+fn capture_settings() -> CaptureSettings {
+	let app = |id: &str, name: &str| {
+		AppChoice {
+			id: id.into(),
+			name: name.into(),
+		}
+	};
+	CaptureSettings {
+		rewind: true,
+		rewind_hours: 24,
+		rewind_mic: true,
+		rewind_system: true,
+		listener: false,
+		calls: true,
+		keep_calls: true,
+		call_browsers: true,
+		screen: true,
+		screen_every_secs: 10,
+		screen_hours: None,
+		skip_private: true,
+		excluded: vec![
+			app("com.1password.*", "1Password"),
+			app("com.bitwarden.desktop", "Bitwarden"),
+			app("com.apple.keychainaccess", "Keychain Access"),
+			app("com.apple.passwords", "Passwords"),
+		],
+		recent: vec![
+			app("com.apple.Safari", "Safari"),
+			app("com.apple.Notes", "Notes"),
+			app("com.tinyspeck.slackmacgap", "Slack"),
+			app("com.apple.MobileSMS", "Messages"),
+		],
+	}
+}
+
+/// What the service would store for a change, without a daemon.
+fn change_settings(settings: &mut CaptureSettings, change: &CaptureChange) {
+	match change {
+		CaptureChange::Rewind { on } => settings.rewind = *on,
+		CaptureChange::RewindMic { on } => settings.rewind_mic = *on,
+		CaptureChange::RewindSystem { on } => settings.rewind_system = *on,
+		CaptureChange::Listener { on } => settings.listener = *on,
+		CaptureChange::Calls { on } => settings.calls = *on,
+		CaptureChange::KeepCalls { on } => settings.keep_calls = *on,
+		CaptureChange::CallBrowsers { on } => settings.call_browsers = *on,
+		CaptureChange::Screen { on } => settings.screen = *on,
+		CaptureChange::ScreenEvery { secs } => settings.screen_every_secs = *secs,
+		CaptureChange::ScreenHours { hours } => settings.screen_hours = *hours,
+		CaptureChange::SkipPrivate { on } => settings.skip_private = *on,
+		CaptureChange::Exclude { app } => {
+			let name = settings
+				.recent
+				.iter()
+				.find(|choice| choice.id == *app)
+				.map_or_else(|| app.clone(), |choice| choice.name.clone());
+			settings.recent.retain(|choice| choice.id != *app);
+			settings.excluded.push(AppChoice {
+				id: app.clone(),
+				name,
+			});
+		}
+		CaptureChange::Include { app } => {
+			if let Some(at) = settings
+				.excluded
+				.iter()
+				.position(|choice| choice.id == *app)
+			{
+				let choice = settings.excluded.remove(at);
+				settings.recent.insert(0, choice);
+			}
+		}
+	}
 }
 
 /// Illustrative history: a morning of speech, a call, screens and a walk.
@@ -121,6 +220,8 @@ fn history_rows() -> Vec<HistoryRow> {
 			text: text.map(Into::into),
 			source: source.map(Into::into),
 			hour,
+			play: None,
+			badge: None,
 		}
 	};
 	let mut screens = row(
@@ -134,6 +235,18 @@ fn history_rows() -> Vec<HistoryRow> {
 		10,
 	);
 	screens.ids = (0..6).map(|n| format!("h4-{n}")).collect();
+	let mut call = row(
+		"h2",
+		HistoryKind::Call,
+		"Call on FaceTime",
+		"11:05",
+		Some("24 min"),
+		Some("…so the plan is to ship on Friday and review it together on Monday."),
+		None,
+		11,
+	);
+	call.play = Some("m1".into());
+	call.badge = Some("Recorded".into());
 	vec![
 		row(
 			"h1",
@@ -145,16 +258,7 @@ fn history_rows() -> Vec<HistoryRow> {
 			None,
 			11,
 		),
-		row(
-			"h2",
-			HistoryKind::Call,
-			"Call on FaceTime",
-			"11:05",
-			Some("24 min"),
-			Some("…so the plan is to ship on Friday and review it together on Monday."),
-			None,
-			11,
-		),
+		call,
 		row(
 			"h3",
 			HistoryKind::Moment,
