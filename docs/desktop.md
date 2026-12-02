@@ -14,7 +14,17 @@ The menu-bar menu:
 - **Pause for 30 minutes**, **1 hour**, or **until resumed**; or **Resume**.
 - **Open Quant…** and **Quit Quant**.
 
-The window has five sections: **Status** (the daemon's version, each capture source, and the "Open Quant at login" switch), **Saved moments** (play and rename), **Agents** (approve a pending pairing with the scopes and lookback you choose, deny it, or revoke a grant), **Devices** (set up Touch ID and manage the owner devices that can unlock), and **Audit** (the last 50 entries and whether the hash chain verifies).
+The window has seven sections: **Status** (the daemon's version, each capture source, and the "Open Quant at login" switch), **History** (everything captured, a day at a time, and deleting any of it), **Moments** (play and rename saved moments), **Agents** (approve a pending pairing with the scopes and lookback you choose, deny it, or revoke a grant), **Questions** (what agents asked and answered), **Devices** (set up Touch ID and manage the owner devices that can unlock), and **Audit** (the last 50 entries and whether the hash chain verifies).
+
+### History
+
+History shows what Quant captured on every device, newest first: speech and its transcript, calls, saved moments, screenshots (a run of screenshots of one app folds into one row), which apps were in front, where the phone was, and readings. It needs an owner session, because it is unredacted, and locking the window drops it from memory.
+
+- **Find.** Step through the days with the arrows (up to 60 days back), tap an hour in the strip to narrow to it, filter by kind, or search what was said, typed or on screen.
+- **Delete one item.** Each row has **Delete**; the first tap asks, the second deletes. Deleting speech, a call, or a moment also deletes the Rewind audio under it, and any summary that quoted it.
+- **Delete a span.** **Forget the last 15 minutes**, **hour**, or **24 hours**, or select an hour and **Delete this hour**. A span delete takes everything that overlaps it on every device, including the Rewind buffer, input counts, and series readings, so nothing captured then survives at its edges.
+
+The same is available from a terminal: `quant history --from -2h` lists items with their ids, `quant forget <id>…` deletes them, and `quant purge --stream '*' --from <start> --to <end> --overlapping` deletes a span. Deletes are audited (`forget` and `purge`), and SQLite's `secure_delete` overwrites the deleted rows.
 
 ## Security
 

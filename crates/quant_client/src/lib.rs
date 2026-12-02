@@ -51,7 +51,10 @@ use quant_api::DeviceUnlockRequest;
 use quant_api::Durations;
 use quant_api::DurationsRequest;
 use quant_api::EnrolDeviceRequest;
+use quant_api::ForgetRequest;
 use quant_api::Hello;
+use quant_api::History;
+use quant_api::HistoryRequest;
 use quant_api::IngestRecords;
 use quant_api::IngestSeries;
 use quant_api::Ingested;
@@ -996,6 +999,18 @@ impl OwnerSession {
 	/// Permanently delete data.
 	pub async fn purge(&self, request: &PurgeRequest) -> Result<Purged> {
 		self.call(Method::POST, routes::OWNER_PURGE, Some(request))
+			.await
+	}
+
+	/// Everything captured in a range, unredacted, for review.
+	pub async fn history(&self, request: &HistoryRequest) -> Result<History> {
+		self.call(Method::POST, routes::OWNER_HISTORY, Some(request))
+			.await
+	}
+
+	/// Permanently delete single records.
+	pub async fn forget(&self, request: &ForgetRequest) -> Result<Purged> {
+		self.call(Method::POST, routes::OWNER_FORGET, Some(request))
 			.await
 	}
 

@@ -36,9 +36,12 @@ use quant_api::ClientKind;
 use quant_api::ClientStatus;
 use quant_api::ClientView;
 use quant_api::EnrolDeviceRequest;
+use quant_api::ForgetRequest;
 use quant_api::Hello;
+use quant_api::HistoryRequest;
 use quant_api::PauseRequest;
 use quant_api::Paused;
+use quant_api::PurgeRequest;
 use quant_api::QuestionListRequest;
 use quant_api::QuestionView;
 use quant_api::RecordsRequest;
@@ -56,6 +59,8 @@ use quant_core::MediaRef;
 use quant_core::OwnerDeviceId;
 use quant_model::AuditRow;
 use quant_model::GrantRow;
+use quant_model::HistoryQuery;
+use quant_model::HistoryView;
 use quant_model::Link;
 use quant_model::Moment;
 use quant_model::Notice;
@@ -69,10 +74,12 @@ use quant_model::Reply;
 use quant_model::ReplyData;
 use quant_model::Snapshot;
 use quant_model::SourceRow;
+use quant_model::Span;
 use quant_relay::link::Link as PairingLink;
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
+use crate::history;
 use crate::words;
 
 /// How often to look while the menu or window is open.
@@ -200,6 +207,12 @@ pub enum Job {
 	PhoneLink,
 	/// Register or unregister opening Quant at login off the UI thread.
 	OpenAtLogin(bool),
+	/// Look through what was captured.
+	History(HistoryQuery),
+	/// Delete captured items by record id.
+	Forget(Vec<String>),
+	/// Delete everything in a stretch of time.
+	ForgetSpan(Span),
 }
 
 impl Job {
@@ -215,6 +228,8 @@ impl Job {
 			}
 			Job::EnrolTouchId { .. } => "Unlock with your passphrase to set up Touch ID".to_owned(),
 			Job::TouchIdOff | Job::RevokeDevice(_) => "Unlock to manage Touch ID".to_owned(),
+			Job::History(_) => "Unlock to see your history".to_owned(),
+			Job::Forget(_) | Job::ForgetSpan(_) => "Unlock to delete from your history".to_owned(),
 			_ => return None,
 		})
 	}
@@ -498,11 +513,15 @@ impl Worker {
 		}
 		let skip_refresh = matches!(
 			job,
-			Job::TouchIdChallenge | Job::OpenAtLogin(_) | Job::PhoneLink
+			Job::TouchIdChallenge | Job::OpenAtLogin(_) | Job::PhoneLink | Job::History(_)
 		);
 		let moments = matches!(
 			job,
-			Job::Save(_) | Job::Rename { .. } | Job::Refresh { moments: true }
+			Job::Save(_)
+				| Job::Rename { .. }
+				| Job::Refresh { moments: true }
+				| Job::Forget(_)
+				| Job::ForgetSpan(_)
 		);
 		let outcome = self.run(job).await;
 		let reply = match outcome {
@@ -653,7 +672,95 @@ impl Worker {
 				self.shared.update(|s| s.opens_at_login = now);
 				Ok(Done::Quiet)
 			}
+			Job::History(query) => self.history(query).await,
+			Job::Forget(ids) => self.forget(&ids).await,
+			Job::ForgetSpan(span) => self.forget_span(span).await,
 		}
+	}
+
+	async fn history(&self, query: HistoryQuery) -> Result<Done, String> {
+		let owner = self.owner.as_ref().ok_or("Unlock first")?;
+		let now = Timestamp::now();
+		let span = Span::Day {
+			day: query.day,
+			hour: query.hour,
+		};
+		let Some((from, to)) = history::range(span, now, &self.config.tz) else {
+			// An hour still to come: nothing yet.
+			return Ok(Done::Data(ReplyData::History(HistoryView {
+				day_label: history::day_label(query.day, now, &self.config.tz),
+				query,
+				..HistoryView::default()
+			})));
+		};
+		// The density strip always covers the whole day, an hour at a time.
+		let (day_from, ..) =
+			history::day_range(query.day, now, &self.config.tz).ok_or("No such day")?;
+		let strip = if query.hour.is_some() || !query.search.trim().is_empty() {
+			None
+		} else {
+			Some(3600)
+		};
+		let page = owner
+			.history(&HistoryRequest {
+				streams: query
+					.filter
+					.streams()
+					.iter()
+					.map(|s| (*s).to_owned())
+					.collect(),
+				from: Some(if strip.is_some() { day_from } else { from }),
+				to: Some(to),
+				search: Some(query.search.trim().to_owned()).filter(|s| !s.is_empty()),
+				limit: Some(history::LIMIT),
+				bucket_seconds: strip,
+			})
+			.await
+			.map_err(|e| problem(&e))?;
+		Ok(Done::Data(ReplyData::History(history::view(
+			query,
+			&page,
+			now,
+			&self.config.tz,
+		))))
+	}
+
+	async fn forget(&mut self, ids: &[String]) -> Result<Done, String> {
+		let owner = self.owner.as_ref().ok_or("Unlock first")?;
+		let ids = ids
+			.iter()
+			.map(|id| id.parse())
+			.collect::<Result<Vec<_>, _>>()
+			.map_err(|_| "That item is no longer there".to_owned())?;
+		let purged = owner
+			.forget(&ForgetRequest { ids })
+			.await
+			.map_err(|e| problem(&e))?;
+		// The playing moment's audio may just have been deleted.
+		self.stop_playing();
+		Ok(Done::Say(history::deleted(purged.records, purged.media)))
+	}
+
+	async fn forget_span(&mut self, span: Span) -> Result<Done, String> {
+		let owner = self.owner.as_ref().ok_or("Unlock first")?;
+		let Some((from, to)) = history::range(span, Timestamp::now(), &self.config.tz) else {
+			return Ok(Done::Say(history::deleted(0, 0)));
+		};
+		let purged = owner
+			.purge(&PurgeRequest {
+				streams: vec!["*".to_owned()],
+				from,
+				to,
+				overlapping: true,
+			})
+			.await
+			.map_err(|e| problem(&e))?;
+		// The playing moment's audio may just have been deleted.
+		self.stop_playing();
+		Ok(Done::Say(history::deleted(
+			purged.records + purged.series,
+			purged.media,
+		)))
 	}
 
 	fn unlocked(&self) -> bool {

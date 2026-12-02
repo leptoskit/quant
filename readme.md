@@ -98,6 +98,8 @@ quant capture set --exclude-app com.apple.Notes --ocr accurate
 quant capture pause --minutes 30   # or `quant capture resume`
 ```
 
+Everything captured shows up in the window's **History** tab (or `quant history`), where you can delete one item or a whole stretch of time: `quant forget <id>`, or `quant purge --stream '*' --from -1h --overlapping` for "the last hour, everywhere". See [the desktop app](docs/desktop.md#history).
+
 Screenshots leave out known password managers and detected private or incognito browser windows, and their window titles are not recorded; which app was in front, and for how long, still is. Review the exclusions with `quant capture show` before relying on them. Changing what is captured, or pausing it, needs your passphrase, so an agent cannot quietly turn capture off. Use `quant daemon --no-capture` to serve the vault without recording.
 
 The menu-bar app in [desktop app](docs/desktop.md) shows the same status, pauses and resumes, saves the last minutes of audio, and approves agents, without a terminal.

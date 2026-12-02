@@ -164,6 +164,11 @@ pub mod routes {
 	pub const OWNER_REVOKE: &str = "/v1/owner/revoke";
 	/// `POST` [`PurgeRequest`](super::PurgeRequest).
 	pub const OWNER_PURGE: &str = "/v1/owner/purge";
+	/// `POST` [`HistoryRequest`](super::HistoryRequest): everything captured
+	/// in a range, unredacted, for the owner to review and delete.
+	pub const OWNER_HISTORY: &str = "/v1/owner/history";
+	/// `POST` [`ForgetRequest`](super::ForgetRequest): delete single records.
+	pub const OWNER_FORGET: &str = "/v1/owner/forget";
 	/// `POST` [`AuditRequest`](super::AuditRequest): the full audit log.
 	pub const OWNER_AUDIT: &str = "/v1/owner/audit";
 	/// `GET`: daemon and capture status.
@@ -828,6 +833,96 @@ pub struct PurgeRequest {
 	pub from: Timestamp,
 	/// End.
 	pub to: Timestamp,
+	/// Also delete spans that only overlap the range, such as an app focus
+	/// span that began before it. Without it a record goes only when it
+	/// started inside the range.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub overlapping: bool,
+}
+
+/// Ask for the owner's history: what was captured in a range.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HistoryRequest {
+	/// Which streams; empty means every stream except the high-volume ones
+	/// listed in [`HISTORY_HIDDEN`].
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub streams: StreamFilter,
+	/// Start; defaults to 24 hours before `to`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub from: Option<Timestamp>,
+	/// End; defaults to now.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub to: Option<Timestamp>,
+	/// Full-text terms.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub search: Option<String>,
+	/// Most records to return (default 200, at most 1000).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub limit: Option<usize>,
+	/// Also count the selected records per bucket of this many seconds
+	/// (at least 60), for a density strip.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub bucket_seconds: Option<u64>,
+}
+
+/// Streams the history leaves out unless asked for by name: the Rewind
+/// buffer's minute chunks and per-minute input counts. Deleting a span still
+/// deletes them.
+pub const HISTORY_HIDDEN: [&str; 2] = ["audio.buffer", "input.activity"];
+
+/// The owner's history for a range.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct History {
+	/// Start of the range.
+	pub from: Timestamp,
+	/// End of the range.
+	pub to: Timestamp,
+	/// Records, newest first, with text cut to [`HISTORY_TEXT_LIMIT`]
+	/// characters. Media is referenced, never inlined.
+	pub records: Vec<ServedRecord>,
+	/// Whether more matched than were returned.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub truncated: bool,
+	/// How many records of each stream the range holds, hidden streams
+	/// included, so the owner sees what a span delete would take.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub counts: Vec<StreamTally>,
+	/// Selected records starting in each bucket, when asked for.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub buckets: Vec<u64>,
+	/// The registered devices the records came from.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub devices: Vec<HistoryDevice>,
+}
+
+/// A device that captured something in a history page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryDevice {
+	/// Its id, as records carry it.
+	pub id: DeviceId,
+	/// Its name, such as "Pixel 9".
+	pub name: String,
+	/// Its platform, such as `android`.
+	pub platform: String,
+}
+
+/// Longest text a history record carries.
+pub const HISTORY_TEXT_LIMIT: usize = 1200;
+
+/// How many records a stream holds in a range.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamTally {
+	/// The stream.
+	pub stream: String,
+	/// Records and series batches.
+	pub count: u64,
+}
+
+/// Delete single records, by id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgetRequest {
+	/// The records. At most 1000.
+	pub ids: Vec<RecordId>,
 }
 
 /// Answer to a purge.

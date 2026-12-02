@@ -16,6 +16,8 @@ use quant_api::ClientKind;
 use quant_api::ClientStatus;
 use quant_api::DurationsRequest;
 use quant_api::EnrolDeviceRequest;
+use quant_api::ForgetRequest;
+use quant_api::HistoryRequest;
 use quant_api::IngestRecords;
 use quant_api::IngestSeries;
 use quant_api::OverviewRequest;
@@ -634,6 +636,89 @@ async fn revoking_cuts_access_and_everything_is_audited() {
 }
 
 #[tokio::test]
+async fn owner_reviews_history_unredacted_and_forgets_items() {
+	let h = start().await;
+	seed(&h.state);
+	let owner = h.owner().await;
+	let now = Timestamp::now();
+	let history = owner
+		.history(&HistoryRequest {
+			from: Some(now - SignedDuration::from_hours(2)),
+			to: Some(now),
+			bucket_seconds: Some(3600),
+			..Default::default()
+		})
+		.await
+		.unwrap();
+	assert_eq!(history.records.len(), 3);
+	assert_eq!(history.buckets.iter().sum::<u64>(), 3);
+	let frame = history
+		.records
+		.iter()
+		.find(|r| r.stream.as_str() == "screen.frame")
+		.unwrap();
+	assert!(
+		frame.text.as_deref().unwrap().contains("sk-ant-api03"),
+		"the owner sees their own text unredacted"
+	);
+	assert!(frame.media.is_some());
+	assert!(
+		history
+			.counts
+			.iter()
+			.any(|tally| tally.stream == "health.heart_rate")
+	);
+
+	let found = owner
+		.history(&HistoryRequest {
+			from: Some(now - SignedDuration::from_hours(2)),
+			search: Some("quarterly".into()),
+			..Default::default()
+		})
+		.await
+		.unwrap();
+	assert_eq!(found.records.len(), 1);
+
+	let forgotten = owner
+		.forget(&ForgetRequest {
+			ids: vec![frame.id],
+		})
+		.await
+		.unwrap();
+	assert_eq!(forgotten.records, 1);
+	assert_eq!(forgotten.media, 1);
+	let after = owner
+		.history(&HistoryRequest {
+			from: Some(now - SignedDuration::from_hours(2)),
+			..Default::default()
+		})
+		.await
+		.unwrap();
+	assert_eq!(after.records.len(), 2);
+
+	// A span delete takes the focus span that began before it, too.
+	let purged = owner
+		.purge(&PurgeRequest {
+			streams: vec!["*".into()],
+			from: now - SignedDuration::from_mins(40),
+			to: now,
+			overlapping: true,
+		})
+		.await
+		.unwrap();
+	assert_eq!(purged.records, 2);
+	assert!(purged.series >= 1);
+	let left = owner
+		.history(&HistoryRequest {
+			from: Some(now - SignedDuration::from_hours(2)),
+			..Default::default()
+		})
+		.await
+		.unwrap();
+	assert!(left.records.is_empty());
+}
+
+#[tokio::test]
 async fn owner_can_purge() {
 	let h = start().await;
 	seed(&h.state);
@@ -644,6 +729,7 @@ async fn owner_can_purge() {
 			streams: vec!["screen".into()],
 			from: now - SignedDuration::from_hours(2),
 			to: now,
+			overlapping: false,
 		})
 		.await
 		.unwrap();

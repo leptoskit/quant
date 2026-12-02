@@ -26,6 +26,8 @@ use quant_api::ClaimCorrectRequest;
 use quant_api::ClaimListRequest;
 use quant_api::ClientKind;
 use quant_api::DurationsRequest;
+use quant_api::ForgetRequest;
+use quant_api::HistoryRequest;
 use quant_api::IngestRecords;
 use quant_api::OverviewRequest;
 use quant_api::OwnerClaimRequest;
@@ -46,6 +48,7 @@ use quant_core::DeviceId;
 use quant_core::OwnerDeviceId;
 use quant_core::QuestionId;
 use quant_core::Record;
+use quant_core::RecordId;
 use quant_relay::link::Link;
 use quant_store::VaultPaths;
 
@@ -144,6 +147,36 @@ enum Command {
 		/// End.
 		#[arg(long, default_value = "now", allow_hyphen_values = true)]
 		to: String,
+		/// Also delete spans that only overlap the range, such as a call
+		/// that began before `--from`.
+		#[arg(long)]
+		overlapping: bool,
+	},
+	/// Everything captured in a range, as the owner sees it (asks for the
+	/// passphrase). Delete what you find with `quant forget`.
+	History {
+		/// Start.
+		#[arg(long, default_value = "-1h", allow_hyphen_values = true)]
+		from: String,
+		/// End.
+		#[arg(long, default_value = "now", allow_hyphen_values = true)]
+		to: String,
+		/// Only records whose text matches.
+		#[arg(long)]
+		search: Option<String>,
+		/// Streams or families; defaults to everything but the Rewind buffer
+		/// and input counts.
+		#[arg(long = "stream")]
+		streams: Vec<String>,
+		/// Most records.
+		#[arg(long, default_value_t = 200)]
+		limit: usize,
+	},
+	/// Permanently delete single records by id (asks for the passphrase).
+	Forget {
+		/// Record ids, as `quant history` prints them.
+		#[arg(required = true)]
+		ids: Vec<String>,
 	},
 	/// This client's grant.
 	Me,
@@ -758,7 +791,20 @@ async fn run_cli() -> Result<()> {
 			cx.show(&audit, print::audit);
 			Ok(())
 		}
-		Command::Purge { streams, from, to } => purge(&cx, streams, &from, &to).await,
+		Command::Purge {
+			streams,
+			from,
+			to,
+			overlapping,
+		} => purge(&cx, streams, &from, &to, overlapping).await,
+		Command::History {
+			from,
+			to,
+			search,
+			streams,
+			limit,
+		} => history(&cx, &from, &to, search, streams, limit).await,
+		Command::Forget { ids } => forget(&cx, &ids).await,
 		Command::Me => {
 			let me = cx.client()?.me().await?;
 			cx.show(&me, print::me);
@@ -1047,7 +1093,13 @@ async fn approve(cx: &Ctx, args: ApproveArgs) -> Result<()> {
 	Ok(())
 }
 
-async fn purge(cx: &Ctx, streams: Vec<String>, from: &str, to: &str) -> Result<()> {
+async fn purge(
+	cx: &Ctx,
+	streams: Vec<String>,
+	from: &str,
+	to: &str,
+	overlapping: bool,
+) -> Result<()> {
 	let now = Timestamp::now();
 	let from = when::parse(from, now).map_err(anyhow::Error::msg)?;
 	let to = when::parse(to, now).map_err(anyhow::Error::msg)?;
@@ -1056,10 +1108,60 @@ async fn purge(cx: &Ctx, streams: Vec<String>, from: &str, to: &str) -> Result<(
 		streams.join(", ")
 	);
 	let owner = cx.owner().await?;
-	let purged = owner.purge(&PurgeRequest { streams, from, to }).await?;
+	let purged = owner
+		.purge(&PurgeRequest {
+			streams,
+			from,
+			to,
+			overlapping,
+		})
+		.await?;
 	println!(
 		"Deleted {} records, {} series batches, {} media files.",
 		purged.records, purged.series, purged.media
+	);
+	Ok(())
+}
+
+async fn history(
+	cx: &Ctx,
+	from: &str,
+	to: &str,
+	search: Option<String>,
+	streams: Vec<String>,
+	limit: usize,
+) -> Result<()> {
+	let now = Timestamp::now();
+	let from = when::parse(from, now).map_err(anyhow::Error::msg)?;
+	let to = when::parse(to, now).map_err(anyhow::Error::msg)?;
+	let owner = cx.owner().await?;
+	let history = owner
+		.history(&HistoryRequest {
+			streams,
+			from: Some(from),
+			to: Some(to),
+			search,
+			limit: Some(limit),
+			bucket_seconds: None,
+		})
+		.await?;
+	cx.show(&history, print::history);
+	Ok(())
+}
+
+async fn forget(cx: &Ctx, ids: &[String]) -> Result<()> {
+	let ids = ids
+		.iter()
+		.map(|id| {
+			id.parse::<RecordId>()
+				.with_context(|| format!("`{id}` is not a record id"))
+		})
+		.collect::<Result<Vec<_>>>()?;
+	let owner = cx.owner().await?;
+	let forgotten = owner.forget(&ForgetRequest { ids }).await?;
+	println!(
+		"Deleted {} records, {} derived records, {} media files.",
+		forgotten.records, forgotten.derived, forgotten.media
 	);
 	Ok(())
 }

@@ -13,6 +13,7 @@ pub mod capture;
 mod claims;
 mod companion;
 mod error;
+mod history;
 mod ingest;
 pub mod learning;
 mod memory;
@@ -147,6 +148,8 @@ pub fn router(state: Arc<State>) -> Router {
 		.route(routes::OWNER_DENY, post(owner::deny))
 		.route(routes::OWNER_REVOKE, post(owner::revoke))
 		.route(routes::OWNER_PURGE, post(owner::purge))
+		.route(routes::OWNER_HISTORY, post(history::history))
+		.route(routes::OWNER_FORGET, post(history::forget))
 		.route(routes::OWNER_AUDIT, post(owner::audit))
 		.route(routes::OWNER_STATUS, get(owner::status))
 		.route(routes::OWNER_STREAMS, post(owner::register_stream))

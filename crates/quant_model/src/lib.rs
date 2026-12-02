@@ -381,6 +381,204 @@ pub enum Command {
 	/// window draws for it. Answers a [`Reply`] whose data is a
 	/// [`PhoneLink`].
 	PhoneLink,
+	/// Look through what was captured. Answers a [`Reply`] whose data is a
+	/// [`HistoryView`]. Needs an owner session: the history is unredacted.
+	History(HistoryQuery),
+	/// Permanently delete captured items. Forgetting speech or a call also
+	/// deletes the Rewind audio under it.
+	Forget {
+		/// Record ids, from [`HistoryRow::ids`].
+		ids: Vec<String>,
+	},
+	/// Permanently delete everything captured in a stretch of time, on every
+	/// device, including spans that only overlap it.
+	ForgetSpan(Span),
+}
+
+/// What the history shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HistoryQuery {
+	/// Days back from today: 0 is today, 1 yesterday.
+	pub day: u32,
+	/// One hour of that day, in local time, or the whole day.
+	pub hour: Option<u8>,
+	/// Which kinds.
+	pub filter: HistoryFilter,
+	/// Words to find in transcripts, screen text and notes.
+	pub search: String,
+}
+
+/// A stretch of time to delete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "span", rename_all = "snake_case")]
+pub enum Span {
+	/// The last minutes, up to now.
+	Recent {
+		/// How many.
+		minutes: u32,
+	},
+	/// One local hour of a day, or the whole day.
+	Day {
+		/// Days back from today.
+		day: u32,
+		/// The hour, or the whole day.
+		hour: Option<u8>,
+	},
+}
+
+/// Kinds of captured item, for the history's filter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryFilter {
+	/// Everything.
+	#[default]
+	All,
+	/// What was said: speech, calls and saved moments.
+	Audio,
+	/// Calls.
+	Calls,
+	/// Screenshots and their text.
+	Screens,
+	/// Which apps were in front.
+	Apps,
+	/// Places the phone has been.
+	Places,
+	/// Body and device readings, notes, and anything else.
+	Other,
+}
+
+impl HistoryFilter {
+	/// Every filter, in display order.
+	pub const ALL: [HistoryFilter; 7] = [
+		HistoryFilter::All,
+		HistoryFilter::Audio,
+		HistoryFilter::Calls,
+		HistoryFilter::Screens,
+		HistoryFilter::Apps,
+		HistoryFilter::Places,
+		HistoryFilter::Other,
+	];
+
+	/// Its label.
+	pub fn label(self) -> &'static str {
+		match self {
+			HistoryFilter::All => "Everything",
+			HistoryFilter::Audio => "Heard",
+			HistoryFilter::Calls => "Calls",
+			HistoryFilter::Screens => "Screens",
+			HistoryFilter::Apps => "Apps",
+			HistoryFilter::Places => "Places",
+			HistoryFilter::Other => "Other",
+		}
+	}
+
+	/// The streams and families it asks the daemon for; empty is everything.
+	pub fn streams(self) -> &'static [&'static str] {
+		match self {
+			HistoryFilter::All => &[],
+			HistoryFilter::Audio => {
+				&[
+					"audio.transcript",
+					"audio.ambient",
+					"audio.clip",
+					"comms.call",
+				]
+			}
+			HistoryFilter::Calls => &["comms.call"],
+			HistoryFilter::Screens => &["screen"],
+			HistoryFilter::Apps => &["apps"],
+			HistoryFilter::Places => &["location"],
+			HistoryFilter::Other => {
+				&[
+					"health",
+					"motion",
+					"device",
+					"memory",
+					"sensor",
+					"comms.notification",
+				]
+			}
+		}
+	}
+}
+
+/// What one history row is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryKind {
+	/// Speech the listener heard, with its transcript.
+	Speech,
+	/// A call, recorded or only detected.
+	Call,
+	/// A saved moment from the Rewind buffer.
+	Moment,
+	/// Screenshots and the text on them.
+	Screen,
+	/// An app in front.
+	App,
+	/// Where the phone was.
+	Place,
+	/// A note or a derived summary.
+	Note,
+	/// A body, device or sensor reading.
+	Reading,
+}
+
+impl HistoryKind {
+	/// A one-character mark drawn beside the row.
+	pub fn mark(self) -> &'static str {
+		match self {
+			HistoryKind::Speech => "“",
+			HistoryKind::Call => "☏",
+			HistoryKind::Moment => "★",
+			HistoryKind::Screen => "▣",
+			HistoryKind::App => "◧",
+			HistoryKind::Place => "⌖",
+			HistoryKind::Note => "✎",
+			HistoryKind::Reading => "∿",
+		}
+	}
+}
+
+/// One row of the history: a captured item, or a run of similar ones
+/// (consecutive screenshots of one app) folded together.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HistoryRow {
+	/// The record ids it stands for; deleting the row deletes all of them.
+	pub ids: Vec<String>,
+	/// What it is.
+	pub kind: HistoryKind,
+	/// Such as "Speech", "Call on Zoom", "Safari · 12 screenshots".
+	pub title: String,
+	/// Such as "14:32" or "14:02 – 14:20".
+	pub time: String,
+	/// Such as "3 min", when it spans time.
+	pub duration: Option<String>,
+	/// The transcript, screen text, or place, cut short.
+	pub text: Option<String>,
+	/// The device, when it was not this Mac: "Phone".
+	pub source: Option<String>,
+	/// The local hour it started in, for grouping.
+	pub hour: u8,
+}
+
+/// The history the window shows: one day or hour, newest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HistoryView {
+	/// What was asked.
+	pub query: HistoryQuery,
+	/// Such as "Today", "Yesterday", "Monday 30 November".
+	pub day_label: String,
+	/// The rows, newest first.
+	pub rows: Vec<HistoryRow>,
+	/// Items captured in each local hour of the day (24 entries, fewer on a
+	/// day that is still going), for the density strip.
+	pub hours: Vec<u32>,
+	/// Whether more matched than are shown.
+	pub truncated: bool,
+	/// Everything in the range on every stream, including the Rewind buffer
+	/// and input counts, as deleting the span would remove it: "1,204 items".
+	pub total: u64,
 }
 
 /// Extra data a [`Command`]'s [`Reply`] can carry.
@@ -399,6 +597,8 @@ pub enum ReplyData {
 	/// The pairing link a phone needs, and the QR code the window draws for
 	/// it without asking any other service.
 	PhoneLink(PhoneLink),
+	/// The history asked for.
+	History(HistoryView),
 }
 
 /// A pairing link for a phone, and the QR code the window draws for it.

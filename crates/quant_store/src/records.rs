@@ -23,6 +23,9 @@ use crate::StoreError;
 use crate::from_micros;
 use crate::micros;
 
+/// The Rewind buffer's stream.
+const AUDIO_BUFFER: &str = "audio.buffer";
+
 /// What happened to a batch of records.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InsertReport {
@@ -754,6 +757,27 @@ impl Store {
 	/// media only they referenced. Returns how many source records, series
 	/// batches, and derived records went.
 	pub fn purge(&self, selector: &Selector, range: TimeRange) -> Result<(usize, usize, usize)> {
+		self.purge_with(selector, range, false)
+	}
+
+	/// [`Store::purge`], also deleting records and series batches that only
+	/// overlap `range`: a span that began before it and ran into it, or one
+	/// still open. This is what "delete this part of my day" means, so
+	/// nothing captured during the range survives at its edges.
+	pub fn purge_overlapping(
+		&self,
+		selector: &Selector,
+		range: TimeRange,
+	) -> Result<(usize, usize, usize)> {
+		self.purge_with(selector, range, true)
+	}
+
+	fn purge_with(
+		&self,
+		selector: &Selector,
+		range: TimeRange,
+		overlapping: bool,
+	) -> Result<(usize, usize, usize)> {
 		if selector.is_empty() {
 			return Ok((0, 0, 0));
 		}
@@ -768,16 +792,38 @@ impl Store {
 			rows.map(|row| row.map_err(Into::into))
 				.collect::<Result<_>>()?
 		};
-		let mut params: Vec<Value> = vec![micros(range.start).into(), micros(range.end).into()];
-		let condition = selector.sql("", &mut params);
-		let records = tx.execute(
-			&format!("DELETE FROM records WHERE start_us >= ? AND start_us < ? AND {condition}"),
-			params_from_iter(params.iter()),
-		)?;
-		let series = tx.execute(
-			&format!("DELETE FROM series WHERE start_us >= ? AND start_us < ? AND {condition}"),
-			params_from_iter(params.iter()),
-		)?;
+		let (records, series) = if overlapping {
+			// A record overlaps when it starts before the end and ends (or,
+			// for an instant, starts) at or after the start.
+			let mut params: Vec<Value> = vec![micros(range.end).into(), micros(range.start).into()];
+			let condition = selector.sql("", &mut params);
+			let records = tx.execute(
+				&format!(
+					"DELETE FROM records WHERE start_us < ? AND coalesce(end_us, start_us) >= ? \
+					 AND {condition}"
+				),
+				params_from_iter(params.iter()),
+			)?;
+			let series = tx.execute(
+				&format!("DELETE FROM series WHERE start_us < ? AND end_us >= ? AND {condition}"),
+				params_from_iter(params.iter()),
+			)?;
+			(records, series)
+		} else {
+			let mut params: Vec<Value> = vec![micros(range.start).into(), micros(range.end).into()];
+			let condition = selector.sql("", &mut params);
+			let records = tx.execute(
+				&format!(
+					"DELETE FROM records WHERE start_us >= ? AND start_us < ? AND {condition}"
+				),
+				params_from_iter(params.iter()),
+			)?;
+			let series = tx.execute(
+				&format!("DELETE FROM series WHERE start_us >= ? AND start_us < ? AND {condition}"),
+				params_from_iter(params.iter()),
+			)?;
+			(records, series)
+		};
 		let derived = Self::delete_derived_after_purge(&tx, selector, range)?;
 		tx.execute(
 			"UPDATE media SET expires_us = 0
@@ -790,6 +836,120 @@ impl Store {
 		}
 		tx.commit()?;
 		Ok((records, series, derived))
+	}
+
+	/// How many records of `selector` start in each `bucket`-wide slice of
+	/// `range`, from its start. The last bucket may be partial.
+	pub fn bucket_counts(
+		&self,
+		selector: &Selector,
+		range: TimeRange,
+		bucket: jiff::SignedDuration,
+	) -> Result<Vec<u64>> {
+		let width = i64::try_from(bucket.as_micros()).unwrap_or(i64::MAX);
+		if width <= 0 || selector.is_empty() {
+			return Ok(Vec::new());
+		}
+		let span = micros(range.end) - micros(range.start);
+		let len = usize::try_from((span + width - 1) / width).unwrap_or(0);
+		if len > 10_000 {
+			return Err(StoreError::Invalid("too many buckets".into()));
+		}
+		let mut counts = vec![0; len];
+		let conn = self.read_conn();
+		let mut params: Vec<Value> = vec![
+			micros(range.start).into(),
+			width.into(),
+			micros(range.start).into(),
+			micros(range.end).into(),
+		];
+		let condition = selector.sql("", &mut params);
+		let mut statement = conn.prepare(&format!(
+			"SELECT (start_us - ?) / ? AS bucket, count(*) FROM records
+			 WHERE start_us >= ? AND start_us < ? AND {condition} GROUP BY bucket"
+		))?;
+		let rows = statement.query_map(params_from_iter(params.iter()), |r| {
+			Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+		})?;
+		for row in rows {
+			let (bucket, count) = row?;
+			if let Some(slot) = usize::try_from(bucket).ok().and_then(|b| counts.get_mut(b)) {
+				*slot = u64::try_from(count).unwrap_or(0);
+			}
+		}
+		Ok(counts)
+	}
+
+	/// Permanently delete the records with these ids, the derived records
+	/// that summarised their streams over their spans, and media only they
+	/// referenced. Unknown ids are skipped. Returns how many records and
+	/// derived records went.
+	pub fn forget(&self, ids: &[RecordId]) -> Result<(usize, usize)> {
+		if ids.is_empty() {
+			return Ok((0, 0));
+		}
+		let mut conn = self.conn();
+		let tx = conn.transaction()?;
+		let had_evidence: Vec<i64> = {
+			let mut statement = tx.prepare_cached("SELECT DISTINCT claim FROM claim_evidence")?;
+			let rows = statement.query_map([], |r| r.get(0))?;
+			rows.map(|row| row.map_err(Into::into))
+				.collect::<Result<_>>()?
+		};
+		let mut records = 0;
+		let mut derived = 0;
+		for id in ids {
+			let found = tx
+				.query_row(
+					"SELECT stream, start_us, end_us FROM records WHERE id = ?1",
+					[id.0.as_bytes().as_slice()],
+					|r| {
+						Ok((
+							r.get::<_, String>(0)?,
+							r.get::<_, i64>(1)?,
+							r.get::<_, Option<i64>>(2)?,
+						))
+					},
+				)
+				.optional()?;
+			let Some((stream, start, end)) = found else {
+				continue;
+			};
+			records += tx.execute(
+				"DELETE FROM records WHERE id = ?1",
+				[id.0.as_bytes().as_slice()],
+			)?;
+			// Forgetting what was said also forgets the sound of it: the
+			// Rewind buffer's chunks under the span go too.
+			if stream.starts_with("audio.") && stream != AUDIO_BUFFER {
+				records += tx.execute(
+					"DELETE FROM records WHERE stream = ?1 AND start_us <= ?3
+					 AND coalesce(end_us, start_us) >= ?2",
+					params![AUDIO_BUFFER, start, end.unwrap_or(start)],
+				)?;
+			}
+			let stream: StreamId = stream.parse().map_err(|_| StoreError::Corrupt("stream"))?;
+			let start = from_micros(start)?;
+			// An instant still covers the microsecond it happened in.
+			let end = end
+				.map(from_micros)
+				.transpose()?
+				.filter(|end| *end > start)
+				.unwrap_or(start + jiff::SignedDuration::from_micros(1));
+			let range =
+				TimeRange::new(start, end).map_err(|e| StoreError::Invalid(e.to_string()))?;
+			let selector = Selector::stream(stream);
+			derived += Self::delete_derived_after_purge(&tx, &selector, range)?;
+			Self::reset_derive_watermarks(&tx, &selector, range)?;
+		}
+		tx.execute(
+			"UPDATE media SET expires_us = 0
+			 WHERE hash NOT IN (SELECT media_hash FROM records WHERE media_hash IS NOT NULL)",
+			[],
+		)?;
+		Self::prune_claims_after_purge(&tx, &had_evidence)?;
+		tx.commit()?;
+		Ok((records, derived))
 	}
 
 	/// Delete derived records whose time span overlaps `range` and whose
@@ -1263,6 +1423,119 @@ mod tests {
 			.search(&RecordQuery::new(Selector::all(), range(0, 10)).search("x"))
 			.unwrap();
 		assert_eq!(hits.len(), 2);
+	}
+
+	#[test]
+	fn overlapping_purge_takes_spans_that_cross_the_range_edges() {
+		let store = store();
+		let focus = |from: i64, to: i64| {
+			Record::new("apps.focus".parse().unwrap(), DeviceId::new())
+				.starting(at(from))
+				.ending(at(to))
+		};
+		let before = focus(0, 5);
+		let crossing = focus(5, 15);
+		let inside = frame(12, "inside");
+		let after = frame(25, "after");
+		store
+			.insert_records(&[before.clone(), crossing, inside, after.clone()])
+			.unwrap();
+		let (records, ..) = store
+			.purge_overlapping(&Selector::all(), range(10, 20))
+			.unwrap();
+		assert_eq!(records, 2);
+		let mut left: Vec<_> = store
+			.records(&RecordQuery::new(Selector::all(), range(0, 30)))
+			.unwrap()
+			.into_iter()
+			.map(|r| r.id)
+			.collect();
+		left.sort();
+		let mut expected = vec![before.id, after.id];
+		expected.sort();
+		assert_eq!(left, expected);
+	}
+
+	#[test]
+	fn forgets_single_records_and_their_media_and_text() {
+		let store = store();
+		let secret =
+			frame(1, "my bank password is hunter2").with_media(MediaRef::of(b"img", "image/jpeg"));
+		let kept = frame(2, "ordinary page");
+		store
+			.insert_records(&[secret.clone(), kept.clone()])
+			.unwrap();
+		let unknown = RecordId::new();
+		assert_eq!(store.forget(&[secret.id, unknown]).unwrap(), (1, 0));
+		assert_eq!(store.record(secret.id).unwrap(), None);
+		assert_eq!(store.record(kept.id).unwrap(), Some(kept));
+		let hits = store
+			.search(&RecordQuery::new(Selector::all(), range(0, 10)).search("hunter2"))
+			.unwrap();
+		assert!(hits.is_empty());
+		assert_eq!(store.forget(&[]).unwrap(), (0, 0));
+	}
+
+	#[test]
+	fn forgetting_speech_forgets_the_rewind_audio_under_it() {
+		let store = store();
+		let chunk = |from: i64| {
+			Record::new("audio.buffer".parse().unwrap(), DeviceId::new())
+				.starting(at(from))
+				.ending(at(from + 1))
+		};
+		let speech = Record::new("audio.transcript".parse().unwrap(), DeviceId::new())
+			.starting(at(10))
+			.ending(at(12))
+			.with_text("something private");
+		let (before, under, after) = (chunk(8), chunk(11), chunk(13));
+		store
+			.insert_records(&[speech.clone(), before.clone(), under.clone(), after.clone()])
+			.unwrap();
+		assert_eq!(store.forget(&[speech.id]).unwrap(), (2, 0));
+		assert_eq!(store.record(under.id).unwrap(), None);
+		assert!(store.record(before.id).unwrap().is_some());
+		assert!(store.record(after.id).unwrap().is_some());
+	}
+
+	#[test]
+	fn counts_records_per_bucket() {
+		let store = store();
+		store
+			.insert_records(&[
+				frame(0, "a"),
+				frame(1, "b"),
+				frame(65, "c"),
+				frame(200, "out"),
+			])
+			.unwrap();
+		let counts = store
+			.bucket_counts(
+				&Selector::all(),
+				range(0, 180),
+				jiff::SignedDuration::from_hours(1),
+			)
+			.unwrap();
+		assert_eq!(counts, [2, 1, 0]);
+	}
+
+	#[test]
+	fn forgetting_a_source_drops_the_summaries_that_quoted_it() {
+		let store = store();
+		let speech = Record::new("audio.transcript".parse().unwrap(), DeviceId::new())
+			.starting(at(10))
+			.ending(at(11))
+			.with_text("the surprise party is on friday");
+		let episode = Record::new("memory.episode".parse().unwrap(), DeviceId(Uuid::nil()))
+			.starting(at(0))
+			.ending(at(60))
+			.with_text("talked about the surprise party")
+			.with("derived_from", "audio.transcript");
+		store
+			.insert_records(&[speech.clone(), episode.clone()])
+			.unwrap();
+		assert_eq!(store.forget(&[speech.id]).unwrap(), (1, 1));
+		assert_eq!(store.record(episode.id).unwrap(), None);
 	}
 
 	#[test]
