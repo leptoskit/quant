@@ -3,9 +3,9 @@
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
 use leptoskit_router::Route;
-use skribble_leptoskit::HighlightKind;
-use skribble_leptoskit::WiredDivider;
-use skribble_leptoskit::WiredHighlight;
+use leptoskit_skribble::HighlightKind;
+use leptoskit_skribble::WiredDivider;
+use leptoskit_skribble::WiredHighlight;
 
 use crate::components::Para;
 use crate::theme;

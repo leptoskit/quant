@@ -3,14 +3,14 @@
 
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
-use skribble_leptoskit::ButtonVariant;
-use skribble_leptoskit::FillStyle;
-use skribble_leptoskit::HighlightKind;
-use skribble_leptoskit::WiredBadge;
-use skribble_leptoskit::WiredButton;
-use skribble_leptoskit::WiredCard;
-use skribble_leptoskit::WiredHighlight;
-use skribble_leptoskit::WiredInput;
+use leptoskit_skribble::ButtonVariant;
+use leptoskit_skribble::FillStyle;
+use leptoskit_skribble::HighlightKind;
+use leptoskit_skribble::WiredBadge;
+use leptoskit_skribble::WiredButton;
+use leptoskit_skribble::WiredCard;
+use leptoskit_skribble::WiredHighlight;
+use leptoskit_skribble::WiredInput;
 
 use crate::components::Para;
 use crate::components::Section;

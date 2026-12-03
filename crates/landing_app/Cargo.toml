@@ -33,7 +33,7 @@ devtools = ["leptoskit/devtools"]
 landing_shared = { workspace = true }
 leptoskit = { workspace = true }
 leptoskit_router = { workspace = true }
-skribble_leptoskit = { workspace = true }
+leptoskit_skribble = { workspace = true }
 # The store the screens read through `crate::store`.
 reactive_graph = { workspace = true }
 reactive_stores = "0.5.0-rc0"

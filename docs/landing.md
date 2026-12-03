@@ -5,7 +5,7 @@ and has a plain-language privacy page. It shares the root Cargo workspace and
 `leptoskit.toml`, but has its own routes, public assets, server package and
 independent deployment. It has no database or vault credentials.
 
-The design is "a field notebook for your life": warm paper, confident ink, and skribble's yellow used only as a highlighter. Layout and type live in [`assets/landing/app.css`](assets/app.css); the ink (the highlight, the step circles, the arrows, the day page, the relay diagram) is drawn by [skribble](https://github.com/openbudgetfun/skribble)'s `skribble_leptoskit` and is vector, so there are no images. It follows `prefers-color-scheme` (chalk on charcoal in the dark) and has a toggle, and all motion stops under `prefers-reduced-motion`.
+The design is "a field notebook for your life": warm paper, confident ink, and skribble's yellow used only as a highlighter. Layout and type live in [`assets/landing/app.css`](assets/app.css); the ink (the highlight, the step circles, the arrows, the day page, the relay diagram) is drawn by `leptoskit_skribble`, built on [skribble](https://github.com/openbudgetfun/skribble)'s framework-free core, and is vector, so there are no images. It follows `prefers-color-scheme` (chalk on charcoal in the dark) and has a toggle, and all motion stops under `prefers-reduced-motion`.
 
 ## Layout
 

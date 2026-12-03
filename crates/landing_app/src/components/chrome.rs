@@ -2,8 +2,8 @@
 
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
-use skribble_leptoskit::HighlightKind;
-use skribble_leptoskit::WiredHighlight;
+use leptoskit_skribble::HighlightKind;
+use leptoskit_skribble::WiredHighlight;
 
 use crate::components::Lockup;
 use crate::components::restore_focus;
