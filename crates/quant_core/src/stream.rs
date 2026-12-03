@@ -512,6 +512,13 @@ pub fn builtin_streams() -> Vec<StreamSpec> {
 			)
 			.summarise_by(&["charging", "thermal"]),
 			StreamSpec::event(
+				"comms.call",
+				"A call noticed on a device: the app, when it started and ended, and whether its \
+				 audio was kept as an `audio.clip`.",
+			)
+			.summarise_by(&["app"])
+			.sensitive(&[Class::Others]),
+			StreamSpec::event(
 				"comms.notification",
 				"A notification shown on a device: app, title, and text.",
 			)
@@ -644,6 +651,7 @@ mod tests {
 			"audio.buffer",
 			"audio.ambient",
 			"audio.clip",
+			"comms.call",
 			"comms.notification",
 		] {
 			assert_eq!(classes(others), vec![Class::Others], "{others}");

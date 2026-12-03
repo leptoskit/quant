@@ -8,6 +8,7 @@ use jiff::tz::TimeZone;
 use quant_api::Audit;
 use quant_api::ClientView;
 use quant_api::Durations;
+use quant_api::History;
 use quant_api::Me;
 use quant_api::Overview;
 use quant_api::OwnerDeviceView;
@@ -355,6 +356,46 @@ pub fn records(records: &Records) {
 				"Not readable at record level with this grant: {}",
 				records.withheld.join(", ")
 			);
+		}
+	});
+}
+
+pub fn history(history: &History) {
+	with_stdout(|out, tz| {
+		for record in &history.records {
+			let text = record
+				.snippet
+				.as_deref()
+				.or(record.text.as_deref())
+				.unwrap_or_default();
+			let app = record
+				.data
+				.get("app")
+				.and_then(|v| v.as_str())
+				.unwrap_or_default();
+			let _ = writeln!(
+				out,
+				"{}  {}  {:<18} {:<12} {}",
+				record.id,
+				local(record.start, tz),
+				record.stream,
+				short(app, 12),
+				short(text, 70)
+			);
+		}
+		if history.records.is_empty() {
+			let _ = writeln!(out, "Nothing captured in this range.");
+		}
+		if history.truncated {
+			let _ = writeln!(out, "… more matched; narrow the range or raise --limit.");
+		}
+		if !history.counts.is_empty() {
+			let counts: Vec<String> = history
+				.counts
+				.iter()
+				.map(|tally| format!("{} {}", tally.count, tally.stream))
+				.collect();
+			let _ = writeln!(out, "In range: {}", counts.join(", "));
 		}
 	});
 }

@@ -56,7 +56,44 @@ value beside the four levels.
 
 See [Quant on watches and wearables](wearables.md) for dedicated Apple Watch,
 Wear OS / Samsung Galaxy Watch, Huawei Watch, and BLE strap documentation.
-Ambient microphone audio is not collected by the phone app yet.
+Ambient microphone audio and calls are not collected by the phone app; see
+[calls on a phone](#calls-on-a-phone).
+
+## Calls on a phone
+
+The phone app does not notice or record calls, and on a stock phone it could
+not keep their audio if it tried:
+
+- **Android** gives a call's audio to the call alone. While a phone or VoIP
+  call is active, another app's microphone gets no call audio unless it is an
+  accessibility service or a preinstalled app holding `CAPTURE_AUDIO_OUTPUT`
+  ([sharing audio input](https://developer.android.com/media/platform/sharing-audio-input)).
+  Capturing another app's playback only works for audio marked as media, games
+  or unknown, so a call app's voice stream is out of reach too
+  ([playback capture](https://developer.android.com/media/platform/av-capture)).
+- **iOS** tells an app only that a call started, connected or ended
+  ([`CXCallObserver`](https://developer.apple.com/documentation/callkit/cxcallobserver)),
+  and has no way for an app to record one. The Phone app can record and
+  transcribe a call itself on iOS 18.1 and later, saving both into Notes and
+  telling everyone on the call that it is being recorded
+  ([Apple](https://support.apple.com/en-us/121583)). Quant does not read Notes.
+
+To keep a call's audio and transcript in your vault, take the call on your
+Mac. Quant on the Mac notices calls in Zoom, FaceTime, Teams, Slack, WhatsApp,
+Meet in a browser and the other apps listed under
+[Capture](desktop.md#capture), and keeps both sides by default. An iPhone call
+can ring on the Mac and be answered there with
+[calls on other devices](https://support.apple.com/en-us/HT209456), and the
+desktop apps for WhatsApp, Signal, Telegram and FaceTime take the same calls as
+the phone.
+
+**Ask before you record.** Some places, such as California, need everyone on
+the call to agree, and others only need one person, which can be you
+([state survey](https://www.justia.com/50-state-surveys/recording-phone-calls-and-conversations/),
+[California](https://www.rcfp.org/reporters-recording-guide/california/)).
+Saying so at the start of the call, and leaving the recording out when someone
+objects, covers both. Switching off **Keep call audio and a transcript** in the
+Capture tab stops recording and still lists each call in History.
 
 ## Run it on an Android phone attached over USB
 

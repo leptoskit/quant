@@ -98,6 +98,10 @@ quant capture set --exclude-app com.apple.Notes --ocr accurate
 quant capture pause --minutes 30   # or `quant capture resume`
 ```
 
+Calls are noticed from which app holds the microphone (Zoom, FaceTime, Teams, Slack, WhatsApp, Meet in a browser and others, on macOS 14.2 or later). By default each call's stretch of the Rewind buffer, both sides mixed, is kept as a clip titled "Call on Zoom" and transcribed on the Mac, so an agent you approve can read the transcript. Any MCP agent with `audio:read` gets `quant_transcripts`, which lists calls (app, start, end and transcript, or why there is none), saved moments and speech in full, oldest first; add `comms:read` so it can name the app of a call it could not hear. Transcripts reach only agents you approved, for the range and purpose they ask with, and what an agent reads goes to the model provider it runs on. Recording laws differ: in many places, such as California and Germany, everyone on the call must agree first, so tell people you are recording. Turn call recording off in the window's **Capture** tab, or with `quant capture set` and the `calls` settings in `quant capture show`. The Capture tab also sets the listener, screenshot hours and the apps that are never captured. Phones do not let Quant record calls: Android keeps a call's audio from other apps and iOS has no recording API, so take a call on the Mac to keep it ([calls on a phone](docs/phone.md#calls-on-a-phone)).
+
+Everything captured shows up in the window's **History** tab (or `quant history`), where you can delete one item or a whole stretch of time: `quant forget <id>`, or `quant purge --stream '*' --from -1h --overlapping` for "the last hour, everywhere". See [the desktop app](docs/desktop.md#history).
+
 Screenshots leave out known password managers and detected private or incognito browser windows, and their window titles are not recorded; which app was in front, and for how long, still is. Review the exclusions with `quant capture show` before relying on them. Changing what is captured, or pausing it, needs your passphrase, so an agent cannot quietly turn capture off. Use `quant daemon --no-capture` to serve the vault without recording.
 
 The menu-bar app in [desktop app](docs/desktop.md) shows the same status, pauses and resumes, saves the last minutes of audio, and approves agents, without a terminal.
@@ -201,7 +205,7 @@ Agents reach claims through the `memory.profile` scope: `memory.profile:summary`
 quant approve K7QD-M2XA --scope memory.profile:read --scope health:summary --deny location
 ```
 
-The MCP server offers `quant_profile`, `quant_propose`, and `quant_context` (a budgeted packet of claims, recent memory, and matching records sized to one task) only to grants that can use them.
+The MCP server offers `quant_profile`, `quant_propose`, `quant_context` (a budgeted packet of claims, recent memory, and matching records sized to one task), and `quant_transcripts` (call, moment and speech transcripts in full) only to grants that can use them.
 
 ## Agents have to say who they are
 
@@ -255,7 +259,7 @@ A scope is `<target>:<permission>`. Targets are `*`, a family (`health`), or a s
 | `motion`   | `motion.accelerometer`, `motion.gyroscope`, `motion.orientation`, `motion.posture`, `motion.gait` |
 | `location` | `location.fix`, `location.visit`                                                            |
 | `device`   | `device.battery`, `device.state`, `device.power`: battery level, screen and lock transitions, charging, low-power and thermal state |
-| `comms`    | `comms.notification`                                                                        |
+| `comms`    | `comms.call`: a call noticed on a device, linked to its kept `audio.clip`; `comms.notification` |
 | `sensor`   | Anything from custom hardware: `sensor.<vendor>.<channel>`                                   |
 | `memory`   | `memory.note`, `memory.episode`, `memory.daily`, `memory.weekly`, `memory.profile`: what you or an agent wrote or derived, and claims about who you are |
 

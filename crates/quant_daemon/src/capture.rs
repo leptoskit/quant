@@ -148,7 +148,7 @@ fn restart(state: &Arc<State>, inner: &mut Inner) -> Result<(), StoreError> {
 		.vault
 		.store
 		.touch_device(device, &host_name(), std::env::consts::OS)?;
-	let sink: Arc<dyn quant_core::Sink> = Arc::clone(state) as Arc<dyn quant_core::Sink>;
+	let sink: Arc<dyn quant_core::Sink> = Arc::new(crate::calls::CaptureSink(Arc::clone(state)));
 	inner.handle = Some(quant_capture_macos::spawn(config, sink, device));
 	Ok(())
 }

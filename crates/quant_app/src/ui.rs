@@ -49,11 +49,23 @@ use quant_model::ScopeChoice;
 use quant_model::Snapshot;
 use quant_model::SourceRow;
 
+mod capture;
+mod history;
+
+pub use capture::CapturePanel;
+pub use capture::finish as finish_capture;
+pub use history::HistoryPanel;
+pub use history::finish as finish_history;
+
 /// The window's sections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
 	/// The daemon and its capture sources.
 	Status,
+	/// What this Mac captures, and what it never does.
+	Capture,
+	/// Everything captured, to find and delete.
+	History,
 	/// Saved moments.
 	Moments,
 	/// Pending pairings and live grants.
@@ -67,8 +79,10 @@ pub enum Tab {
 }
 
 impl Tab {
-	const ALL: [Tab; 6] = [
+	const ALL: [Tab; 8] = [
 		Tab::Status,
+		Tab::Capture,
+		Tab::History,
 		Tab::Moments,
 		Tab::Agents,
 		Tab::Questions,
@@ -79,7 +93,9 @@ impl Tab {
 	fn label(self) -> &'static str {
 		match self {
 			Tab::Status => "Status",
-			Tab::Moments => "Saved moments",
+			Tab::Capture => "Capture",
+			Tab::History => "History",
+			Tab::Moments => "Moments",
 			Tab::Agents => "Agents",
 			Tab::Devices => "Devices",
 			Tab::Questions => "Questions",
@@ -144,6 +160,10 @@ pub struct State {
 	pub touch_id: RwSignal<TouchIdAvailability>,
 	/// The phone-pairing card.
 	pub phone: RwSignal<PhonePanel>,
+	/// The History tab.
+	pub history: RwSignal<HistoryPanel>,
+	/// The Capture tab.
+	pub capture: RwSignal<CapturePanel>,
 	phone_generation: Arc<AtomicU64>,
 	send: Send,
 }
@@ -161,6 +181,8 @@ impl State {
 			problem: RwSignal::new(None),
 			touch_id: RwSignal::new(TouchIdAvailability::default()),
 			phone: RwSignal::new(PhonePanel::Closed),
+			history: RwSignal::new(HistoryPanel::default()),
+			capture: RwSignal::new(CapturePanel::default()),
 			phone_generation: Arc::new(AtomicU64::new(0)),
 			send,
 		}
@@ -202,14 +224,41 @@ impl State {
 	}
 }
 
-const MUTED: &str = "text-xs leading-relaxed text-stone-500 dark:text-stone-400";
-const CARD: &str = "gap-3 p-4 rounded-xl border border-stone-200 bg-[#fffdf7] \
-                    dark:border-stone-700 dark:bg-[#252520]";
-const CONTROL: &str = "px-3 py-2 rounded-lg bg-stone-100 text-stone-800 dark:bg-stone-700 \
-                       dark:text-stone-100 text-xs";
-const PRIMARY: &str = "px-3 py-2 rounded-lg bg-[#ffd43b] text-stone-900 text-xs font-semibold";
-const HEADING: &str = "text-sm font-semibold text-stone-900 dark:text-stone-100";
-const BODY: &str = "text-sm leading-relaxed text-stone-800 dark:text-stone-100";
+// Quant's night-and-lavender palette, the same as the phone's and the icon's,
+// with a light day version. Light colors come first, `dark:` the night ones.
+
+/// Secondary explanation.
+const MUTED: &str = "text-xs leading-relaxed text-[#6A6590] dark:text-[#A9A3D6]";
+/// The smallest label: a time, a count.
+const CAPTION: &str = "text-[11px] text-[#8A83C4]";
+/// A small heading over a group, such as an hour.
+const EYEBROW: &str = "pt-2 text-[11px] font-semibold text-[#8A83C4]";
+/// A bordered card.
+const CARD: &str = "gap-3 p-4 rounded-2xl border border-[#E9E6FB] bg-white dark:border-[#2A2560] \
+                    dark:bg-[#17143A]";
+/// An ordinary action.
+const CONTROL: &str = "px-3 py-2 rounded-lg bg-[#F1EFFC] text-[#2C2760] text-xs font-medium \
+                       dark:bg-[#221E4F] dark:text-[#E4E0FA]";
+/// The one main action in a card.
+const PRIMARY: &str = "px-3 py-2 rounded-lg bg-[#6B5BF5] text-white text-xs font-semibold";
+/// An action that deletes or stops something for good.
+const DANGER: &str = "px-3 py-2 rounded-lg bg-[#D93A5B] text-white text-xs font-semibold";
+/// A text-weight action that stays out of the way.
+const QUIET: &str = "px-2 py-1 rounded-md text-[#8A83C4] text-xs";
+/// A filter that is off.
+const CHIP: &str = "px-3 py-1.5 rounded-full border border-[#E9E6FB] text-[#4A4478] text-xs \
+                    dark:border-[#2A2560] dark:text-[#CFC8FF]";
+/// A filter that is on.
+const CHIP_ON: &str = "px-3 py-1.5 rounded-full border border-[#6B5BF5] bg-[#6B5BF5] text-white \
+                       text-xs font-semibold";
+/// A page title inside a tab.
+const TITLE: &str = "text-lg font-semibold text-[#1B1840] dark:text-[#F4F1FF]";
+/// A card's heading.
+const HEADING: &str = "text-sm font-semibold text-[#1B1840] dark:text-[#F4F1FF]";
+/// A paragraph.
+const BODY: &str = "text-sm leading-relaxed text-[#2C2760] dark:text-[#E4E0FA]";
+/// Why something failed.
+const PROBLEM: &str = "text-sm leading-relaxed text-[#C2334D] dark:text-[#FF8FA3]";
 
 /// The steps under the pairing QR code.
 const PHONE_SCAN: &str = "Open the camera on your phone and point it at this code.";
@@ -222,7 +271,7 @@ const PHONE_APPROVE: &str =
 #[component]
 pub fn Screen(state: State) -> Element {
 	View()
-		.class("flex-1 bg-[#fbf6ea] dark:bg-[#1b1a17]")
+		.class("flex-1 bg-[#F7F6FD] dark:bg-[#0E0C24]")
 		.child(header(&state))
 		.child(tabs(&state))
 		.child(
@@ -250,16 +299,16 @@ fn header(state: &State) -> Element {
 				.class("flex-row items-center justify-between gap-4")
 				.child(
 					Text("quant")
-						.class("text-3xl font-semibold text-stone-900 dark:text-stone-100"),
+						.class("text-3xl font-semibold text-[#1B1840] dark:text-[#F4F1FF]"),
 				)
 				.child(
 					Text("YOUR PRIVATE MEMORY")
-						.class("text-[10px] text-stone-500 dark:text-stone-400"),
+						.class("text-[10px] font-semibold text-[#6B5BF5] dark:text-[#9D90FF]"),
 				),
 		)
 		.child(
 			Text(move || snapshot.with(|s| s.headline.clone()))
-				.class("text-sm font-medium text-stone-700 dark:text-stone-200")
+				.class("text-sm font-medium text-[#2C2760] dark:text-[#E4E0FA]")
 				.test_id("headline"),
 		)
 		.child(Show(
@@ -283,14 +332,18 @@ fn tabs(state: &State) -> Element {
 		|open| *open,
 		move |open| {
 			View()
-				.class("flex-row gap-1 px-5 pb-4 border-b border-stone-200 dark:border-stone-700")
+				.class(
+					"flex-row flex-wrap gap-1 px-5 pb-4 border-b border-[#E9E6FB] \
+					 dark:border-[#2A2560]",
+				)
 				.children(Tab::ALL.into_iter().map(|each| {
 					Button(each.label())
+						// Eight tabs fit one row of the default window.
 						.class(if each == open {
-							"px-3 py-2 rounded-lg bg-[#ffd43b] text-stone-900 text-xs font-semibold"
+							"px-2 py-2 rounded-lg bg-[#6B5BF5] text-white text-xs font-semibold"
 						} else {
-							"px-3 py-2 rounded-lg bg-transparent text-stone-600 \
-							 dark:text-stone-300 text-xs"
+							"px-2 py-2 rounded-lg bg-transparent text-[#4A4478] \
+							 dark:text-[#CFC8FF] text-xs"
 						})
 						.test_id(format!("tab-{}", each.label()))
 						.on_press(move || tab.set(each))
@@ -301,7 +354,9 @@ fn tabs(state: &State) -> Element {
 
 fn body(state: &State) -> Element {
 	let tab = state.tab;
-	let (status, moments, agents, devices, questions, audit) = (
+	let (status, capture, history, moments, agents, devices, questions, audit) = (
+		state.clone(),
+		state.clone(),
 		state.clone(),
 		state.clone(),
 		state.clone(),
@@ -314,6 +369,14 @@ fn body(state: &State) -> Element {
 		.child(Show(
 			move || tab.get() == Tab::Status,
 			move || status_tab(&status),
+		))
+		.child(Show(
+			move || tab.get() == Tab::Capture,
+			move || capture::tab(&capture),
+		))
+		.child(Show(
+			move || tab.get() == Tab::History,
+			move || history::tab(&history),
 		))
 		.child(Show(
 			move || tab.get() == Tab::Moments,
@@ -417,13 +480,16 @@ fn overview(part: &StatusPart) -> Element {
 		.map(|(value, label)| {
 			View()
 				.class(
-					"flex-1 gap-2 p-4 rounded-xl border border-stone-200 bg-[#f4eedf] \
-					 dark:border-stone-700 dark:bg-[#28261f]",
+					"flex-1 gap-2 p-4 rounded-2xl border border-[#E9E6FB] bg-[#F1EFFC] \
+					 dark:border-[#2A2560] dark:bg-[#1E1A4A]",
 				)
 				.child(
-					Text(value).class("text-2xl font-semibold text-stone-900 dark:text-stone-100"),
+					Text(value).class("text-2xl font-semibold text-[#1B1840] dark:text-[#F4F1FF]"),
 				)
-				.child(Text(label).class("text-[9px] text-stone-500 dark:text-stone-400"))
+				.child(
+					Text(label)
+						.class("text-[9px] font-semibold text-[#6A6590] dark:text-[#A9A3D6]"),
+				)
 		}),
 	)
 }
@@ -526,7 +592,7 @@ fn phone_panel(panel: PhonePanel) -> Element {
 		}
 		PhonePanel::Unavailable(reason) => {
 			View()
-				.class("gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-950")
+				.class("gap-2 p-3 rounded-lg bg-[#FFF4DF] dark:bg-[#3D2E14]")
 				.child(Text(reason).class(BODY).test_id("phone-unavailable"))
 		}
 		PhonePanel::Ready(link) => phone_ready(&link),
@@ -609,7 +675,7 @@ fn sources_card(state: &State, sources: &[SourceRow], paused: bool) -> Element {
 			.class("flex-row items-center gap-2")
 			.child(
 				Text(&source.name)
-					.class("w-20 text-sm font-medium text-stone-900 dark:text-stone-100"),
+					.class("w-20 text-sm font-medium text-[#1B1840] dark:text-[#F4F1FF]"),
 			)
 			.child(
 				Text(if source.running && !paused {
@@ -618,14 +684,14 @@ fn sources_card(state: &State, sources: &[SourceRow], paused: bool) -> Element {
 					"○ Paused"
 				})
 				.class(if source.running && !paused {
-					"w-20 text-xs text-emerald-700 dark:text-emerald-400"
+					"w-20 text-xs font-medium text-[#1E8F6A] dark:text-[#5BE0B3]"
 				} else {
-					"w-20 text-xs text-amber-700 dark:text-amber-400"
+					"w-20 text-xs font-medium text-[#B7791F] dark:text-[#FFC46B]"
 				}),
 			)
 			.child(
 				Text(source.detail.clone().unwrap_or_default())
-					.class("flex-1 text-xs text-stone-500 dark:text-stone-400"),
+					.class("flex-1 text-xs text-[#6A6590] dark:text-[#A9A3D6]"),
 			);
 		if let Some(pane) = source.settings {
 			row = row.child(
@@ -1166,8 +1232,8 @@ fn questions_view(rows: &[QuestionRow]) -> Element {
 fn question_card(row: &QuestionRow) -> Element {
 	let status_class = match row.status.as_str() {
 		"answered" => "text-xs text-green-600",
-		"abandoned" => "text-xs text-stone-500",
-		_ => "text-xs text-amber-600",
+		"abandoned" => "text-xs text-[#8A83C4]",
+		_ => "text-xs text-[#B7791F] dark:text-[#FFC46B]",
 	};
 	let model = row
 		.model
@@ -1181,7 +1247,7 @@ fn question_card(row: &QuestionRow) -> Element {
 				.class("flex-row gap-2")
 				.child(
 					Text(&row.asker)
-						.class("flex-1 text-xs font-medium text-stone-700 dark:text-stone-200"),
+						.class("flex-1 text-xs font-medium text-[#2C2760] dark:text-[#E4E0FA]"),
 				)
 				.child(Text(&row.status).class(status_class)),
 		)
@@ -1229,7 +1295,7 @@ fn audit_view(chain_ok: Option<bool>, rows: &[AuditRow]) -> Element {
 		Some(false) => {
 			(
 				"✗ The audit log's hash chain is broken",
-				"text-sm text-red-600",
+				"text-sm text-[#C2334D] dark:text-[#FF8FA3]",
 			)
 		}
 		None => ("The audit log's hash chain wasn't checked", MUTED),
@@ -1253,7 +1319,7 @@ fn audit_view(chain_ok: Option<bool>, rows: &[AuditRow]) -> Element {
 						)
 						.child(
 							Text(&row.outcome).class(if row.outcome.starts_with("denied") {
-								"text-xs text-red-600"
+								"text-xs text-[#C2334D] dark:text-[#FF8FA3]"
 							} else {
 								"text-xs text-gray-500"
 							}),
@@ -1522,8 +1588,8 @@ fn owner_bar(state: &State) -> Element {
 	let (unlock, lock) = (state.clone(), state.clone());
 	View()
 		.class(
-			"gap-3 px-5 py-4 border-t border-stone-200 bg-[#fffdf7] dark:border-stone-700 \
-			 dark:bg-[#252520]",
+			"gap-3 px-5 py-4 border-t border-[#E9E6FB] bg-white dark:border-[#2A2560] \
+			 dark:bg-[#17143A]",
 		)
 		.child(Show(
 			move || snapshot.with(|s| s.owner.is_none()),
@@ -1644,6 +1710,14 @@ mod tests {
 	use super::*;
 
 	fn harness(snapshot: Snapshot) -> (WidgetTester, State, Arc<Mutex<Vec<Command>>>) {
+		harness_sized(snapshot, 900.0)
+	}
+
+	/// A window taller than the real one, so a test reaches every row.
+	fn harness_sized(
+		snapshot: Snapshot,
+		height: f32,
+	) -> (WidgetTester, State, Arc<Mutex<Vec<Command>>>) {
 		// The state's signals need a reactive owner. With Leptos's
 		// `sandboxed-arenas` feature on (the landing crates turn it on in
 		// a workspace build), a signal made outside one panics. The owner
@@ -1656,7 +1730,7 @@ mod tests {
 		let state = State::new(Arc::new(move |c| log.lock().unwrap().push(c)));
 		state.snapshot.set(snapshot);
 		let view = state.clone();
-		let tester = WidgetTester::new(move || Screen(view.clone()), 520.0, 900.0).unwrap();
+		let tester = WidgetTester::new(move || Screen(view.clone()), 520.0, height).unwrap();
 		(tester, state, sent)
 	}
 
@@ -1789,10 +1863,393 @@ mod tests {
 		assert_eq!(state.passphrase.get(), "");
 	}
 
+	fn history_view(query: quant_model::HistoryQuery) -> quant_model::HistoryView {
+		use quant_model::HistoryKind;
+		use quant_model::HistoryRow;
+		quant_model::HistoryView {
+			query,
+			day_label: "Today".into(),
+			rows: vec![
+				HistoryRow {
+					ids: vec!["rec-call".into()],
+					kind: HistoryKind::Call,
+					title: "Call on Zoom".into(),
+					time: "14:05".into(),
+					duration: Some("25 min".into()),
+					text: Some("we ship on friday".into()),
+					source: None,
+					hour: 14,
+					play: Some("rec-clip".into()),
+					badge: Some("Recorded".into()),
+				},
+				HistoryRow {
+					ids: vec!["rec-s1".into(), "rec-s2".into()],
+					kind: HistoryKind::Screen,
+					title: "Safari · 2 screenshots".into(),
+					time: "13:02 – 13:10".into(),
+					duration: None,
+					text: Some("Quarterly budget".into()),
+					source: None,
+					hour: 13,
+					play: None,
+					badge: None,
+				},
+			],
+			hours: (0..15).map(|h| if h >= 13 { 4 } else { 0 }).collect(),
+			truncated: false,
+			total: 1204,
+		}
+	}
+
+	fn answer(state: &State) {
+		let query = state.history.get_untracked().query;
+		finish_history(
+			state.history,
+			Reply {
+				ok: true,
+				error: None,
+				data: Some(ReplyData::History(history_view(query))),
+			},
+		);
+	}
+
+	#[test]
+	fn history_is_locked_until_the_owner_unlocks() {
+		let (mut tester, _, sent) = harness(ready());
+		tester.tap(&Finder::test_id("tab-History")).unwrap();
+		tester
+			.get_by_text(
+				"Your history is private, even from this window. Unlock to see what Quant \
+				 captured and delete any of it.",
+			)
+			.unwrap();
+		assert!(
+			sent.lock().unwrap().is_empty(),
+			"nothing is fetched while locked"
+		);
+	}
+
+	#[test]
+	fn history_lists_a_day_and_deletes_a_row_after_asking() {
+		let (mut tester, state, sent) = harness_sized(unlocked(), 1600.0);
+		tester.tap(&Finder::test_id("tab-History")).unwrap();
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[Command::History(quant_model::HistoryQuery::default())]
+		);
+		answer(&state);
+		tester.pump();
+		tester.get_by_text("Call on Zoom").unwrap();
+		tester.get_by_text("14:05 · 25 min").unwrap();
+		tester.get_by_text("1,204 items").unwrap();
+		tester.get_by_text("Safari · 2 screenshots").unwrap();
+
+		sent.lock().unwrap().clear();
+		tester.tap(&Finder::test_id("forget-rec-s1")).unwrap();
+		assert!(sent.lock().unwrap().is_empty(), "the first tap only asks");
+		tester.get_by_text("Delete all 2 for good?").unwrap();
+		tester
+			.tap(&Finder::test_id("forget-confirm-rec-s1"))
+			.unwrap();
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[Command::Forget {
+				ids: vec!["rec-s1".into(), "rec-s2".into()]
+			}]
+		);
+	}
+
+	#[test]
+	fn history_keep_cancels_a_delete() {
+		let (mut tester, state, sent) = harness(unlocked());
+		tester.tap(&Finder::test_id("tab-History")).unwrap();
+		answer(&state);
+		tester.pump();
+		sent.lock().unwrap().clear();
+		tester.tap(&Finder::test_id("forget-recent-15")).unwrap();
+		tester
+			.get_by_text("Delete everything from the last 15 minutes, on every device?")
+			.unwrap();
+		tester.tap(&Finder::test_id("history-recent-keep")).unwrap();
+		assert!(sent.lock().unwrap().is_empty());
+		tester.tap(&Finder::test_id("forget-recent-60")).unwrap();
+		tester
+			.tap(&Finder::test_id("history-recent-confirm"))
+			.unwrap();
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[Command::ForgetSpan(quant_model::Span::Recent {
+				minutes: 60
+			})]
+		);
+	}
+
+	#[test]
+	fn history_filters_hours_and_days() {
+		let (mut tester, state, sent) = harness(unlocked());
+		tester.tap(&Finder::test_id("tab-History")).unwrap();
+		answer(&state);
+		tester.pump();
+		sent.lock().unwrap().clear();
+
+		tester
+			.tap(&Finder::test_id("history-filter-Calls"))
+			.unwrap();
+		answer(&state);
+		tester.pump();
+		tester.tap(&Finder::test_id("history-hour-13")).unwrap();
+		answer(&state);
+		tester.pump();
+		tester.get_by_text("13:00 – 14:00").unwrap();
+		tester.tap(&Finder::test_id("history-delete-hour")).unwrap();
+		tester
+			.tap(&Finder::test_id("history-hour-confirm"))
+			.unwrap();
+		tester.tap(&Finder::test_id("history-older")).unwrap();
+		let sent = sent.lock().unwrap();
+		let calls = quant_model::HistoryQuery {
+			filter: quant_model::HistoryFilter::Calls,
+			..Default::default()
+		};
+		let hour = quant_model::HistoryQuery {
+			hour: Some(13),
+			..calls.clone()
+		};
+		assert_eq!(
+			sent.as_slice(),
+			[
+				Command::History(calls.clone()),
+				Command::History(hour),
+				Command::ForgetSpan(quant_model::Span::Day {
+					day: 0,
+					hour: Some(13)
+				}),
+				Command::History(quant_model::HistoryQuery { day: 1, ..calls }),
+			]
+		);
+	}
+
+	#[test]
+	fn locking_drops_the_history_from_memory() {
+		let (mut tester, state, _) = harness(unlocked());
+		tester.tap(&Finder::test_id("tab-History")).unwrap();
+		answer(&state);
+		tester.pump();
+		tester.get_by_text("Call on Zoom").unwrap();
+		state.snapshot.set(ready());
+		tester.pump();
+		assert!(tester.get_by_text("Call on Zoom").is_err());
+		assert_eq!(state.history.get_untracked(), HistoryPanel::default());
+	}
+
+	#[test]
+	fn history_plays_a_recorded_call() {
+		let (mut tester, state, sent) = harness(unlocked());
+		tester.tap(&Finder::test_id("tab-History")).unwrap();
+		answer(&state);
+		tester.pump();
+		tester.get_by_text("Recorded").unwrap();
+		sent.lock().unwrap().clear();
+		tester
+			.tap(&Finder::test_id("history-play-rec-call"))
+			.unwrap();
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[Command::Play {
+				id: "rec-clip".into()
+			}]
+		);
+	}
+
+	fn capture_settings() -> quant_model::CaptureSettings {
+		use quant_model::AppChoice;
+		quant_model::CaptureSettings {
+			rewind: true,
+			rewind_hours: 24,
+			rewind_mic: true,
+			rewind_system: true,
+			listener: false,
+			calls: true,
+			keep_calls: true,
+			call_browsers: true,
+			screen: true,
+			screen_every_secs: 10,
+			screen_hours: None,
+			skip_private: true,
+			excluded: vec![AppChoice {
+				id: "com.1password.*".into(),
+				name: "1Password".into(),
+			}],
+			recent: vec![AppChoice {
+				id: "com.apple.Notes".into(),
+				name: "Notes".into(),
+			}],
+		}
+	}
+
+	fn settle_capture(state: &State, settings: quant_model::CaptureSettings) {
+		finish_capture(
+			state.capture,
+			Reply {
+				ok: true,
+				error: None,
+				data: Some(ReplyData::Capture(settings)),
+			},
+		);
+	}
+
+	#[test]
+	fn capture_settings_need_the_owner() {
+		let (mut tester, _, sent) = harness(ready());
+		tester.tap(&Finder::test_id("tab-Capture")).unwrap();
+		tester
+			.get_by_text(
+				"Unlock to choose what Quant captures: the listener, calls, screenshots, and the \
+				 apps it never records.",
+			)
+			.unwrap();
+		assert!(sent.lock().unwrap().is_empty());
+	}
+
+	#[test]
+	fn capture_switches_send_one_change_each() {
+		use quant_model::CaptureChange;
+		let (mut tester, state, sent) = harness_sized(unlocked(), 2400.0);
+		tester.tap(&Finder::test_id("tab-Capture")).unwrap();
+		assert_eq!(sent.lock().unwrap().as_slice(), [Command::CaptureSettings]);
+		tester.get_by_text("Reading your settings…").unwrap();
+		settle_capture(&state, capture_settings());
+		tester.pump();
+		tester
+			.get_by_text("Keep call audio and a transcript")
+			.unwrap();
+		tester.get_by_text("Before you record a call").unwrap();
+		tester.get_by_text("1Password").unwrap();
+
+		sent.lock().unwrap().clear();
+		tester
+			.toggle(&Finder::test_id("capture-listener"), true)
+			.unwrap();
+		tester
+			.toggle(&Finder::test_id("capture-keep-calls"), false)
+			.unwrap();
+		tester.tap(&Finder::test_id("capture-every-30")).unwrap();
+		tester
+			.tap(&Finder::test_id("capture-exclude-com.apple.Notes"))
+			.unwrap();
+		tester
+			.tap(&Finder::test_id("capture-include-com.1password.*"))
+			.unwrap();
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[
+				Command::ChangeCapture(CaptureChange::Listener { on: true }),
+				Command::ChangeCapture(CaptureChange::KeepCalls { on: false }),
+				Command::ChangeCapture(CaptureChange::ScreenEvery { secs: 30 }),
+				Command::ChangeCapture(CaptureChange::Exclude {
+					app: "com.apple.Notes".into()
+				}),
+				Command::ChangeCapture(CaptureChange::Include {
+					app: "com.1password.*".into()
+				}),
+			]
+		);
+	}
+
+	#[test]
+	fn capture_hours_step_an_hour_at_a_time() {
+		use quant_model::CaptureChange;
+		use quant_model::ScreenHours;
+		let (mut tester, state, sent) = harness_sized(unlocked(), 2400.0);
+		tester.tap(&Finder::test_id("tab-Capture")).unwrap();
+		settle_capture(&state, capture_settings());
+		tester.pump();
+		sent.lock().unwrap().clear();
+		tester.tap(&Finder::test_id("capture-hours-set")).unwrap();
+		assert_eq!(
+			sent.lock().unwrap().last(),
+			Some(&Command::ChangeCapture(CaptureChange::ScreenHours {
+				hours: Some(ScreenHours::default())
+			}))
+		);
+		settle_capture(
+			&state,
+			quant_model::CaptureSettings {
+				screen_hours: Some(ScreenHours::default()),
+				..capture_settings()
+			},
+		);
+		tester.pump();
+		tester.get_by_text("09:00").unwrap();
+		tester.get_by_text("18:00").unwrap();
+		tester
+			.tap(&Finder::test_id("capture-from-earlier"))
+			.unwrap();
+		tester.tap(&Finder::test_id("capture-to-later")).unwrap();
+		tester.tap(&Finder::test_id("capture-weekdays")).unwrap();
+		let sent = sent.lock().unwrap();
+		assert_eq!(
+			&sent[sent.len() - 3..],
+			[
+				Command::ChangeCapture(CaptureChange::ScreenHours {
+					hours: Some(ScreenHours {
+						from: 8,
+						to: 18,
+						weekdays: true
+					})
+				}),
+				Command::ChangeCapture(CaptureChange::ScreenHours {
+					hours: Some(ScreenHours {
+						from: 9,
+						to: 19,
+						weekdays: true
+					})
+				}),
+				Command::ChangeCapture(CaptureChange::ScreenHours {
+					hours: Some(ScreenHours {
+						from: 9,
+						to: 18,
+						weekdays: false
+					})
+				}),
+			]
+		);
+	}
+
+	#[test]
+	fn capture_adds_an_app_by_id_and_clears_the_field() {
+		use quant_model::CaptureChange;
+		let (mut tester, state, sent) = harness_sized(unlocked(), 2400.0);
+		tester.tap(&Finder::test_id("tab-Capture")).unwrap();
+		settle_capture(&state, capture_settings());
+		tester.pump();
+		sent.lock().unwrap().clear();
+		tester.tap(&Finder::test_id("capture-add-app-go")).unwrap();
+		assert!(
+			sent.lock().unwrap().is_empty(),
+			"nothing typed, nothing sent"
+		);
+		tester
+			.enter_text(&Finder::test_id("capture-add-app"), "com.apple.MobileSMS")
+			.unwrap();
+		tester.tap(&Finder::test_id("capture-add-app-go")).unwrap();
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[Command::ChangeCapture(CaptureChange::Exclude {
+				app: "com.apple.MobileSMS".into()
+			})]
+		);
+		assert_eq!(state.capture.get_untracked().typed, "");
+		// Locking forgets the settings and what was typed.
+		state.snapshot.set(ready());
+		tester.pump();
+		assert_eq!(state.capture.get_untracked(), CapturePanel::default());
+	}
+
 	#[test]
 	fn moments_save_play_and_rename() {
 		let (mut tester, _, sent) = harness(ready());
-		tester.tap(&Finder::test_id("tab-Saved moments")).unwrap();
+		tester.tap(&Finder::test_id("tab-Moments")).unwrap();
 		tester.get_by_text("we agreed on Tuesday").unwrap();
 		tester.tap(&Finder::test_id("save-15")).unwrap();
 		tester.tap(&Finder::test_id("play-m1")).unwrap();

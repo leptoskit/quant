@@ -177,6 +177,11 @@ impl Service {
 			Command::TouchIdOff => Job::TouchIdOff,
 			Command::RevokeDevice { device } => Job::RevokeDevice(device),
 			Command::PhoneLink => Job::PhoneLink,
+			Command::History(query) => Job::History(query),
+			Command::Forget { ids } => Job::Forget(ids),
+			Command::ForgetSpan(span) => Job::ForgetSpan(span),
+			Command::CaptureSettings => Job::CaptureSettings,
+			Command::ChangeCapture(change) => Job::ChangeCapture(change),
 		})
 	}
 

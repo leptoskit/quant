@@ -36,6 +36,7 @@ objc2-avf-audio = { workspace = true, features = [
 	"AVAudioSettings",
 	"AVAudioTypes",
 ] }
+objc2-core-audio = { workspace = true, features = ["AudioHardware"] }
 objc2-core-audio-types = { workspace = true }
 objc2-core-foundation = { workspace = true }
 objc2-core-graphics = { workspace = true }

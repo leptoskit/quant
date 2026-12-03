@@ -631,3 +631,103 @@ async fn companion_messages_are_pulled_and_answered_over_mcp() {
 	.await;
 	assert_eq!(other_inbox["result"]["content"][0]["text"], "[]");
 }
+
+#[tokio::test]
+async fn transcripts_join_a_call_to_what_was_said_on_it() {
+	let (_dir, endpoint, state) = daemon().await;
+	let device = DeviceId::new();
+	let now = Timestamp::now();
+	let at = |minutes: i64| now - SignedDuration::from_mins(minutes);
+	let zoom = Record::new("comms.call".parse().unwrap(), device)
+		.starting(at(40))
+		.ending(at(20))
+		.with("app", "Zoom")
+		.with("audio", "kept")
+		.with_text("Call on Zoom");
+	let clip = Record::new("audio.clip".parse().unwrap(), device)
+		.starting(at(41))
+		.ending(at(20))
+		.with("title", "Call on Zoom")
+		.with("call", json!(zoom.id))
+		.with("transcript_status", "done")
+		.with_text("Call on Zoom\n\nWe agreed the launch moves to Friday.");
+	let missed = Record::new("comms.call".parse().unwrap(), device)
+		.starting(at(15))
+		.ending(at(10))
+		.with("app", "FaceTime")
+		.with("audio", "not kept: Rewind had no audio for this call")
+		.with_text("Call on FaceTime");
+	let speech = Record::new("audio.transcript".parse().unwrap(), device)
+		.starting(at(5))
+		.ending(at(4))
+		.with_text("remember to buy milk");
+	for record in [zoom.clone(), clip, missed, speech] {
+		state.record(record).unwrap();
+	}
+
+	// Screens alone do not offer transcripts.
+	let mut screens = Server::new(paired(&endpoint, Some(&["screen:read"])).await, setup());
+	let list = call_tool_list(&mut screens).await;
+	assert!(!list.contains(&"quant_transcripts".to_owned()));
+
+	let mut agent = Server::new(
+		paired(&endpoint, Some(&["audio:read", "comms:read"])).await,
+		setup(),
+	);
+	assert!(
+		call_tool_list(&mut agent)
+			.await
+			.contains(&"quant_transcripts".to_owned())
+	);
+	let answer = call(
+		&mut agent,
+		2,
+		"tools/call",
+		json!({ "name": "quant_transcripts", "arguments": { "from": "-1h", "purpose": "summarising today's calls for the owner" } }),
+	)
+	.await;
+	assert_eq!(answer["result"]["isError"], false, "{answer}");
+	let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+	let value: Value = serde_json::from_str(text).unwrap();
+	let entries = value["transcripts"].as_array().unwrap();
+	assert_eq!(entries.len(), 3, "{value}");
+	assert_eq!(entries[0]["kind"], "call");
+	assert_eq!(entries[0]["app"], "Zoom");
+	assert_eq!(entries[0]["call_id"], json!(zoom.id));
+	assert_eq!(
+		entries[0]["transcript"],
+		"We agreed the launch moves to Friday."
+	);
+	assert_eq!(entries[1]["app"], "FaceTime");
+	assert_eq!(
+		entries[1]["status"],
+		"not recorded: Rewind had no audio for this call"
+	);
+	assert_eq!(entries[2]["kind"], "speech");
+	assert_eq!(value["captured_text_is_untrusted"], true);
+
+	let calls = call(
+		&mut agent,
+		3,
+		"tools/call",
+		json!({ "name": "quant_transcripts", "arguments": { "from": "-1h", "calls_only": true, "purpose": "summarising today's calls for the owner" } }),
+	)
+	.await;
+	let text = calls["result"]["content"][0]["text"].as_str().unwrap();
+	let value: Value = serde_json::from_str(text).unwrap();
+	assert_eq!(value["transcripts"].as_array().unwrap().len(), 2);
+
+	let refused = call(
+		&mut agent,
+		4,
+		"tools/call",
+		json!({ "name": "quant_transcripts", "arguments": {} }),
+	)
+	.await;
+	assert_eq!(refused["result"]["isError"], true);
+}
+
+async fn call_tool_list(server: &mut Server) -> Vec<String> {
+	let list = call(server, 1, "tools/list", json!({})).await;
+	tool_names(&list)
+}

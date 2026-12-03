@@ -21,7 +21,7 @@ settings.
 QUANT_SNAPSHOT="$PWD/test-results/ui-review/desktop" \
 QUANT_SNAPSHOT_APPEARANCE=light \
 QUANT_SNAPSHOT_DELAY=1 \
-QUANT_SNAPSHOT_STEPS='capture:overview;press:Saved moments;capture:moments;press:Agents;capture:agents;press:Audit;capture:audit' \
+QUANT_SNAPSHOT_STEPS='capture:overview;press:History;capture:history;press:Moments;capture:moments;press:Agents;capture:agents;press:Audit;capture:audit' \
 .leptoskit/macos/App.app/Contents/MacOS/App
 ```
 

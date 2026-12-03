@@ -23,6 +23,7 @@ mod daemon;
 	)
 )]
 mod desktop;
+mod history;
 mod playback;
 #[cfg_attr(
 	not(target_os = "macos"),
@@ -35,6 +36,7 @@ mod playback;
 )]
 mod resident;
 mod service;
+mod settings;
 #[cfg_attr(
 	not(target_os = "macos"),
 	allow(

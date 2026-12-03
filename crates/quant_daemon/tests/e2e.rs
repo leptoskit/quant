@@ -16,6 +16,8 @@ use quant_api::ClientKind;
 use quant_api::ClientStatus;
 use quant_api::DurationsRequest;
 use quant_api::EnrolDeviceRequest;
+use quant_api::ForgetRequest;
+use quant_api::HistoryRequest;
 use quant_api::IngestRecords;
 use quant_api::IngestSeries;
 use quant_api::OverviewRequest;
@@ -634,6 +636,89 @@ async fn revoking_cuts_access_and_everything_is_audited() {
 }
 
 #[tokio::test]
+async fn owner_reviews_history_unredacted_and_forgets_items() {
+	let h = start().await;
+	seed(&h.state);
+	let owner = h.owner().await;
+	let now = Timestamp::now();
+	let history = owner
+		.history(&HistoryRequest {
+			from: Some(now - SignedDuration::from_hours(2)),
+			to: Some(now),
+			bucket_seconds: Some(3600),
+			..Default::default()
+		})
+		.await
+		.unwrap();
+	assert_eq!(history.records.len(), 3);
+	assert_eq!(history.buckets.iter().sum::<u64>(), 3);
+	let frame = history
+		.records
+		.iter()
+		.find(|r| r.stream.as_str() == "screen.frame")
+		.unwrap();
+	assert!(
+		frame.text.as_deref().unwrap().contains("sk-ant-api03"),
+		"the owner sees their own text unredacted"
+	);
+	assert!(frame.media.is_some());
+	assert!(
+		history
+			.counts
+			.iter()
+			.any(|tally| tally.stream == "health.heart_rate")
+	);
+
+	let found = owner
+		.history(&HistoryRequest {
+			from: Some(now - SignedDuration::from_hours(2)),
+			search: Some("quarterly".into()),
+			..Default::default()
+		})
+		.await
+		.unwrap();
+	assert_eq!(found.records.len(), 1);
+
+	let forgotten = owner
+		.forget(&ForgetRequest {
+			ids: vec![frame.id],
+		})
+		.await
+		.unwrap();
+	assert_eq!(forgotten.records, 1);
+	assert_eq!(forgotten.media, 1);
+	let after = owner
+		.history(&HistoryRequest {
+			from: Some(now - SignedDuration::from_hours(2)),
+			..Default::default()
+		})
+		.await
+		.unwrap();
+	assert_eq!(after.records.len(), 2);
+
+	// A span delete takes the focus span that began before it, too.
+	let purged = owner
+		.purge(&PurgeRequest {
+			streams: vec!["*".into()],
+			from: now - SignedDuration::from_mins(40),
+			to: now,
+			overlapping: true,
+		})
+		.await
+		.unwrap();
+	assert_eq!(purged.records, 2);
+	assert!(purged.series >= 1);
+	let left = owner
+		.history(&HistoryRequest {
+			from: Some(now - SignedDuration::from_hours(2)),
+			..Default::default()
+		})
+		.await
+		.unwrap();
+	assert!(left.records.is_empty());
+}
+
+#[tokio::test]
 async fn owner_can_purge() {
 	let h = start().await;
 	seed(&h.state);
@@ -644,6 +729,7 @@ async fn owner_can_purge() {
 			streams: vec!["screen".into()],
 			from: now - SignedDuration::from_hours(2),
 			to: now,
+			overlapping: false,
 		})
 		.await
 		.unwrap();
@@ -2208,4 +2294,91 @@ async fn media_responses_send_immutable_etag_and_304_not_modified() {
 		"unexpected revoked head: {head_denied}"
 	);
 	server.abort();
+}
+
+fn call_record(device: DeviceId, from: Timestamp, to: Timestamp) -> Record {
+	Record::new("comms.call".parse().unwrap(), device)
+		.starting(from)
+		.ending(to)
+		.with("app", "Zoom")
+		.with("bundle_id", "us.zoom.xos")
+		.with("keep_audio", true)
+		.with("lead_in_secs", 5)
+		.with_text("Call on Zoom")
+}
+
+#[tokio::test]
+async fn a_call_with_no_rewind_audio_says_why_nothing_was_kept() {
+	let h = start().await;
+	let now = Timestamp::now();
+	let call = call_record(
+		DeviceId::new(),
+		now - SignedDuration::from_mins(20),
+		now - SignedDuration::from_mins(10),
+	);
+	// Arriving through the capture sink stores the call and keeps its audio
+	// in the background.
+	let sink = quant_daemon::calls::CaptureSink(Arc::clone(&h.state));
+	sink.record(call.clone()).unwrap();
+	let mut noted = None;
+	for _ in 0..100 {
+		let stored = h.state.vault.store.record(call.id).unwrap().unwrap();
+		if let Some(audio) = stored.data.get("audio") {
+			noted = Some(audio.clone());
+			break;
+		}
+		tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+	}
+	assert_eq!(
+		noted
+			.and_then(|audio| audio.as_str().map(str::to_owned))
+			.as_deref(),
+		Some("not kept: Rewind had no audio for this call")
+	);
+	let audit = h
+		.owner()
+		.await
+		.audit(&quant_api::AuditRequest::default())
+		.await
+		.unwrap();
+	assert!(
+		audit
+			.entries
+			.iter()
+			.any(|entry| entry.action == "call.keep")
+	);
+}
+
+#[tokio::test]
+#[cfg(target_os = "macos")]
+async fn a_finished_call_keeps_its_rewind_audio_as_a_clip() {
+	let h = start().await;
+	let buffer_from = seed_buffer(&h.state);
+	let call = call_record(
+		DeviceId::new(),
+		buffer_from + SignedDuration::from_secs(30),
+		buffer_from + SignedDuration::from_secs(150),
+	);
+	h.state.record(call.clone()).unwrap();
+	quant_daemon::calls::keep(&h.state, &call);
+	let stored = h.state.vault.store.record(call.id).unwrap().unwrap();
+	assert_eq!(stored.data["audio"], "kept");
+	let clip_id: quant_core::RecordId =
+		serde_json::from_value(stored.data["clip"].clone()).unwrap();
+	let clip = h.state.vault.store.record(clip_id).unwrap().unwrap();
+	assert_eq!(clip.data["title"], "Call on Zoom");
+	assert_eq!(clip.data["call"], serde_json::json!(call.id));
+	assert!(clip.media.is_some());
+	// The lead-in reaches back before the call was noticed.
+	assert!(clip.start < call.start);
+
+	// Forgetting the call from the history forgets the clip too.
+	let forgot = h
+		.owner()
+		.await
+		.forget(&ForgetRequest { ids: vec![call.id] })
+		.await
+		.unwrap();
+	assert!(forgot.records >= 2);
+	assert!(h.state.vault.store.record(clip_id).unwrap().is_none());
 }

@@ -33,6 +33,19 @@ pub struct Piece {
 	pub take_frames: u64,
 }
 
+/// A buffer chunk placed on a saved clip's timeline.
+#[derive(Clone, Debug)]
+pub struct Placed {
+	/// The chunk's `.m4a` bytes.
+	pub bytes: Vec<u8>,
+	/// Where its first used frame lands, in frames from the clip's start.
+	pub at: u64,
+	/// Frames to skip at the start of the chunk.
+	pub skip_frames: u64,
+	/// Frames to use after the skip.
+	pub take_frames: u64,
+}
+
 #[cfg(target_os = "macos")]
 mod apple {
 	use std::slice;
@@ -409,10 +422,164 @@ pub fn join(pieces: &[Piece], sample_rate: u32, bitrate: u32) -> Result<AacFile,
 	writer.finish()
 }
 
+/// Mix chunks recorded side by side, such as the microphone and what the
+/// Mac played during a call, into one file on a shared timeline.
+///
+/// Stretches no chunk covers (a pause, the Mac asleep) are left out rather
+/// than kept as silence; gaps under half a second stay, so the tracks keep
+/// their timing.
+pub fn mix(pieces: &[Placed], sample_rate: u32, bitrate: u32) -> Result<AacFile, String> {
+	if pieces.iter().all(|piece| piece.take_frames == 0) {
+		return Err("nothing to join".to_owned());
+	}
+	let mut writer = AacWriter::new(sample_rate, bitrate)?;
+	mix_into(pieces, sample_rate, &decode, &mut |samples| {
+		writer.write(samples)
+	})?;
+	writer.finish()
+}
+
+type Decode<'a> = &'a dyn Fn(&[u8], u64, u64) -> Result<(Vec<f32>, u32), String>;
+
+/// How much of the timeline is mixed at once: five minutes keeps memory to
+/// about 20 MB at 16 kHz while decoding most chunks only once.
+const MIX_WINDOW_SECS: u64 = 300;
+
+/// [`mix`], with the decoder and the output passed in. Returns the frames
+/// written.
+fn mix_into(
+	pieces: &[Placed],
+	sample_rate: u32,
+	decode: Decode<'_>,
+	write: &mut dyn FnMut(&[f32]) -> Result<(), String>,
+) -> Result<u64, String> {
+	let rate = u64::from(sample_rate.max(1));
+	let window = MIX_WINDOW_SECS * rate;
+	let joinable_gap = rate / 2;
+	let mut spans: Vec<(u64, u64)> = pieces
+		.iter()
+		.filter(|piece| piece.take_frames > 0)
+		.map(|piece| (piece.at, piece.at.saturating_add(piece.take_frames)))
+		.collect();
+	spans.sort_unstable();
+	let mut merged: Vec<(u64, u64)> = Vec::with_capacity(spans.len());
+	for (start, end) in spans {
+		match merged.last_mut() {
+			Some(last) if start <= last.1.saturating_add(joinable_gap) => last.1 = last.1.max(end),
+			_ => merged.push((start, end)),
+		}
+	}
+	let mut written = 0;
+	for (span_start, span_end) in merged {
+		let mut from = span_start;
+		while from < span_end {
+			let to = from.saturating_add(window).min(span_end);
+			let mut buffer = vec![0.0_f32; usize::try_from(to - from).map_err(|e| e.to_string())?];
+			for piece in pieces {
+				let piece_end = piece.at.saturating_add(piece.take_frames);
+				let start = piece.at.max(from);
+				let end = piece_end.min(to);
+				if start >= end {
+					continue;
+				}
+				let (mut samples, file_rate) = decode(
+					&piece.bytes,
+					piece.skip_frames + (start - piece.at),
+					end - start,
+				)?;
+				if file_rate != sample_rate && file_rate > 0 && !samples.is_empty() {
+					// A chunk encoded before the sample rate changed.
+					let mut resampler =
+						crate::resample::Resampler::with_rates(file_rate, sample_rate);
+					let mut converted = Vec::with_capacity(samples.len());
+					resampler.process_f32(&samples, &mut converted);
+					samples = converted;
+				}
+				let offset = usize::try_from(start - from).map_err(|e| e.to_string())?;
+				for (slot, sample) in buffer[offset..].iter_mut().zip(samples) {
+					*slot += sample;
+				}
+			}
+			for sample in &mut buffer {
+				*sample = sample.clamp(-1.0, 1.0);
+			}
+			write(&buffer)?;
+			written += to - from;
+			from = to;
+		}
+	}
+	Ok(written)
+}
+
 #[cfg(test)]
 mod tests {
 	#[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
 	use super::*;
+
+	/// A fake chunk: every frame holds `level`, for `frames` frames.
+	fn fake(level: f32, frames: u64) -> Vec<u8> {
+		let mut bytes = level.to_le_bytes().to_vec();
+		bytes.extend_from_slice(&frames.to_le_bytes());
+		bytes
+	}
+
+	#[allow(clippy::unnecessary_wraps, reason = "it stands in for `decode`")]
+	fn fake_decode(bytes: &[u8], skip: u64, take: u64) -> Result<(Vec<f32>, u32), String> {
+		let level = f32::from_le_bytes(bytes[..4].try_into().unwrap());
+		let frames = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
+		let count = frames.saturating_sub(skip).min(take);
+		Ok((vec![level; usize::try_from(count).unwrap()], 100))
+	}
+
+	fn placed(level: f32, at: u64, skip: u64, take: u64) -> Placed {
+		Placed {
+			bytes: fake(level, skip + take),
+			at,
+			skip_frames: skip,
+			take_frames: take,
+		}
+	}
+
+	fn mixed(pieces: &[Placed]) -> Vec<f32> {
+		let mut out = Vec::new();
+		let written = mix_into(pieces, 100, &fake_decode, &mut |samples| {
+			out.extend_from_slice(samples);
+			Ok(())
+		})
+		.unwrap();
+		assert_eq!(written, out.len() as u64);
+		out
+	}
+
+	#[test]
+	fn both_sides_of_a_call_play_together() {
+		// The microphone (me) and the system audio (them) cover the same
+		// minute, a little out of step.
+		let out = mixed(&[placed(0.25, 0, 0, 6000), placed(0.5, 30, 0, 6000)]);
+		assert_eq!(out.len(), 6030);
+		assert!((out[10] - 0.25).abs() < 1e-6);
+		assert!((out[100] - 0.75).abs() < 1e-6);
+		assert!((out[6020] - 0.5).abs() < 1e-6);
+	}
+
+	#[test]
+	fn long_gaps_are_dropped_and_short_ones_kept() {
+		let out = mixed(&[placed(0.25, 0, 0, 100), placed(0.25, 1000, 0, 100)]);
+		assert_eq!(out.len(), 200);
+		let out = mixed(&[placed(0.25, 0, 0, 100), placed(0.25, 120, 0, 80)]);
+		assert_eq!(out.len(), 200);
+		assert!(out[110].abs() < 1e-6 && (out[150] - 0.25).abs() < 1e-6);
+	}
+
+	#[test]
+	fn loud_overlaps_are_clamped_and_long_spans_mixed_in_windows() {
+		let out = mixed(&[placed(0.75, 0, 0, 70_000), placed(0.75, 0, 0, 70_000)]);
+		assert_eq!(out.len(), 70_000);
+		assert!(out.iter().all(|sample| (*sample - 1.0).abs() < 1e-6));
+		// Skips carry across window edges.
+		let out = mixed(&[placed(0.25, 0, 500, 40_000)]);
+		assert_eq!(out.len(), 40_000);
+	}
 
 	/// A second of speech-ish audio: a tone that fades in and out.
 	#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

@@ -14,7 +14,29 @@ The menu-bar menu:
 - **Pause for 30 minutes**, **1 hour**, or **until resumed**; or **Resume**.
 - **Open Quant…** and **Quit Quant**.
 
-The window has five sections: **Status** (the daemon's version, each capture source, and the "Open Quant at login" switch), **Saved moments** (play and rename), **Agents** (approve a pending pairing with the scopes and lookback you choose, deny it, or revoke a grant), **Devices** (set up Touch ID and manage the owner devices that can unlock), and **Audit** (the last 50 entries and whether the hash chain verifies).
+The window has eight sections: **Status** (the daemon's version, each capture source, and the "Open Quant at login" switch), **Capture** (what this Mac records, and what it never does), **History** (everything captured, a day at a time, and deleting any of it), **Moments** (play and rename saved moments), **Agents** (approve a pending pairing with the scopes and lookback you choose, deny it, or revoke a grant), **Questions** (what agents asked and answered), **Devices** (set up Touch ID and manage the owner devices that can unlock), and **Audit** (the last 50 entries and whether the hash chain verifies).
+
+### Capture
+
+The Capture tab says what this Mac records, in plain words, with a switch for each part. It needs an owner session, like every change to capture, and each switch saves straight to the daemon; the tab redraws from what the daemon stored, so it never shows a setting Quant is not using.
+
+- **Pause** for 15 minutes, an hour, or until you resume, from the top of the tab.
+- **Listening.** **Rewind** keeps the last 24 hours of sound (choose the microphone, what the Mac plays, or both). The **Listener** transcribes speech near the Mac as it happens. A note beside them says that people nearby are recorded too.
+- **Calls.** **Notice calls** watches which app holds the microphone (Zoom, FaceTime and calls relayed from an iPhone, Teams, Slack, WhatsApp, Discord, Webex, Telegram, Signal and others, plus Meet or Zoom in a browser when **Calls in a browser** is on). It reads only Core Audio's list of processes that are recording, never audio, and needs macOS 14.2 or later. Each call becomes a `comms.call` record. With **Keep call audio and a transcript** on (the default), the call's stretch of the Rewind buffer, from 5 seconds before it was noticed to 2 seconds after it ended, is saved as an `audio.clip` titled "Call on Zoom" and transcribed on the Mac. The microphone and what the Mac played are mixed into one file, so both sides are heard. Calls under 20 seconds are ignored. If Rewind is off or paused, the call is still listed, marked **Not recorded** with the reason. A note beside the switches covers consent: in many places everyone on a call must agree before it is recorded.
+- **Screenshots.** On or off, how often (every 5, 10 or 30 seconds, or every minute, when the screen changed), and when: any time, or set hours with an optional weekdays-only switch. Outside those hours the screen source reports "paused: outside screenshot hours".
+- **Never captured.** Skip private browsing windows; the apps that are never captured (password managers from the start), each with **Capture again**; apps used in the last week, to exclude with one tap; and a field to exclude any app by bundle id.
+
+The same settings are JSON under `quant capture show` (`calls`, and `screen.schedule` with `from_hour`, `to_hour` and `days`, 1 for Monday).
+
+### History
+
+History shows what Quant captured on every device, newest first: speech and its transcript, calls (with their transcript, a **Recorded** or **Not recorded** badge, and **Play** when the audio was kept), saved moments, screenshots (a run of screenshots of one app folds into one row), which apps were in front, where the phone was, and readings. It needs an owner session, because it is unredacted, and locking the window drops it from memory.
+
+- **Find.** Step through the days with the arrows (up to 60 days back), tap an hour in the strip to narrow to it, filter by kind, or search what was said, typed or on screen.
+- **Delete one item.** Each row has **Delete**; the first tap asks, the second deletes. Deleting speech, a call, or a moment also deletes the Rewind audio under it, and any summary that quoted it. Deleting a call deletes the audio and transcript kept from it.
+- **Delete a span.** **Forget the last 15 minutes**, **hour**, or **24 hours**, or select an hour and **Delete this hour**. A span delete takes everything that overlaps it on every device, including the Rewind buffer, input counts, and series readings, so nothing captured then survives at its edges.
+
+The same is available from a terminal: `quant history --from -2h` lists items with their ids, `quant forget <id>…` deletes them, and `quant purge --stream '*' --from <start> --to <end> --overlapping` deletes a span. Deletes are audited (`forget` and `purge`), and SQLite's `secure_delete` overwrites the deleted rows.
 
 ## Security
 

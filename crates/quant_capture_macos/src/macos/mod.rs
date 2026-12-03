@@ -2,6 +2,7 @@
 
 mod apps;
 mod audio;
+mod calls;
 mod image;
 mod input;
 mod mic;
@@ -111,6 +112,7 @@ pub(crate) fn spawn(
 		input,
 		audio,
 		rewind,
+		calls,
 	} = config;
 	let apps_exclusions = exclusions.clone();
 	start(
@@ -137,6 +139,11 @@ pub(crate) fn spawn(
 		"rewind",
 		rewind.enabled,
 		Box::new(move |cx| rewind::run(cx, &rewind)),
+	);
+	start(
+		"calls",
+		calls.enabled,
+		Box::new(move |cx| calls::run(cx, &calls)),
 	);
 	threads
 }

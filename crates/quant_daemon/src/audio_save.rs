@@ -207,6 +207,18 @@ pub async fn rename(AxumState(state): Shared, request: Signed<RenameClip>) -> Ap
 }
 
 fn save_blocking(state: &Arc<State>, body: &SaveAudio) -> ApiResult<SavedClip> {
+	save_range(state, body, &[])
+}
+
+/// Join the buffer chunks under `body`'s range into a kept, transcribed
+/// `audio.clip`, with `extra` fields in its data (a call keeps its own id
+/// there). Overlapping tracks, the microphone and what the Mac played, are
+/// mixed into one.
+pub(crate) fn save_range(
+	state: &Arc<State>,
+	body: &SaveAudio,
+	extra: &[(&str, serde_json::Value)],
+) -> ApiResult<SavedClip> {
 	let now = Timestamp::now();
 	if body.to <= body.from {
 		return Err(Error::Invalid("the range ends before it starts".into()));
@@ -242,30 +254,33 @@ fn save_blocking(state: &Arc<State>, body: &SaveAudio) -> ApiResult<SavedClip> {
 		.map(|config| config.rewind)
 		.unwrap_or_default();
 	let rate = u64::from(rewind.sample_rate.max(8000));
-	// Frames of a chunk the asked-for range overlaps with.
-	let overlap = |chunk: &Record| -> (u64, u64) {
-		let end = chunk.end.unwrap_or(chunk.start);
-		let millis = |from: Timestamp, to: Timestamp| {
-			i64::try_from(to.duration_since(from).as_micros()).unwrap_or(i64::MAX)
-		};
-		let frames = |span_ms: i64| span_ms.unsigned_abs() * rate / 1_000_000;
-		let skip = frames(millis(chunk.start, body.from.max(chunk.start)));
-		let total = frames(millis(chunk.start, end));
-		let tail = frames(millis(body.to.min(end), end));
-		(skip, total.saturating_sub(skip).saturating_sub(tail))
+	let clip_from = chunks
+		.iter()
+		.map(|chunk| chunk.start.max(body.from))
+		.min()
+		.unwrap_or(body.from);
+	let frames = |from: Timestamp, to: Timestamp| {
+		let micros = i64::try_from(to.duration_since(from).as_micros()).unwrap_or(i64::MAX);
+		micros.unsigned_abs() * rate / 1_000_000
 	};
 	let mut pieces = Vec::with_capacity(chunks.len());
 	for chunk in &chunks {
-		let (skip_frames, take_frames) = overlap(chunk);
+		let end = chunk.end.unwrap_or(chunk.start);
+		let used_from = body.from.max(chunk.start);
+		let used_to = body.to.min(end);
+		if used_to <= used_from {
+			continue;
+		}
 		let media = chunk.media.as_ref().expect("filtered on media");
-		pieces.push(quant_capture_macos::Piece {
+		pieces.push(quant_capture_macos::Placed {
 			bytes: state.vault.get_media(&media.hash)?,
-			skip_frames,
-			take_frames,
+			at: frames(clip_from, used_from),
+			skip_frames: frames(chunk.start, used_from),
+			take_frames: frames(used_from, used_to),
 		});
 	}
 
-	let joined = quant_capture_macos::join(&pieces, rewind.sample_rate, rewind.bitrate)
+	let joined = quant_capture_macos::mix(&pieces, rewind.sample_rate, rewind.bitrate)
 		.map_err(Error::Invalid)?;
 	let duration_ms = joined.duration_ms();
 	let media = state.vault.put_media(&joined.bytes, "audio/mp4", None)?;
@@ -286,14 +301,14 @@ fn save_blocking(state: &Arc<State>, body: &SaveAudio) -> ApiResult<SavedClip> {
 	sources.sort();
 	sources.dedup();
 	let chunk_ids: Vec<RecordId> = chunks.iter().map(|chunk| chunk.id).collect();
-	let clip_from = chunks
-		.first()
-		.map_or(body.from, |chunk| chunk.start.max(body.from));
-	let clip_to = clip_from
-		.checked_add(SignedDuration::from_millis(
-			i64::try_from(duration_ms).unwrap_or(i64::MAX),
-		))
-		.unwrap_or(clip_from);
+	// The clip spans the wall-clock time it covers; its audio can be shorter
+	// when stretches with nothing recorded were left out.
+	let clip_to = chunks
+		.iter()
+		.map(|chunk| chunk.end.unwrap_or(chunk.start).min(body.to))
+		.max()
+		.unwrap_or(body.to)
+		.max(clip_from);
 	let device = crate::capture::device(state).unwrap_or_default();
 	let mut record = Record::new(clip(), device)
 		.starting(clip_from)
@@ -309,6 +324,9 @@ fn save_blocking(state: &Arc<State>, body: &SaveAudio) -> ApiResult<SavedClip> {
 		.filter(|title| !title.trim().is_empty())
 	{
 		record = record.with("title", title.trim()).with_text(title.trim());
+	}
+	for (key, value) in extra {
+		record = record.with(key, value.clone());
 	}
 	let id = record.id;
 	state
