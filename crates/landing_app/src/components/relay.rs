@@ -2,10 +2,10 @@
 
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
-use skribble_leptoskit::RoughPen;
-use skribble_leptoskit::Shape;
-use skribble_leptoskit::Sketch;
-use skribble_leptoskit::WiredBox;
+use leptoskit_skribble::RoughPen;
+use leptoskit_skribble::Shape;
+use leptoskit_skribble::Sketch;
+use leptoskit_skribble::WiredBox;
 
 use crate::components::Para;
 use crate::components::Section;
@@ -173,7 +173,7 @@ fn Diagram() -> Element {
 						theme=ink.skribble
 						stroke=ink.violet
 						fill=ink.violet
-						fill_style=skribble_leptoskit::FillStyle::Solid
+						fill_style=leptoskit_skribble::FillStyle::Solid
 						shapes=vec![Shape::rounded_rectangle(6.0, 20.0, 28.0, 22.0, 4.0)]
 					/>
 					<Sketch

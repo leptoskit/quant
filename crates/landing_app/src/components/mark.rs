@@ -7,10 +7,10 @@
 //! sits in the page's hand-drawn language.
 
 use leptoskit::prelude::*;
-use skribble_leptoskit::FillStyle;
-use skribble_leptoskit::RoughPen;
-use skribble_leptoskit::Shape;
-use skribble_leptoskit::Sketch;
+use leptoskit_skribble::FillStyle;
+use leptoskit_skribble::RoughPen;
+use leptoskit_skribble::Shape;
+use leptoskit_skribble::Sketch;
 
 use crate::theme;
 

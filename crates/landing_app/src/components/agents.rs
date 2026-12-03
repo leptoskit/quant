@@ -2,11 +2,11 @@
 
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
-use skribble_leptoskit::FillStyle;
-use skribble_leptoskit::HighlightKind;
-use skribble_leptoskit::WiredBadge;
-use skribble_leptoskit::WiredCard;
-use skribble_leptoskit::WiredHighlight;
+use leptoskit_skribble::FillStyle;
+use leptoskit_skribble::HighlightKind;
+use leptoskit_skribble::WiredBadge;
+use leptoskit_skribble::WiredCard;
+use leptoskit_skribble::WiredHighlight;
 
 use crate::components::Para;
 use crate::components::Section;

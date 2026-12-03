@@ -2,7 +2,7 @@
 
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
-use skribble_leptoskit::WiredDivider;
+use leptoskit_skribble::WiredDivider;
 
 use crate::theme;
 

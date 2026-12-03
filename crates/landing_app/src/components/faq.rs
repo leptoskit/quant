@@ -2,11 +2,11 @@
 
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
-use skribble_leptoskit::HighlightKind;
-use skribble_leptoskit::RoughPen;
-use skribble_leptoskit::Shape;
-use skribble_leptoskit::Sketch;
-use skribble_leptoskit::WiredHighlight;
+use leptoskit_skribble::HighlightKind;
+use leptoskit_skribble::RoughPen;
+use leptoskit_skribble::Shape;
+use leptoskit_skribble::Sketch;
+use leptoskit_skribble::WiredHighlight;
 
 use crate::components::Section;
 use crate::components::restore_focus;
