@@ -65,6 +65,20 @@ pub(crate) const KNOWN_APPS: &[KnownApp] = &[
 	app("com.bluejeans.*", "BlueJeans"),
 	app("com.amazon.Amazon-Chime*", "Chime"),
 	app("com.around.*", "Around"),
+	// Linux: the sound server names a recording app by its process binary
+	// and its own application name.
+	app("zoom", "Zoom"),
+	app("zoom.real", "Zoom"),
+	app("ZOOM VoiceEngine", "Zoom"),
+	app("teams-for-linux", "Teams"),
+	app("teams", "Teams"),
+	app("slack", "Slack"),
+	app("discord*", "Discord"),
+	app("signal-desktop*", "Signal"),
+	app("telegram-desktop*", "Telegram"),
+	app("skypeforlinux", "Skype"),
+	app("whatsapp*", "WhatsApp"),
+	app("webex*", "Webex"),
 	browser("com.apple.Safari*", "Safari"),
 	browser("com.apple.WebKit.GPU", "Safari"),
 	browser("com.google.Chrome*", "Chrome"),
@@ -74,6 +88,16 @@ pub(crate) const KNOWN_APPS: &[KnownApp] = &[
 	browser("com.brave.Browser*", "Brave"),
 	browser("com.operasoftware.Opera*", "Opera"),
 	browser("com.vivaldi.Vivaldi*", "Vivaldi"),
+	browser("chrome", "Chrome"),
+	browser("google-chrome*", "Chrome"),
+	browser("Google Chrome", "Chrome"),
+	browser("chromium*", "Chromium"),
+	browser("firefox*", "Firefox"),
+	browser("brave*", "Brave"),
+	browser("msedge", "Edge"),
+	browser("microsoft-edge*", "Edge"),
+	browser("vivaldi*", "Vivaldi"),
+	browser("opera*", "Opera"),
 ];
 
 /// A process with audio open, as the system reports it.
@@ -441,6 +465,37 @@ mod tests {
 		let call = tracker.close().unwrap();
 		assert_eq!((call.start, call.end), (at(0), at(30)));
 		assert!(tracker.close().is_none());
+	}
+
+	#[test]
+	fn linux_calling_apps_and_browsers_are_known_by_process() {
+		let mut tracker = CallTracker::new(&CallsConfig::default());
+		let zoom = AudioUser {
+			pid: 7,
+			bundle_id: Some("zoom".to_owned()),
+			name: Some("ZOOM VoiceEngine".to_owned()),
+			input: true,
+		};
+		let meet = AudioUser {
+			pid: 8,
+			bundle_id: Some("chrome".to_owned()),
+			name: Some("Google Chrome".to_owned()),
+			input: true,
+		};
+		let polls: Vec<(i64, Vec<AudioUser>)> = (0..=15)
+			.map(|step| (step * 2, vec![meet.clone(), zoom.clone()]))
+			.chain([(60, Vec::new())])
+			.collect();
+		let calls = run(&mut tracker, &polls);
+		assert_eq!(calls.len(), 1);
+		assert_eq!(calls[0].app, "Zoom");
+		let polls: Vec<(i64, Vec<AudioUser>)> = (40..=60)
+			.map(|step| (step * 2, vec![meet.clone()]))
+			.chain([(200, Vec::new())])
+			.collect();
+		let calls = run(&mut tracker, &polls);
+		assert_eq!(calls.len(), 1);
+		assert_eq!((calls[0].app.as_str(), calls[0].browser), ("Chrome", true));
 	}
 
 	#[test]

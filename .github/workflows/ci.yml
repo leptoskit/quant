@@ -42,6 +42,11 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+      # Linux capture compresses the rolling buffer with ffmpeg, and the
+      # daemon's clip tests encode real chunks through it.
+      - name: Install ffmpeg
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Validate the single application structure
         run: python3 scripts/check-project.py
       - name: Format

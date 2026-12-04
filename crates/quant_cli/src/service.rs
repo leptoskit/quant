@@ -277,7 +277,18 @@ fn linux(paths: &VaultPaths, action: &Action, exe: &std::path::Path) -> Result<(
 			)?;
 			systemctl(&["daemon-reload"])?;
 			systemctl(&["enable", "--now", "quant.service"])?;
-			println!("Installed quant.service.");
+			println!("Installed quant.service; the daemon starts now and at every login.");
+			let missing = linux_tools_missing();
+			if !missing.is_empty() {
+				println!("Capture on Linux also needs:");
+				for (tool, why) in missing {
+					println!("  {tool:<10} {why}");
+				}
+				println!(
+					"Install them (Debian and Ubuntu: `sudo apt install ffmpeg pulseaudio-utils \
+					 xdotool`), then `systemctl --user restart quant`."
+				);
+			}
 		}
 		Action::Uninstall => {
 			let _ = systemctl(&["disable", "--now", "quant.service"]);
@@ -291,6 +302,26 @@ fn linux(paths: &VaultPaths, action: &Action, exe: &std::path::Path) -> Result<(
 		}
 	}
 	Ok(())
+}
+
+/// The command-line tools Linux capture runs that are not installed, with
+/// what each is for.
+fn linux_tools_missing() -> Vec<(&'static str, &'static str)> {
+	[
+		("ffmpeg", "compresses the rolling audio buffer"),
+		("parec", "records the microphone and what plays"),
+		("pactl", "notices calls"),
+		("xdotool", "sees the focused window (X11 only)"),
+	]
+	.into_iter()
+	.filter(|(tool, _)| {
+		Command::new("sh")
+			.args(["-c", &format!("command -v {tool}")])
+			.stdout(std::process::Stdio::null())
+			.status()
+			.map_or(true, |status| !status.success())
+	})
+	.collect()
 }
 
 #[cfg(test)]

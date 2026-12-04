@@ -94,7 +94,10 @@ hyper = "1"
 hyper-util = "0.1"
 http-body-util = "0.1"
 libc = "0.2"
-keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
+# Linux keeps the vault key in the Secret Service (GNOME Keyring, KWallet,
+# KeePassXC) through pure-Rust D-Bus, so it survives a reboot and needs no
+# system libraries; the kernel keyring forgets it at logout.
+keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 jiff = { version = "0.2", features = ["serde"] }
 qrcode = { version = "0.14", default-features = false }
 rcgen = "0.14"

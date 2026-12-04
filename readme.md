@@ -106,6 +106,35 @@ Screenshots leave out known password managers and detected private or incognito 
 
 The menu-bar app in [desktop app](docs/desktop.md) shows the same status, pauses and resumes, saves the last minutes of audio, and approves agents, without a terminal.
 
+## Quick start (Linux)
+
+Linux records the Rewind buffer (your microphone and everything the computer
+plays), notices calls, keeps each call as a clip, and on X11 records which
+window has focus. Screenshots, input counts and the live listener are macOS
+only for now. Capture uses tools your desktop already has:
+
+```sh
+sudo apt install ffmpeg pulseaudio-utils xdotool    # Fedora: ffmpeg pulseaudio-utils xdotool
+cargo install --path crates/quant_cli
+
+quant init               # the vault key goes in GNOME Keyring, KWallet or KeePassXC
+quant service install    # a systemd user service, started now and at login
+quant status             # each source says what it is doing, or which tool it lacks
+```
+
+`parec` and `pactl` talk to PipeWire through `pipewire-pulse` as well as to
+PulseAudio. If `quant init` cannot reach a keyring (a session with no Secret
+Service), start one and run `quant remember-key`. Calls are noticed from the
+apps recording through the sound server (Zoom, Teams, Slack, Discord, Signal,
+Telegram, Skype, WhatsApp and Webex, plus Meet or Zoom in Chrome, Chromium,
+Firefox, Brave, Edge, Vivaldi or Opera). Clips are transcribed on the machine
+by [whisper.cpp](https://github.com/ggml-org/whisper.cpp): install its
+`whisper-cli`, download a model, and point Quant at it with
+`quant capture set --whisper-model ~/models/ggml-base.en.bin`.
+
+Everything below about Rewind, saving moments, history and agents works the
+same on Linux.
+
 ## Rewind: the last day of audio
 
 The daemon keeps a rolling buffer of everything your microphone hears and everything your Mac plays — a private, encrypted substitute for apps like Backtrack, so "save the last 10 minutes" is always possible after the fact. The buffer holds 24 hours by default (about 260 MB per track per day at 24 kbps AAC) and is deleted by the same sweep as everything else.

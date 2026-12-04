@@ -1,5 +1,6 @@
-//! AAC chunks through Apple's encoder: the writer the rolling buffer fills,
-//! the reader that measures and joins them when a moment is saved.
+//! AAC chunks through Apple's encoder (or `ffmpeg` on Linux): the writer the
+//! rolling buffer fills, the reader that measures and joins them when a
+//! moment is saved.
 //!
 //! Everything here is software encoding and decoding — no audio hardware —
 //! so it works on any Mac and is what the benchmark exercises.
@@ -324,26 +325,64 @@ impl AacWriter {
 	}
 }
 
+/// An AAC chunk open for writing on Linux. The samples wait in memory (a
+/// minute at 16 kHz is under 4 MB) and `ffmpeg` encodes them on finish.
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+pub struct AacWriter {
+	samples: Vec<f32>,
+	sample_rate: u32,
+	bitrate: u32,
+}
+
+#[cfg(target_os = "linux")]
+impl AacWriter {
+	/// A writer for mono AAC at `sample_rate`, `bitrate` bits per second.
+	pub fn new(sample_rate: u32, bitrate: u32) -> Result<Self, String> {
+		Ok(Self {
+			samples: Vec::new(),
+			sample_rate,
+			bitrate,
+		})
+	}
+
+	/// Append mono float samples.
+	pub fn write(&mut self, mono: &[f32]) -> Result<(), String> {
+		self.samples.extend_from_slice(mono);
+		Ok(())
+	}
+
+	/// Encode what was written and take the file's bytes.
+	pub fn finish(self) -> Result<AacFile, String> {
+		let bytes = crate::ffmpeg::encode(&self.samples, self.sample_rate, self.bitrate)?;
+		Ok(AacFile {
+			bytes,
+			frames: self.samples.len() as u64,
+			sample_rate: self.sample_rate,
+		})
+	}
+}
+
 /// A writer that cannot run on this platform.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[derive(Debug)]
 pub struct AacWriter;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 impl AacWriter {
-	/// Always fails: Apple's encoder is only available on macOS.
+	/// Always fails: there is no AAC encoder here.
 	pub fn new(_: u32, _: u32) -> Result<Self, String> {
-		Err("AAC encoding needs macOS".to_owned())
+		Err("AAC encoding needs macOS or Linux".to_owned())
 	}
 
 	/// Always fails.
 	pub fn write(&mut self, _: &[f32]) -> Result<(), String> {
-		Err("AAC encoding needs macOS".to_owned())
+		Err("AAC encoding needs macOS or Linux".to_owned())
 	}
 
 	/// Always fails.
 	pub fn finish(self) -> Result<AacFile, String> {
-		Err("AAC encoding needs macOS".to_owned())
+		Err("AAC encoding needs macOS or Linux".to_owned())
 	}
 }
 
@@ -365,10 +404,20 @@ pub fn decode(bytes: &[u8], skip_frames: u64, take_frames: u64) -> Result<(Vec<f
 		let samples = reader.read(take_frames)?;
 		Ok((samples, rate))
 	}
-	#[cfg(not(target_os = "macos"))]
+	#[cfg(target_os = "linux")]
+	{
+		let (samples, rate) = crate::ffmpeg::decode(bytes)?;
+		let skip = usize::try_from(skip_frames)
+			.unwrap_or(usize::MAX)
+			.min(samples.len());
+		let take = usize::try_from(take_frames).unwrap_or(usize::MAX);
+		let samples = samples.into_iter().skip(skip).take(take).collect();
+		Ok((samples, rate))
+	}
+	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 	{
 		let _ = (bytes, skip_frames, take_frames);
-		Err("AAC decoding needs macOS".to_owned())
+		Err("AAC decoding needs macOS or Linux".to_owned())
 	}
 }
 

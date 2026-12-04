@@ -22,8 +22,12 @@
 //!
 //! Every source reports how it is doing through [`Sink::status`] under the
 //! names `screen`, `apps`, `input`, `audio`, `rewind` and `calls`, including
-//! when macOS refuses a permission. On other platforms [`spawn`] reports every
-//! source unavailable and starts nothing.
+//! when macOS refuses a permission.
+//!
+//! On Linux the crate runs `rewind`, `calls` and `apps` through the desktop's
+//! own tools (`parec`, `pactl`, `ffmpeg` and `xdotool`); see `linux`. On
+//! other platforms [`spawn`] reports every source unavailable and starts
+//! nothing.
 
 // Capture has to call Apple's Objective-C and C APIs.
 #![allow(unsafe_code)]
@@ -31,14 +35,18 @@
 mod aac;
 pub mod calls;
 mod config;
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 mod control;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod counters;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod dhash;
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(target_os = "linux")]
+mod ffmpeg;
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 mod focus;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod privacy;
@@ -46,10 +54,10 @@ pub mod resample;
 pub mod rewind;
 #[cfg(target_os = "macos")]
 mod speech_permission;
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 mod transcribe;
 pub mod vad;
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 mod wav;
 
 use std::sync::Arc;
@@ -84,14 +92,16 @@ pub fn spawn(config: CaptureConfig, sink: Arc<dyn Sink>, device: DeviceId) -> Ca
 	let stop = Stop::default();
 	#[cfg(target_os = "macos")]
 	let threads = macos::spawn(config, sink, device, &stop);
-	#[cfg(not(target_os = "macos"))]
+	#[cfg(target_os = "linux")]
+	let threads = linux::spawn(config, sink, device, &stop);
+	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 	let threads = {
 		let _ = (config, device);
 		for source in SOURCES {
 			sink.status(
 				source,
 				false,
-				Some("capture is only available on macOS".to_owned()),
+				Some("capture is only available on macOS and Linux".to_owned()),
 			);
 		}
 		drop(sink);
@@ -160,13 +170,19 @@ pub fn lower_priority() {
 	macos::system::lower_priority();
 }
 
+/// Lower the calling thread's priority, as the capture sources do.
+#[cfg(target_os = "linux")]
+pub fn lower_priority() {
+	linux::lower_priority();
+}
+
 /// Run the calling thread at utility quality of service. No-op where the
 /// platform has no such knob.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn lower_priority() {}
 
 /// A built-in stream id.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn stream(name: &str) -> StreamId {
 	StreamId::new(name).expect("built-in stream ids are valid")
 }
