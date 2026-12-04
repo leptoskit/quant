@@ -176,9 +176,9 @@ fn clip_card(state: &State, part: &NowPart) -> Element {
 				.class(class)
 				.enabled(live)
 				.test_id(format!("save-{minutes}"))
+				.on_press(move || state.send(Command::Save { minutes }))
 				.child(Text(amount).class("text-3xl font-bold text-white"))
 				.child(Text(unit).class("text-xs font-medium text-[#E4E0FA]"))
-				.on_press(move || state.send(Command::Save { minutes }))
 		}));
 	let mut card = View()
 		.class(HERO)

@@ -829,13 +829,13 @@ fn moment_row(state: &State, moment: &Moment, renaming: bool) -> Element {
 					})
 					.enabled(moment.playable)
 					.test_id(format!("play-{id}"))
-					.child(theme::icon(theme::Icon::Play, "w-4 h-4 text-white"))
-					.child(Text("Play").class("text-xs font-semibold text-white"))
 					.on_press(move || {
 						play.send(Command::Play {
 							id: play_id.clone(),
 						});
-					}),
+					})
+					.child(theme::icon(theme::Icon::Play, "w-4 h-4 text-white"))
+					.child(Text("Play").class("text-xs font-semibold text-white")),
 			)
 			.child(
 				Button("Rename")
