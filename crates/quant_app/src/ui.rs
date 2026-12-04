@@ -251,7 +251,8 @@ const DANGER: &str = "px-3.5 py-2 rounded-xl bg-[#D93A5B] text-white text-xs fon
 const QUIET: &str =
 	"px-2 py-1 rounded-lg bg-transparent text-[#9D90FF] text-xs font-medium active:bg-[#221E4F]";
 /// The frame around a text field; the field itself stays transparent so
-/// the Linux and Mac toolkits both draw the same rounded box with room inside it.
+/// the Linux and Mac toolkits both draw the same rounded box with room inside
+/// it.
 const FIELD: &str = "flex-row items-center px-3 rounded-xl border border-[#2A2560] bg-[#0E0C24]";
 /// A field's frame that fills the rest of its row.
 const FIELD_GROW: &str =
