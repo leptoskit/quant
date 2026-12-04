@@ -151,7 +151,7 @@ fn unlocked_view(state: &State) -> Element {
 						.child(Text("Your history").class(TITLE))
 						.child(
 							Text(
-								"Everything Quant captured, kept only on this Mac. Find any \
+								"Everything Quant captured, kept only on this computer. Find any \
 								 moment and delete it for good.",
 							)
 							.class(MUTED),
@@ -181,8 +181,8 @@ fn unlocked_view(state: &State) -> Element {
 fn search(state: &State) -> Element {
 	let state = state.clone();
 	let typed = state.history.get_untracked().query.search;
-	TextInput()
-		.class("text-sm")
+	let input = TextInput()
+		.class(super::INPUT)
 		.value(typed)
 		.placeholder("Search what was said, typed or on screen")
 		.accessibility_label("Search your history")
@@ -200,7 +200,8 @@ fn search(state: &State) -> Element {
 					..query
 				},
 			);
-		})
+		});
+	View().class(super::FIELD).child(input)
 }
 
 /// What the controls show.
@@ -408,7 +409,7 @@ fn forget_recent(state: &State, confirm: Option<&Pending>) -> Element {
 		.class("flex-row flex-wrap items-center gap-2")
 		.child(Text("Forget the last").class(MUTED))
 		.children(
-			[(15, "15 minutes"), (60, "hour"), (24 * 60, "24 hours")]
+			[(15, "15 minutes"), (60, "1 hour"), (24 * 60, "24 hours")]
 				.into_iter()
 				.map(|(minutes, label)| {
 					let state = state.clone();
@@ -663,21 +664,27 @@ fn row_card(state: &State, row: &HistoryRow, asked: bool) -> Element {
 
 /// A small pill beside a row's title: whether a call was recorded.
 fn badge_pill(badge: &str) -> Element {
-	let class = match badge {
+	let (frame, text) = match badge {
 		"Recorded" => {
-			"px-2 py-1 rounded-full text-[10px] font-semibold bg-[#E6F6F1] text-[#1E8F6A] \
-			 dark:bg-[#123A30] dark:text-[#5BE0B3]"
+			(
+				"px-2 py-0.5 rounded-full bg-[#123A30]",
+				"text-[10px] font-semibold text-[#5BE0B3]",
+			)
 		}
 		"Not recorded" => {
-			"px-2 py-1 rounded-full text-[10px] font-semibold bg-[#F1EFFC] text-[#6A6590] \
-			 dark:bg-[#1E1A4A] dark:text-[#A9A3D6]"
+			(
+				"px-2 py-0.5 rounded-full bg-[#1E1A4A]",
+				"text-[10px] font-semibold text-[#A9A3D6]",
+			)
 		}
 		_ => {
-			"px-2 py-1 rounded-full text-[10px] font-semibold bg-[#EEEBFF] text-[#6B5BF5] \
-			 dark:bg-[#251F5C] dark:text-[#B7AEFF]"
+			(
+				"px-2 py-0.5 rounded-full bg-[#251F5C]",
+				"text-[10px] font-semibold text-[#B7AEFF]",
+			)
 		}
 	};
-	Text(badge).class(class)
+	View().class(frame).child(Text(badge).class(text))
 }
 
 /// The round mark beside a row, tinted by kind.

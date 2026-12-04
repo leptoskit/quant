@@ -354,6 +354,13 @@ fn snapshot() -> Snapshot {
 		.collect(),
 		moments: [
 			(
+				"m0",
+				"Call on Zoom",
+				"Today, 11:30",
+				"32 min",
+				"So we ship the first version on Friday, and Ada takes the onboarding copy.",
+			),
+			(
 				"m1",
 				"A good idea, before it slips away",
 				"Today, 10:42",
@@ -384,7 +391,7 @@ fn snapshot() -> Snapshot {
 				when: when.into(),
 				duration: duration.into(),
 				snippet: Some(snippet.into()),
-				playable: false,
+				playable: true,
 			}
 		})
 		.collect(),

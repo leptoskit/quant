@@ -1,8 +1,9 @@
 //! The phone's one palette, and the mark it draws.
 //!
-//! The phone is always night: every color here is picked against `#0E0C24`,
-//! so the system controls (such as the collecting switch) draw dark too. The
-//! desktop window keeps its own light and dark styling in [`crate::ui`].
+//! Quant is always night: every color here is picked against `#0E0C24`, so
+//! the system controls (such as the collecting switch) draw dark too. The
+//! phone and the desktop window share the mark and the icons; the window's
+//! own classes are in [`crate::ui`].
 
 use leptoskit::native::Color;
 use leptoskit::native::Paint;
@@ -277,6 +278,22 @@ pub enum Icon {
 	Chat,
 	/// A link / invitation icon.
 	Link,
+	/// A microphone.
+	Mic,
+	/// A speaker: what the computer plays.
+	Speaker,
+	/// A telephone handset: a call.
+	Call,
+	/// A play triangle.
+	Play,
+	/// Scissors: a saved clip.
+	Clip,
+	/// A display: the screen.
+	Screen,
+	/// A keyboard: typing and clicks.
+	Keys,
+	/// A clock face: the rolling buffer.
+	Clock,
 }
 
 impl Icon {
@@ -323,6 +340,29 @@ impl Icon {
 				"M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.7 5.22M14 11a5 5 0 0 \
 				 0-7.07 0l-2.12 2.12a5 5 0 0 0 7.07 7.07l1.41-1.41"
 			}
+			Icon::Mic => {
+				"M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 \
+				 18v3M9 21h6"
+			}
+			Icon::Speaker => "M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12",
+			Icon::Call => {
+				"M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 \
+				 0 0 1 2-2z"
+			}
+			Icon::Play => "M8 5.5v13l10.5-6.5z",
+			Icon::Clip => {
+				"M6 9a3 3 0 1 0 0-6a3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6a3 3 0 0 0 0 6zM8.1 7.9L20 \
+				 18M8.1 16.1L20 6"
+			}
+			Icon::Screen => {
+				"M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM9 21h6M12 \
+				 17v4"
+			}
+			Icon::Keys => {
+				"M4 7h16a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM7 \
+				 10.5h1M11 10.5h1M15 10.5h2M8 14h8"
+			}
+			Icon::Clock => "M12 21a9 9 0 1 0 0-18a9 9 0 0 0 0 18zM12 7v5l3 2",
 		}
 	}
 }
@@ -388,6 +428,14 @@ mod tests {
 			Icon::Chart,
 			Icon::Chat,
 			Icon::Link,
+			Icon::Mic,
+			Icon::Speaker,
+			Icon::Call,
+			Icon::Play,
+			Icon::Clip,
+			Icon::Screen,
+			Icon::Keys,
+			Icon::Clock,
 		] {
 			assert!(PathData::parse(icon.path()).is_ok(), "{icon:?}");
 		}

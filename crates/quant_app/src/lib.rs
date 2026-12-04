@@ -15,7 +15,6 @@
 pub mod bridge;
 #[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
 pub mod phone;
-#[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
 pub mod theme;
 #[cfg(any(not(target_arch = "wasm32"), not(feature = "phone")))]
 pub mod ui;
@@ -183,12 +182,15 @@ mod entry {
 		leptoskit::guest::spawn(follow(state.clone()));
 		#[cfg(feature = "macos")]
 		leptoskit::guest::spawn(ui::touch_id::check(state.clone()));
+		// The window is always night, so system controls draw dark too.
+		leptoskit::appearance::set(leptoskit::appearance::Appearance::Dark);
 		leptoskit::guest::mount(move || ui::Screen(state.clone()));
 	}
 
 	#[cfg(all(not(feature = "phone"), feature = "ui-preview"))]
 	fn desktop() {
 		let state = super::preview::state();
+		leptoskit::appearance::set(leptoskit::appearance::Appearance::Dark);
 		leptoskit::guest::mount(move || super::ui::Screen(state.clone()));
 	}
 

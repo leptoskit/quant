@@ -21,6 +21,7 @@ use leptoskit::prelude::GetUntracked;
 #[cfg(not(feature = "ui-preview"))]
 use leptoskit::prelude::PasswordInput;
 use leptoskit::prelude::PathData;
+use leptoskit::prelude::Pressable;
 use leptoskit::prelude::RwSignal;
 use leptoskit::prelude::ScrollView;
 use leptoskit::prelude::Set;
@@ -47,26 +48,28 @@ use quant_model::Reply;
 use quant_model::ReplyData;
 use quant_model::ScopeChoice;
 use quant_model::Snapshot;
-use quant_model::SourceRow;
 
 mod capture;
 mod history;
+mod now;
 
 pub use capture::CapturePanel;
 pub use capture::finish as finish_capture;
 pub use history::HistoryPanel;
 pub use history::finish as finish_history;
 
+use crate::theme;
+
 /// The window's sections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
-	/// The daemon and its capture sources.
+	/// What is recording, and clipping the last minutes back.
 	Status,
 	/// What this Mac captures, and what it never does.
 	Capture,
 	/// Everything captured, to find and delete.
 	History,
-	/// Saved moments.
+	/// Saved clips: moments and calls.
 	Moments,
 	/// Pending pairings and live grants.
 	Agents,
@@ -81,9 +84,9 @@ pub enum Tab {
 impl Tab {
 	const ALL: [Tab; 8] = [
 		Tab::Status,
-		Tab::Capture,
-		Tab::History,
 		Tab::Moments,
+		Tab::History,
+		Tab::Capture,
 		Tab::Agents,
 		Tab::Questions,
 		Tab::Devices,
@@ -92,10 +95,10 @@ impl Tab {
 
 	fn label(self) -> &'static str {
 		match self {
-			Tab::Status => "Status",
+			Tab::Status => "Now",
 			Tab::Capture => "Capture",
 			Tab::History => "History",
-			Tab::Moments => "Moments",
+			Tab::Moments => "Clips",
 			Tab::Agents => "Agents",
 			Tab::Devices => "Devices",
 			Tab::Questions => "Questions",
@@ -224,41 +227,51 @@ impl State {
 	}
 }
 
-// Quant's night-and-lavender palette, the same as the phone's and the icon's,
-// with a light day version. Light colors come first, `dark:` the night ones.
+// Quant is always night: the same palette as the phone, the icon and the
+// launch screen. The window sets the dark appearance, so system controls
+// draw dark too; the `dark:` classes in the other tabs are the ones in use.
 
 /// Secondary explanation.
-const MUTED: &str = "text-xs leading-relaxed text-[#6A6590] dark:text-[#A9A3D6]";
+const MUTED: &str = "text-xs leading-relaxed text-[#A9A3D6]";
 /// The smallest label: a time, a count.
 const CAPTION: &str = "text-[11px] text-[#8A83C4]";
 /// A small heading over a group, such as an hour.
-const EYEBROW: &str = "pt-2 text-[11px] font-semibold text-[#8A83C4]";
+const EYEBROW: &str = "pt-2 text-[11px] font-semibold text-[#9D90FF]";
 /// A bordered card.
-const CARD: &str = "gap-3 p-4 rounded-2xl border border-[#E9E6FB] bg-white dark:border-[#2A2560] \
-                    dark:bg-[#17143A]";
+const CARD: &str = "gap-3 p-5 rounded-3xl border border-[#2A2560] bg-[#17143A]";
 /// An ordinary action.
-const CONTROL: &str = "px-3 py-2 rounded-lg bg-[#F1EFFC] text-[#2C2760] text-xs font-medium \
-                       dark:bg-[#221E4F] dark:text-[#E4E0FA]";
+const CONTROL: &str =
+	"px-3.5 py-2 rounded-xl bg-[#221E4F] text-[#E4E0FA] text-xs font-medium active:bg-[#2C2763]";
 /// The one main action in a card.
-const PRIMARY: &str = "px-3 py-2 rounded-lg bg-[#6B5BF5] text-white text-xs font-semibold";
+const PRIMARY: &str =
+	"px-3.5 py-2 rounded-xl bg-[#6B5BF5] text-white text-xs font-semibold active:bg-[#5A4AE6]";
 /// An action that deletes or stops something for good.
-const DANGER: &str = "px-3 py-2 rounded-lg bg-[#D93A5B] text-white text-xs font-semibold";
+const DANGER: &str = "px-3.5 py-2 rounded-xl bg-[#D93A5B] text-white text-xs font-semibold";
 /// A text-weight action that stays out of the way.
-const QUIET: &str = "px-2 py-1 rounded-md text-[#8A83C4] text-xs";
+const QUIET: &str =
+	"px-2 py-1 rounded-lg bg-transparent text-[#9D90FF] text-xs font-medium active:bg-[#221E4F]";
+/// The frame around a text field; the field itself stays transparent so
+/// the Linux and Mac toolkits both draw the same rounded box with room inside it.
+const FIELD: &str = "flex-row items-center px-3 rounded-xl border border-[#2A2560] bg-[#0E0C24]";
+/// A field's frame that fills the rest of its row.
+const FIELD_GROW: &str =
+	"flex-1 flex-row items-center px-3 rounded-xl border border-[#2A2560] bg-[#0E0C24]";
+/// A text field inside [`FIELD`].
+const INPUT: &str = "flex-1 h-10 bg-transparent border-0 text-sm text-[#F4F1FF]";
 /// A filter that is off.
-const CHIP: &str = "px-3 py-1.5 rounded-full border border-[#E9E6FB] text-[#4A4478] text-xs \
-                    dark:border-[#2A2560] dark:text-[#CFC8FF]";
+const CHIP: &str = "px-3 py-1.5 rounded-full border border-[#3A3380] bg-[#1E1A4A] text-[#E4E0FA] \
+                    text-xs font-medium active:bg-[#2A2466]";
 /// A filter that is on.
 const CHIP_ON: &str = "px-3 py-1.5 rounded-full border border-[#6B5BF5] bg-[#6B5BF5] text-white \
                        text-xs font-semibold";
 /// A page title inside a tab.
-const TITLE: &str = "text-lg font-semibold text-[#1B1840] dark:text-[#F4F1FF]";
+const TITLE: &str = "text-xl font-bold text-[#F4F1FF]";
 /// A card's heading.
-const HEADING: &str = "text-sm font-semibold text-[#1B1840] dark:text-[#F4F1FF]";
+const HEADING: &str = "text-sm font-semibold text-[#F4F1FF]";
 /// A paragraph.
-const BODY: &str = "text-sm leading-relaxed text-[#2C2760] dark:text-[#E4E0FA]";
+const BODY: &str = "text-sm leading-relaxed text-[#E4E0FA]";
 /// Why something failed.
-const PROBLEM: &str = "text-sm leading-relaxed text-[#C2334D] dark:text-[#FF8FA3]";
+const PROBLEM: &str = "text-sm leading-relaxed text-[#FF8FA3]";
 
 /// The steps under the pairing QR code.
 const PHONE_SCAN: &str = "Open the camera on your phone and point it at this code.";
@@ -271,13 +284,13 @@ const PHONE_APPROVE: &str =
 #[component]
 pub fn Screen(state: State) -> Element {
 	View()
-		.class("flex-1 bg-[#F7F6FD] dark:bg-[#0E0C24]")
+		.class("flex-1 bg-[#0E0C24]")
 		.child(header(&state))
 		.child(tabs(&state))
 		.child(
 			ScrollView()
 				.class("flex-1")
-				.child(View().class("gap-4 px-5 py-4").child(body(&state))),
+				.child(View().class("gap-4 px-6 pt-2 pb-6").child(body(&state))),
 		)
 		.child(owner_bar(&state))
 }
@@ -287,42 +300,97 @@ fn header(state: &State) -> Element {
 	let problem = state.problem;
 	let message = move || {
 		let err = problem.with(Clone::clone);
+		let failed = err.is_some();
 		snapshot.with(|snapshot| {
 			err.or_else(|| snapshot.notice.as_ref().map(|notice| notice.text.clone()))
 				.filter(|text| !text.is_empty() && *text != snapshot.headline)
+				.map(|text| (text, failed))
+		})
+	};
+	let pill = move || {
+		snapshot.with(|s| {
+			match (&s.link, s.paused) {
+				(Link::Ready, false) => ("Recording", true),
+				(Link::Ready, true) => ("Paused", false),
+				(Link::Starting, _) => ("Connecting", false),
+				(Link::Pending { .. }, _) => ("Waiting", false),
+				_ => ("Offline", false),
+			}
 		})
 	};
 	let view = View()
-		.class("gap-3 px-5 pt-5 pb-4")
+		.class("gap-3 px-6 pt-6 pb-4")
 		.child(
 			View()
-				.class("flex-row items-center justify-between gap-4")
+				.class("flex-row items-center gap-3")
+				.child(theme::logo("w-9 h-9"))
 				.child(
-					Text("quant")
-						.class("text-3xl font-semibold text-[#1B1840] dark:text-[#F4F1FF]"),
+					View()
+						.class("flex-1 gap-0.5")
+						.child(Text("Quant").class("text-2xl font-bold text-[#F4F1FF]"))
+						.child(
+							Text(move || snapshot.with(|s| s.headline.clone()))
+								.class("text-xs text-[#A9A3D6]")
+								.test_id("headline"),
+						),
 				)
-				.child(
-					Text("YOUR PRIVATE MEMORY")
-						.class("text-[10px] font-semibold text-[#6B5BF5] dark:text-[#9D90FF]"),
-				),
+				.child(For(
+					move || vec![pill()],
+					|pill| *pill,
+					|(label, live)| state_pill(label, live),
+				)),
 		)
-		.child(
-			Text(move || snapshot.with(|s| s.headline.clone()))
-				.class("text-sm font-medium text-[#2C2760] dark:text-[#E4E0FA]")
-				.test_id("headline"),
-		)
-		.child(Show(
-			move || message().is_some(),
-			move || {
-				Text(move || message().unwrap_or_default())
-					.class(MUTED)
-					.test_id("notice")
-			},
+		.child(For(
+			move || message().into_iter().collect::<Vec<_>>(),
+			Clone::clone,
+			|(text, failed)| notice_banner(&text, failed),
 		));
 	#[cfg(feature = "ui-preview")]
-	let view =
-		view.child(Text("UI PREVIEW · ILLUSTRATIVE DATA").class("text-[10px] text-amber-700"));
+	let view = view.child(
+		Text("UI PREVIEW · ILLUSTRATIVE DATA").class("text-[10px] font-semibold text-[#FFC46B]"),
+	);
 	view
+}
+
+/// The pill at the top right: recording, paused or offline.
+fn state_pill(label: &'static str, live: bool) -> Element {
+	let (frame, dot, text) = if live {
+		(
+			"flex-row items-center gap-2 px-3 py-1.5 rounded-full bg-[#3D2018] border \
+			 border-[#7A3A28]",
+			"w-2 h-2 rounded-full bg-[#FF7A59] animate-pulse",
+			"text-xs font-semibold text-[#FF9C80]",
+		)
+	} else {
+		(
+			"flex-row items-center gap-2 px-3 py-1.5 rounded-full bg-[#1E1A4A] border \
+			 border-[#2A2560]",
+			"w-2 h-2 rounded-full bg-[#8A83C4]",
+			"text-xs font-semibold text-[#CFC8FF]",
+		)
+	};
+	View()
+		.class(frame)
+		.child(View().class(dot))
+		.child(Text(label).class(text).test_id("state"))
+}
+
+/// What just happened, or why the last command failed.
+fn notice_banner(text: &str, failed: bool) -> Element {
+	let (frame, style) = if failed {
+		(
+			"px-4 py-3 rounded-2xl border border-[#7A2E45] bg-[#3D1626]",
+			"text-sm font-medium text-[#FF8FA3]",
+		)
+	} else {
+		(
+			"px-4 py-3 rounded-2xl border border-[#1F6B54] bg-[#123A30]",
+			"text-sm font-medium text-[#5BE0B3]",
+		)
+	};
+	View()
+		.class(frame)
+		.child(Text(text.to_owned()).class(style).test_id("notice"))
 }
 
 fn tabs(state: &State) -> Element {
@@ -331,23 +399,24 @@ fn tabs(state: &State) -> Element {
 		move || vec![tab.get()],
 		|open| *open,
 		move |open| {
-			View()
-				.class(
-					"flex-row flex-wrap gap-1 px-5 pb-4 border-b border-[#E9E6FB] \
-					 dark:border-[#2A2560]",
-				)
-				.children(Tab::ALL.into_iter().map(|each| {
-					Button(each.label())
-						// Eight tabs fit one row of the default window.
-						.class(if each == open {
-							"px-2 py-2 rounded-lg bg-[#6B5BF5] text-white text-xs font-semibold"
-						} else {
-							"px-2 py-2 rounded-lg bg-transparent text-[#4A4478] \
-							 dark:text-[#CFC8FF] text-xs"
-						})
-						.test_id(format!("tab-{}", each.label()))
-						.on_press(move || tab.set(each))
-				}))
+			View().class("px-6 pb-4").child(
+				View()
+					.class(
+						"flex-row flex-wrap gap-1 p-1 rounded-2xl border border-[#2A2560] \
+						 bg-[#141134]",
+					)
+					.children(Tab::ALL.into_iter().map(|each| {
+						Button(each.label())
+							.class(if each == open {
+								"px-3 py-2 rounded-xl bg-[#6B5BF5] text-white text-xs font-semibold"
+							} else {
+								"px-3 py-2 rounded-xl bg-transparent text-[#A9A3D6] text-xs \
+								 font-medium active:bg-[#221E4F]"
+							})
+							.test_id(format!("tab-{}", each.label()))
+							.on_press(move || tab.set(each))
+					})),
+			)
 		},
 	)
 }
@@ -365,10 +434,10 @@ fn body(state: &State) -> Element {
 		state.clone(),
 	);
 	View()
-		.class("gap-3")
+		.class("gap-0")
 		.child(Show(
 			move || tab.get() == Tab::Status,
-			move || status_tab(&status),
+			move || now::tab(&status),
 		))
 		.child(Show(
 			move || tab.get() == Tab::Capture,
@@ -400,102 +469,8 @@ fn body(state: &State) -> Element {
 		))
 }
 
-/// What the status section shows, as a region key.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct StatusPart {
-	link: Link,
-	daemon: Option<String>,
-	paused: bool,
-	sources: Vec<SourceRow>,
-	opens_at_login: Option<bool>,
-	moments: usize,
-	grants: Option<usize>,
-}
-
-fn status_tab(state: &State) -> Element {
-	let snapshot = state.snapshot;
-	let state = state.clone();
-	// The phone card sits outside the snapshot region so copying the link
-	// keeps its selection while the status refreshes.
-	View().class("gap-3").child(phone_card(&state)).child(For(
-		move || {
-			vec![snapshot.with(|s| {
-				StatusPart {
-					link: s.link.clone(),
-					daemon: s.daemon.clone(),
-					paused: s.paused,
-					sources: s.sources.clone(),
-					opens_at_login: s.opens_at_login,
-					moments: s.moments.len(),
-					grants: s.owner.as_ref().map(|owner| owner.grants.len()),
-				}
-			})]
-		},
-		Clone::clone,
-		move |part| status_view(&state, &part),
-	))
-}
-
-fn status_view(state: &State, part: &StatusPart) -> Element {
-	let ready = part.link == Link::Ready;
-	let mut view = View().class("gap-3").child(link_card(part));
-	if ready {
-		view = view.child(overview(part));
-		view = view.child(sources_card(state, &part.sources, part.paused));
-		view = view.child(capture_card(state, part.paused));
-	}
-	if let Some(enabled) = part.opens_at_login {
-		let state = state.clone();
-		view = view.child(
-			View()
-				.class("flex-row items-center gap-2")
-				.child(
-					Checkbox(enabled)
-						.accessibility_label("Open Quant at login")
-						.test_id("open-at-login")
-						.on_toggle(move |enabled| state.send(Command::OpenAtLogin { enabled })),
-				)
-				.child(Text("Open Quant at login").class(BODY)),
-		);
-	}
-	view
-}
-
-fn overview(part: &StatusPart) -> Element {
-	let sources = if part.paused {
-		0
-	} else {
-		part.sources.iter().filter(|source| source.running).count()
-	};
-	let grants = part
-		.grants
-		.map_or_else(|| "Locked".to_owned(), |count| format!("{count:02}"));
-	View().class("flex-row gap-3").children(
-		[
-			(format!("{sources:02}"), "LIVE SOURCES"),
-			(format!("{:02}", part.moments), "SAVED MOMENTS"),
-			(grants, "ACTIVE GRANTS"),
-		]
-		.into_iter()
-		.map(|(value, label)| {
-			View()
-				.class(
-					"flex-1 gap-2 p-4 rounded-2xl border border-[#E9E6FB] bg-[#F1EFFC] \
-					 dark:border-[#2A2560] dark:bg-[#1E1A4A]",
-				)
-				.child(
-					Text(value).class("text-2xl font-semibold text-[#1B1840] dark:text-[#F4F1FF]"),
-				)
-				.child(
-					Text(label)
-						.class("text-[9px] font-semibold text-[#6A6590] dark:text-[#A9A3D6]"),
-				)
-		}),
-	)
-}
-
-fn link_card(part: &StatusPart) -> Element {
-	let (title, detail) = match &part.link {
+fn link_card(link: &Link, daemon: Option<&str>) -> Element {
+	let (title, detail) = match link {
 		Link::Starting => ("Connecting to Quant…".to_owned(), String::new()),
 		Link::Unreachable { reason } => {
 			(
@@ -522,11 +497,11 @@ fn link_card(part: &StatusPart) -> Element {
 		}
 		Link::Ready => {
 			(
-				part.daemon.as_deref().map_or_else(
+				daemon.map_or_else(
 					|| "Connected".to_owned(),
 					|v| format!("Your private vault · {v}"),
 				),
-				"Your memory stays on this Mac. Only the agents you approve can read it."
+				"Your memory stays on this computer. Only the agents you approve can read it."
 					.to_owned(),
 			)
 		}
@@ -553,10 +528,11 @@ fn phone_card_for(state: &State, panel: PhonePanel) -> Element {
 	let open = panel != PhonePanel::Closed;
 	let mut view = View()
 		.class(CARD)
-		.child(Text("Phones").class(HEADING))
+		.child(Text("Your phone").class(HEADING))
 		.child(
 			Text(
-				"Pair the Quant app on your phone with this vault. Your memory stays on this Mac.",
+				"Pair the Quant app on your phone with this vault. The phone sends what it \
+				 notices here; your memory stays on this computer.",
 			)
 			.class(MUTED),
 		)
@@ -592,7 +568,7 @@ fn phone_panel(panel: PhonePanel) -> Element {
 		}
 		PhonePanel::Unavailable(reason) => {
 			View()
-				.class("gap-2 p-3 rounded-lg bg-[#FFF4DF] dark:bg-[#3D2E14]")
+				.class("gap-2 p-4 rounded-2xl border border-[#6B5320] bg-[#3D2E14]")
 				.child(Text(reason).class(BODY).test_id("phone-unavailable"))
 		}
 		PhonePanel::Ready(link) => phone_ready(&link),
@@ -600,38 +576,55 @@ fn phone_panel(panel: PhonePanel) -> Element {
 }
 
 fn phone_ready(link: &PhoneLink) -> Element {
-	let mut view = View().class("gap-3");
-	match link.qr.as_ref() {
-		Some(qr) => {
-			if let Some(element) = qr_element(qr) {
-				view = view
-					.child(View().class("flex-row justify-center").child(element))
-					.child(Text(PHONE_SCAN).class(BODY))
-					.child(Text(PHONE_FALLBACK).class(MUTED));
-			} else {
-				view = view.child(
-					Text("This QR code can't be drawn. Select and copy the link below instead.")
-						.class(MUTED)
-						.test_id("phone-qr-broken"),
-				);
-			}
-		}
-		None => {
-			view = view.child(
-				Text("This link is too long for a QR code. Select and copy it below.")
-					.class(MUTED)
-					.test_id("phone-no-qr"),
-			);
-		}
-	}
-	view.child(Text(PHONE_APPROVE).class(MUTED)).child(
+	let field = View().class(FIELD).child(
 		TextInput()
-			.class("text-xs")
+			.class(INPUT)
 			.value(link.link.clone())
 			.read_only(true)
 			.accessibility_label("Pairing link")
 			.test_id("phone-link"),
-	)
+	);
+	let steps = |first: Option<Element>| {
+		View()
+			.class("gap-2")
+			.children(first)
+			.child(Text(PHONE_APPROVE).class(MUTED))
+	};
+	let top = match link.qr.as_ref() {
+		Some(qr) => {
+			match qr_element(qr) {
+				Some(element) => {
+					View()
+						.class("flex-row items-center gap-5")
+						.child(View().class("p-2 rounded-2xl bg-white").child(element))
+						.child(
+							View()
+								.class("flex-1 gap-2")
+								.child(Text(PHONE_SCAN).class(BODY))
+								.child(Text(PHONE_FALLBACK).class(MUTED))
+								.child(Text(PHONE_APPROVE).class(MUTED)),
+						)
+				}
+				None => {
+					steps(Some(
+						Text(
+							"This QR code can't be drawn. Select and copy the link below instead.",
+						)
+						.class(MUTED)
+						.test_id("phone-qr-broken"),
+					))
+				}
+			}
+		}
+		None => {
+			steps(Some(
+				Text("This link is too long for a QR code. Select and copy it below.")
+					.class(MUTED)
+					.test_id("phone-no-qr"),
+			))
+		}
+	};
+	View().class("gap-3").child(top).child(field)
 }
 
 /// Draw a QR code in two vector paths: a white field covering the quiet zone
@@ -668,90 +661,6 @@ fn qr_pixels_per_module(side: u16) -> u16 {
 	(200 / side.max(1)).clamp(2, 5)
 }
 
-fn sources_card(state: &State, sources: &[SourceRow], paused: bool) -> Element {
-	let rows = sources.iter().map(|source| {
-		let state = state.clone();
-		let mut row = View()
-			.class("flex-row items-center gap-2")
-			.child(
-				Text(&source.name)
-					.class("w-20 text-sm font-medium text-[#1B1840] dark:text-[#F4F1FF]"),
-			)
-			.child(
-				Text(if source.running && !paused {
-					"● Active"
-				} else {
-					"○ Paused"
-				})
-				.class(if source.running && !paused {
-					"w-20 text-xs font-medium text-[#1E8F6A] dark:text-[#5BE0B3]"
-				} else {
-					"w-20 text-xs font-medium text-[#B7791F] dark:text-[#FFC46B]"
-				}),
-			)
-			.child(
-				Text(source.detail.clone().unwrap_or_default())
-					.class("flex-1 text-xs text-[#6A6590] dark:text-[#A9A3D6]"),
-			);
-		if let Some(pane) = source.settings {
-			row = row.child(
-				Button("Open Settings")
-					.test_id(format!("settings-{}", source.name))
-					.on_press(move || state.send(Command::OpenSettings { pane })),
-			);
-		}
-		row
-	});
-	View()
-		.class(CARD)
-		.child(Text("Capture sources").class(HEADING))
-		.children(rows)
-		.children(
-			sources
-				.is_empty()
-				.then(|| Text("No sources have reported yet.").class(MUTED)),
-		)
-}
-
-fn capture_card(state: &State, paused: bool) -> Element {
-	let row = View().class("flex-row flex-wrap gap-2");
-	let row = if paused {
-		let state = state.clone();
-		row.child(
-			Button("Resume")
-				.class(PRIMARY)
-				.test_id("resume")
-				.on_press(move || state.send(Command::Resume)),
-		)
-	} else {
-		row.children(
-			[
-				("Pause 30 minutes", Some(30)),
-				("Pause 1 hour", Some(60)),
-				("Pause until resumed", None),
-			]
-			.into_iter()
-			.map(|(label, minutes)| {
-				let state = state.clone();
-				Button(label)
-					.class(CONTROL)
-					.on_press(move || state.send(Command::Pause { minutes }))
-			}),
-		)
-	};
-	View()
-		.class(CARD)
-		.child(
-			Text(if paused {
-				"Capture is paused"
-			} else {
-				"Capture"
-			})
-			.class(HEADING),
-		)
-		.child(row)
-}
-
 fn moments_tab(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let renaming = state.renaming;
@@ -770,15 +679,35 @@ fn moments_tab(state: &State) -> Element {
 
 fn moments_view(state: &State, ready: bool, moments: &[Moment], renaming: Option<&str>) -> Element {
 	let save = View()
-		.class("flex-row flex-wrap gap-2")
-		.children([5, 15, 30, 60].map(|minutes| {
+		.class("flex-row items-center gap-2")
+		.child(Text("Clip the last").class("pr-1 text-xs font-medium text-[#A9A3D6]"))
+		.children(now::CLIPS.map(|(minutes, amount, unit)| {
 			let state = state.clone();
-			Button(format!("Save last {minutes} min"))
-				.class(CONTROL)
-				.enabled(ready)
-				.test_id(format!("save-{minutes}"))
-				.on_press(move || state.send(Command::Save { minutes }))
+			Button(if minutes < 60 {
+				format!("{minutes} min")
+			} else {
+				format!("{amount} {unit}")
+			})
+			.class(if ready {
+				CHIP
+			} else {
+				"px-3 py-1.5 rounded-full border border-[#2A2560] bg-[#141134] text-[#6A64A8] \
+				 text-xs opacity-50"
+			})
+			.enabled(ready)
+			.test_id(format!("save-{minutes}"))
+			.on_press(move || state.send(Command::Save { minutes }))
 		}));
+	let calls = moments
+		.iter()
+		.filter(|m| m.title.starts_with("Call on "))
+		.count();
+	let summary = match (moments.len(), calls) {
+		(0, _) => "Nothing kept yet".to_owned(),
+		(1, _) => "1 clip".to_owned(),
+		(n, 0) => format!("{n} clips"),
+		(n, c) => format!("{n} clips · {c} from calls"),
+	};
 	let list = moments
 		.iter()
 		.map(|moment| moment_row(state, moment, renaming == Some(&moment.id)));
@@ -786,65 +715,121 @@ fn moments_view(state: &State, ready: bool, moments: &[Moment], renaming: Option
 		.class("gap-3")
 		.child(
 			View()
-				.class(CARD)
-				.child(Text("Save what you just heard").class(HEADING))
-				.child(
-					Text("Quant keeps a rolling 24-hour audio buffer; saving keeps part of it.")
-						.class(MUTED),
-				)
+				.class("gap-1 px-1")
+				.child(Text("Clips").class(TITLE))
+				.child(Text(summary).class(MUTED)),
+		)
+		.child(
+			View()
+				.class("p-3 rounded-2xl border border-[#2A2560] bg-[#141134]")
 				.child(save),
 		)
 		.children(list)
 		.children(moments.is_empty().then(|| {
-			Text("No saved moments yet. Save the last few minutes from here or the menu bar.")
-				.class(MUTED)
+			View()
+				.class(
+					"items-center gap-3 px-6 py-10 rounded-3xl border border-[#2A2560] \
+					 bg-[#141134]",
+				)
+				.child(theme::tile(theme::Icon::Clip))
+				.child(Text("Your clips will live here").class(HEADING))
+				.child(
+					Text(
+						"Clip the last few minutes whenever something is worth keeping. Calls are \
+						 kept here on their own, with a transcript.",
+					)
+					.class("text-xs leading-relaxed text-center text-[#A9A3D6]"),
+				)
 		}))
 }
 
 fn moment_row(state: &State, moment: &Moment, renaming: bool) -> Element {
 	let id = moment.id.clone();
-	let mut card = View().class(CARD);
+	let call = moment.title.starts_with("Call on ");
+	let mut text = View().class("flex-1 gap-1");
 	if renaming {
 		let title = state.title;
 		let (save, cancel) = (state.clone(), state.clone());
 		let save_id = id.clone();
-		card = card.child(
+		text = text.child(
 			View()
 				.class("flex-row items-center gap-2")
 				.child(
-					TextInput()
-						.class("flex-1")
-						.value(moment.title.clone())
-						.accessibility_label("Title")
-						.test_id("rename-title")
-						.on_change(move |text: &str| title.set(text.to_owned())),
+					View().class(FIELD_GROW).child(
+						TextInput()
+							.class(INPUT)
+							.value(moment.title.clone())
+							.accessibility_label("Title")
+							.test_id("rename-title")
+							.on_change(move |text: &str| title.set(text.to_owned())),
+					),
 				)
-				.child(Button("Save").test_id("rename-save").on_press(move || {
-					save.send(Command::Rename {
-						id: save_id.clone(),
-						title: save.title.get_untracked(),
-					});
-					save.renaming.set(None);
-				}))
-				.child(Button("Cancel").on_press(move || cancel.renaming.set(None))),
+				.child(
+					Button("Save")
+						.class(PRIMARY)
+						.test_id("rename-save")
+						.on_press(move || {
+							save.send(Command::Rename {
+								id: save_id.clone(),
+								title: save.title.get_untracked(),
+							});
+							save.renaming.set(None);
+						}),
+				)
+				.child(
+					Button("Cancel")
+						.class(CONTROL)
+						.on_press(move || cancel.renaming.set(None)),
+				),
 		);
 	} else {
-		card = card.child(Text(&moment.title).class(HEADING));
+		text = text.child(Text(&moment.title).class("text-base font-semibold text-[#F4F1FF]"));
 	}
-	card = card.child(Text(format!("{} · {}", moment.when, moment.duration)).class(MUTED));
+	text = text.child(
+		Text(format!(
+			"{}{} · {}",
+			if call { "Call · " } else { "" },
+			moment.when,
+			moment.duration
+		))
+		.class(CAPTION),
+	);
+	let mut card = View().class(CARD).child(
+		View()
+			.class("flex-row items-start gap-3")
+			.child(if call {
+				theme::tile(theme::Icon::Call)
+			} else {
+				theme::tile(theme::Icon::Clip)
+			})
+			.child(text),
+	);
 	if let Some(snippet) = &moment.snippet {
-		card = card.child(Text(snippet).class(BODY));
+		card = card.child(
+			View()
+				.class("px-4 py-3 rounded-2xl border-l-2 border-[#6B5BF5] bg-[#100E2A]")
+				.child(
+					Text(format!("“{snippet}”")).class("text-sm leading-relaxed text-[#CFC8FF]"),
+				),
+		);
 	}
 	let (play, rename) = (state.clone(), state.clone());
 	let (play_id, title) = (id.clone(), moment.title.clone());
 	card.child(
 		View()
-			.class("flex-row gap-2")
+			.class("flex-row items-center gap-2")
 			.child(
-				Button("Play")
-					.class(CONTROL)
+				Pressable(format!("Play {}", moment.title))
+					.class(if moment.playable {
+						"flex-row items-center gap-2 px-4 py-2 rounded-xl bg-[#6B5BF5] \
+						 active:bg-[#5A4AE6]"
+					} else {
+						"flex-row items-center gap-2 px-4 py-2 rounded-xl bg-[#221E4F] opacity-50"
+					})
 					.enabled(moment.playable)
 					.test_id(format!("play-{id}"))
+					.child(theme::icon(theme::Icon::Play, "w-4 h-4 text-white"))
+					.child(Text("Play").class("text-xs font-semibold text-white"))
 					.on_press(move || {
 						play.send(Command::Play {
 							id: play_id.clone(),
@@ -853,7 +838,7 @@ fn moment_row(state: &State, moment: &Moment, renaming: bool) -> Element {
 			)
 			.child(
 				Button("Rename")
-					.class(CONTROL)
+					.class(QUIET)
 					.test_id(format!("rename-{id}"))
 					.on_press(move || {
 						rename.title.set(title.clone());
@@ -1058,8 +1043,11 @@ fn grant_card(state: &State, grant: &GrantRow) -> Element {
 fn devices_tab(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let touch_id = state.touch_id;
+	let phone = state.clone();
 	let state = state.clone();
-	For(
+	// Pairing a phone needs no unlock, and sits outside the owner region so
+	// copying the link keeps its selection while the snapshot refreshes.
+	View().class("gap-4").child(phone_card(&phone)).child(For(
 		move || {
 			let (owner_devices, device_id) = snapshot.with(|s| {
 				(
@@ -1086,7 +1074,7 @@ fn devices_tab(state: &State) -> Element {
 				None => locked("Unlock to manage owner devices."),
 			}
 		},
-	)
+	))
 }
 
 fn devices_view(
@@ -1096,16 +1084,16 @@ fn devices_view(
 	device_id: Option<&str>,
 	availability: &TouchIdAvailability,
 ) -> Element {
+	// Only a Mac answers the Touch ID check; elsewhere the card stays away.
+	let touch_id = availability.available || availability.reason.is_some() || device_id.is_some();
 	View()
 		.class("gap-3")
-		.child(touch_id_card(
-			state,
-			devices,
-			passphrase_session,
-			device_id,
-			availability,
-		))
-		.child(Text("Owner devices").class(HEADING))
+		.children(
+			touch_id.then(|| {
+				touch_id_card(state, devices, passphrase_session, device_id, availability)
+			}),
+		)
+		.child(Text("Owner devices").class("px-1 pt-2 text-sm font-semibold text-[#F4F1FF]"))
 		.children(
 			devices
 				.iter()
@@ -1114,7 +1102,7 @@ fn devices_view(
 		.children(
 			devices
 				.is_empty()
-				.then(|| Text("No owner devices enrolled.").class(MUTED)),
+				.then(|| Text("No owner devices enrolled.").class("px-1 text-xs text-[#A9A3D6]")),
 		)
 }
 
@@ -1587,10 +1575,7 @@ fn owner_bar(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let (unlock, lock) = (state.clone(), state.clone());
 	View()
-		.class(
-			"gap-3 px-5 py-4 border-t border-[#E9E6FB] bg-white dark:border-[#2A2560] \
-			 dark:bg-[#17143A]",
-		)
+		.class("gap-3 px-6 py-4 border-t border-[#221E4F] bg-[#120F2E]")
 		.child(Show(
 			move || snapshot.with(|s| s.owner.is_none()),
 			move || unlock_form(&unlock),
@@ -1621,19 +1606,24 @@ fn unlock_form(state: &State) -> Element {
 	let submit = state.clone();
 	let touch = state.clone();
 	View()
-		.class("gap-2")
+		.class("gap-3")
 		.child(
-			Text(move || {
-				snapshot.with(|s| {
-					s.unlock_reason.clone().unwrap_or_else(|| {
-						"Approving agents, pausing, and the audit log need your passphrase. It is \
-						 kept for this session only, never stored."
-							.to_owned()
+			View()
+				.class("flex-row items-center gap-3")
+				.child(theme::icon(theme::Icon::Lock, theme::ICON))
+				.child(
+					Text(move || {
+						snapshot.with(|s| {
+							s.unlock_reason.clone().unwrap_or_else(|| {
+								"Approving agents, pausing, and the audit log need your \
+								 passphrase. It is kept for this session only, never stored."
+									.to_owned()
+							})
+						})
 					})
-				})
-			})
-			.class(MUTED)
-			.test_id("unlock-reason"),
+					.class("flex-1 text-xs leading-relaxed text-[#A9A3D6]")
+					.test_id("unlock-reason"),
+				),
 		)
 		.child(Show(
 			move || snapshot.with(|s| s.touch_id.device_id.is_some()),
@@ -1641,6 +1631,7 @@ fn unlock_form(state: &State) -> Element {
 				let touch = touch.clone();
 				View().class("flex-row items-center gap-2").child(
 					Button("Unlock with Touch ID")
+						.class(CONTROL)
 						.test_id("unlock-touch-id")
 						.on_press(move || start_unlock_touch_id(&touch)),
 				)
@@ -1650,12 +1641,14 @@ fn unlock_form(state: &State) -> Element {
 			View()
 				.class("flex-row items-center gap-2")
 				.child(
-					PasswordInput()
-						.class("flex-1")
-						.placeholder("Vault passphrase")
-						.accessibility_label("Vault passphrase")
-						.test_id("passphrase")
-						.on_change(move |text: &str| passphrase.set(text.to_owned())),
+					View().class(FIELD_GROW).child(
+						PasswordInput()
+							.class(INPUT)
+							.placeholder("Vault passphrase")
+							.accessibility_label("Vault passphrase")
+							.test_id("passphrase")
+							.on_change(move |text: &str| passphrase.set(text.to_owned())),
+					),
 				)
 				.child(
 					Button("Unlock")
@@ -1677,7 +1670,8 @@ fn lock_bar(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let state = state.clone();
 	View()
-		.class("flex-row items-center justify-between gap-2")
+		.class("flex-row items-center gap-3")
+		.child(theme::icon(theme::Icon::Shield, theme::ICON_OK))
 		.child(
 			Text(move || {
 				snapshot.with(|s| {
@@ -1687,7 +1681,7 @@ fn lock_bar(state: &State) -> Element {
 						.unwrap_or_default()
 				})
 			})
-			.class(MUTED),
+			.class("flex-1 text-xs text-[#A9A3D6]"),
 		)
 		.child(
 			Button("Lock")
@@ -1706,11 +1700,12 @@ mod tests {
 	use leptoskit_testing::WidgetTester;
 	use quant_model::Notice;
 	use quant_model::OwnerView;
+	use quant_model::SourceRow;
 
 	use super::*;
 
 	fn harness(snapshot: Snapshot) -> (WidgetTester, State, Arc<Mutex<Vec<Command>>>) {
-		harness_sized(snapshot, 900.0)
+		harness_sized(snapshot, 1100.0)
 	}
 
 	/// A window taller than the real one, so a test reaches every row.
@@ -1836,7 +1831,7 @@ mod tests {
 		tester
 			.get_by_text("Nothing recorded in that window")
 			.unwrap();
-		tester.get_by_text("Your private vault · 0.1.0").unwrap();
+		tester.get_by_text("Get that bit back.").unwrap();
 		tester.tap(&Finder::test_id("settings-screen")).unwrap();
 		assert_eq!(
 			sent.lock().unwrap().as_slice(),
@@ -1844,6 +1839,34 @@ mod tests {
 				pane: quant_model::Settings::ScreenRecording
 			}]
 		);
+	}
+
+	#[test]
+	fn now_clips_the_last_minutes_in_one_tap() {
+		let (mut tester, state, sent) = harness(ready());
+		tester.get_by_text("Get that bit back.").unwrap();
+		tester.tap(&Finder::test_id("save-5")).unwrap();
+		tester.tap(&Finder::test_id("save-60")).unwrap();
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[Command::Save { minutes: 5 }, Command::Save { minutes: 60 }]
+		);
+		tester.tap(&Finder::test_id("all-clips")).unwrap();
+		assert_eq!(state.tab.get(), Tab::Moments);
+	}
+
+	#[test]
+	fn now_says_why_nothing_is_recording_while_paused() {
+		let mut snapshot = ready();
+		snapshot.paused = true;
+		let (mut tester, _, sent) = harness_sized(snapshot, 1600.0);
+		tester.get_by_text("NOT RECORDING").unwrap();
+		tester
+			.get_by_text("Capture is paused. Resume to keep recording.")
+			.unwrap();
+		assert!(tester.tap(&Finder::test_id("save-5")).is_err());
+		tester.tap(&Finder::test_id("resume")).unwrap();
+		assert_eq!(sent.lock().unwrap().as_slice(), [Command::Resume]);
 	}
 
 	#[test]
@@ -2249,8 +2272,8 @@ mod tests {
 	#[test]
 	fn moments_save_play_and_rename() {
 		let (mut tester, _, sent) = harness(ready());
-		tester.tap(&Finder::test_id("tab-Moments")).unwrap();
-		tester.get_by_text("we agreed on Tuesday").unwrap();
+		tester.tap(&Finder::test_id("tab-Clips")).unwrap();
+		tester.get_by_text("“we agreed on Tuesday”").unwrap();
 		tester.tap(&Finder::test_id("save-15")).unwrap();
 		tester.tap(&Finder::test_id("play-m1")).unwrap();
 		tester.tap(&Finder::test_id("rename-m1")).unwrap();
@@ -2432,6 +2455,7 @@ mod tests {
 	#[test]
 	fn connect_a_phone_works_at_the_real_desktop_viewport() {
 		let (mut tester, state, sent) = desktop_harness(ready());
+		tester.tap(&Finder::test_id("tab-Devices")).unwrap();
 		tester.tap(&Finder::test_id("connect-phone")).unwrap();
 		assert_eq!(state.phone.get(), PhonePanel::Loading);
 		assert_eq!(sent.lock().unwrap().as_slice(), [Command::PhoneLink]);
@@ -2479,6 +2503,7 @@ mod tests {
 	#[test]
 	fn missing_or_unrenderable_qr_omits_camera_instructions() {
 		let (mut tester, state, _) = desktop_harness(ready());
+		tester.tap(&Finder::test_id("tab-Devices")).unwrap();
 		state.phone.set(PhonePanel::Ready(PhoneLink {
 			link: "quant://link?addr=192.168.1.4:7717&fp=abc123&vault=v1".into(),
 			qr: None,
@@ -2508,6 +2533,7 @@ mod tests {
 	#[test]
 	fn hiding_and_reopening_ignores_stale_phone_link_replies() {
 		let (mut tester, state, _) = desktop_harness(ready());
+		tester.tap(&Finder::test_id("tab-Devices")).unwrap();
 		tester.tap(&Finder::test_id("connect-phone")).unwrap();
 		let first = state.phone_generation();
 		tester.tap(&Finder::test_id("phone-hide")).unwrap();
@@ -2545,6 +2571,7 @@ mod tests {
 	#[test]
 	fn a_local_only_vault_shows_the_next_step() {
 		let (mut tester, state, _) = desktop_harness(ready());
+		tester.tap(&Finder::test_id("tab-Devices")).unwrap();
 		tester.tap(&Finder::test_id("connect-phone")).unwrap();
 		let generation = state.phone_generation();
 		let next = "Run `quant service install --tcp 0.0.0.0:7717`, then try again.";
