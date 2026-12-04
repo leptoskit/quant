@@ -125,7 +125,12 @@ pub fn saved(minutes: u32, clip: &SavedClip) -> (String, bool) {
 			false,
 		)
 	} else {
-		(format!("Saved the last {minutes} minutes"), false)
+		let span = match minutes {
+			1 => "minute".to_owned(),
+			60 => "hour".to_owned(),
+			_ => format!("{minutes} minutes"),
+		};
+		(format!("Saved the last {span}. It's under Clips."), false)
 	}
 }
 
@@ -311,7 +316,10 @@ mod tests {
 		);
 		assert_eq!(
 			saved(15, &clip(from, 15, 1_000)),
-			("Saved the last 15 minutes".to_owned(), false)
+			(
+				"Saved the last 15 minutes. It's under Clips.".to_owned(),
+				false
+			)
 		);
 		let late = now - SignedDuration::from_mins(4);
 		assert_eq!(

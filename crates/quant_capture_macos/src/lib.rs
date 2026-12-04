@@ -81,7 +81,12 @@ pub use transcribe::Transcribe;
 pub use transcribe::transcribe;
 
 /// The names sources report their status under, in start order.
-pub const SOURCES: [&str; 6] = ["apps", "input", "screen", "audio", "rewind", "calls"];
+#[cfg(not(target_os = "linux"))]
+pub const SOURCES: &[&str] = &["apps", "input", "screen", "audio", "rewind", "calls"];
+/// The names sources report their status under, in start order. Linux has
+/// no screenshots, input counts or live listener yet, so they are not listed.
+#[cfg(target_os = "linux")]
+pub const SOURCES: &[&str] = &["apps", "rewind", "calls"];
 
 /// Start capturing. Each enabled source runs on its own thread until the
 /// returned handle is stopped or dropped.
@@ -97,7 +102,7 @@ pub fn spawn(config: CaptureConfig, sink: Arc<dyn Sink>, device: DeviceId) -> Ca
 	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 	let threads = {
 		let _ = (config, device);
-		for source in SOURCES {
+		for &source in SOURCES {
 			sink.status(
 				source,
 				false,

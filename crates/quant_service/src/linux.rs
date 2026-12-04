@@ -35,8 +35,12 @@ use crate::daemon::Request;
 use crate::daemon::Shared;
 
 /// The most a snapshot or a reply may take on the wire: History pages and
-/// QR codes are the largest.
-const REPLY_LIMIT: usize = 8 * 1024 * 1024;
+/// QR codes are the largest, well under this.
+///
+/// The GTK host reserves twice this for every call in flight out of 32 MiB
+/// in all, and the window always has a watch waiting. At 8 MiB a second call
+/// was refused as "bridge capacity exceeded"; 2 MiB leaves room for seven.
+const REPLY_LIMIT: usize = 2 * 1024 * 1024;
 
 /// Start the daemon worker and return the window's capability. `cache` is
 /// where clips wait while they play.

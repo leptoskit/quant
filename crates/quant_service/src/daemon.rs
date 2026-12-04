@@ -1751,10 +1751,16 @@ fn moment(record: &ServedRecord, now: Timestamp, tz: &TimeZone) -> Moment {
 		.unwrap_or_default();
 	Moment {
 		id: record.id.to_string(),
-		title,
 		when: words::when(record.start, now, tz),
 		duration: words::duration(length),
-		snippet: record.text.as_deref().and_then(|t| words::snippet(t, 120)),
+		// A clip with no transcript yet carries its title as text; saying it
+		// twice reads like a transcript.
+		snippet: record
+			.text
+			.as_deref()
+			.filter(|text| text.trim() != title)
+			.and_then(|t| words::snippet(t, 120)),
+		title,
 		playable: record.media.is_some(),
 	}
 }

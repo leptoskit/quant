@@ -140,17 +140,9 @@ pub(crate) fn spawn(
 		calls.enabled,
 		Box::new(move |cx| calls::run(cx, &calls)),
 	);
-	for (name, enabled) in [
-		("screen", screen.enabled),
-		("input", input.enabled),
-		("audio", audio.enabled),
-	] {
-		let detail = if enabled {
-			"not available on Linux yet"
-		} else {
-			"disabled"
-		};
-		context.sink.status(name, false, Some(detail.to_owned()));
-	}
+	// Screenshots, input counts and the live listener have no Linux side
+	// yet. They report nothing, so the window and `quant status` list only
+	// what this computer can record instead of three sources forever off.
+	let _ = (input, audio);
 	threads
 }
