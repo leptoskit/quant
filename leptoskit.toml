@@ -29,6 +29,28 @@ image_size = 200
 background = "#0E0C24"
 icon_background = "#0E0C24"
 
+# LeptosKit Cloud reads this file without a target and builds only the root
+# Dockerfile, so the one app Quant ships there is the relay: the root
+# Dockerfile is a copy of deploy/relay/Dockerfile, and these two tables are
+# the relay's. Every named target below sets its own database, so this
+# `[db]` reaches only `lk cloud`: it gives the relay its SQLite volume at
+# /data. See docs/deployment-plan.md, section 12.
+[db]
+dialect = "sqlite"
+crate = "relay_db"
+migrations = "crates/relay_db/migrations"
+url_env = "DATABASE_URL"
+
+# One always-on replica: the relay keeps who is connected in memory, so a
+# second replica or a sleep would split or drop daemons and their clients.
+# `lk cloud launch` adds `project` here; from then on plain `lk deploy`
+# ships the relay to Cloud.
+[cloud.environments.production]
+size = "xs"
+min = 1
+max = 1
+sleep = "never"
+
 [frontends.app]
 package = "quant_app"
 render = "csr"

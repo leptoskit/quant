@@ -171,7 +171,7 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Cargo.toml Cargo.lock deploy/landing/Dockerfile deploy/relay/Dockerfile
+          git add Cargo.toml Cargo.lock deploy/landing/Dockerfile deploy/relay/Dockerfile Dockerfile
           git commit -m "chore(sdk): bump leptoskit to ${SHORT_REV}"
           HEAD_SHA=$(git rev-parse HEAD)
           git push --force origin HEAD:refs/heads/chore/sync-leptoskit

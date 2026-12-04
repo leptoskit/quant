@@ -54,6 +54,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	}
 	match cli.command.unwrap_or(Command::Serve) {
 		Command::Serve => {
+			if let Ok(codes) = std::env::var("RELAY_INVITES") {
+				let added = relay::seed_invites(&db, &codes).await?;
+				// Say how many, never which: the codes are secrets.
+				println!("added {} invite(s) from RELAY_INVITES", added.len());
+			}
 			let registration = registration_from_env()?;
 			let readiness = Readiness::new();
 			let migrated = readiness.check("migrations");

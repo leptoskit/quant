@@ -13,7 +13,7 @@ resources and release artifacts remain destinations of this one application.
 | Destination | Artifact and location | First release path |
 | --- | --- | --- |
 | `landing` | SSR server and browser bundle; `deploy/landing/` | Staging, then public website. No vault credentials or database. |
-| `relay` | Relay server image; `deploy/relay/` | Staging, then an invite-gated pilot on one persistent instance. |
+| `relay` | Relay server image; `deploy/relay/` (the root `Dockerfile` is a copy for LeptosKit Cloud) | LeptosKit Cloud with one always-on replica (section 12), or Fly staging then an invite-gated pilot on one persistent instance (section 7). |
 | `desktop` | Signed macOS app plus the `quant` CLI/daemon | Local install, owner pilot, then signed public distribution after packaging gates pass. |
 | `desktop-preview` | Quant Preview macOS app (`dev.leptoskit.quant.preview`) with labelled synthetic data and no vault service or Touch ID plugin | Local design review and screenshots only. See the [preview guide](ui-preview.md). |
 | `web` | Product browser frontend and local owner gateway | Loopback development builds. Distribution follows the web gate in section 10. |
@@ -905,33 +905,75 @@ successful CI run with an already deployed release.
 
 ## 12. LeptosKit Cloud
 
-LeptosKit Cloud is the SDK's managed hosting. It is not publicly live, and
-nothing in this plan uses it yet; Fly remains the reference path.
+LeptosKit Cloud is the SDK's managed hosting, and the relay is ready to ship
+there. The vault, the daemon and the capture pipeline stay on the owner's
+machine, as with any other host; the relay only joins clients to the daemon
+and sees TLS bytes. Fly remains the path for the landing site.
 
-Only `landing` and `relay` could ever run there. The vault, the daemon and the
-capture pipeline stay on the owner's machine, as with any other host. Both
-servers already meet Cloud's runtime contract as the pinned SDK defines it:
-`/healthz` and `/readyz` (the relay target declares `probes = true`), graceful
-shutdown inside the grace period, a read-only root filesystem, port 3000, and a
-numeric non-root user.
+### How the relay is wired for Cloud
 
-What blocks using it is in the SDK at the current pin, not in Quant:
+At the pinned SDK, `lk cloud` reads `leptoskit.toml` without a target and the
+Cloud builder builds only the repository's root `Dockerfile`. So:
 
-- `[cloud]` is a single top-level table and `lk cloud` and `lk deploy` ignore
-  `--app-target`, so one `leptoskit.toml` can describe only one hosted app, and
-  Quant has two.
-- The Cloud builder only looks for a `Dockerfile` at the repository root, and
-  Quant's are under `deploy/`.
+- The root `Dockerfile` is a byte-for-byte copy of `deploy/relay/Dockerfile`.
+  `scripts/check-project.py` fails when they differ, and
+  `scripts/update-leptoskit.py` and `sync-leptoskit.yml` update both.
+- The top-level `[db]` names the relay's SQLite database. Every named target
+  sets its own database, so it reaches only `lk cloud`, where it gives the
+  relay a 1 GiB volume at `/data` with daily backups and sets `DATABASE_URL`
+  to `sqlite:///data/app.db`.
+- `[cloud.environments.production]` runs exactly one always-on replica
+  (`size = "xs"`, `min = 1`, `max = 1`, `sleep = "never"`), because the relay
+  keeps its connection routing in process memory.
+- Cloud has no way to run `relay invite add` in a container, so the relay adds
+  the codes in the `RELAY_INVITES` secret (separated by commas or spaces) when
+  it starts. Codes already in the database, spent or not, are left alone, so a
+  restart never reopens one.
 
-Gates before adopting LeptosKit Cloud once those SDK limits are lifted:
+`lk cloud estimate` shows the plan without signing in. It must read one
+`production` environment with `dialect = "sqlite"` and scale 1 to 1.
 
-- Do not add `[cloud].project` to `leptoskit.toml` before then, because it makes
-  plain `lk deploy` ship to Cloud.
-- Run the relay as exactly one always-on instance (`min = 1`, `max = 1`,
-  `sleep = "never"`), because its connection routing is in process memory.
-- Provide another route for `relay invite add` before deploying the relay
-  there, because Cloud has no way to run a one-off command in a container and
-  invite-only registration starts closed.
-- Verify on the live service that UID 10001 can write the mounted `/data` volume
-  and that a `wss://` connection survives more than two minutes idle through its
-  proxy.
+### First deployment
+
+```sh
+export LEPTOSKIT_CLOUD_URL=https://cloud.example.com   # the operator's control plane
+lk cloud login
+lk cloud estimate
+RELAY_INVITES=$(openssl rand -hex 12) lk cloud secret set RELAY_INVITES --from-env RELAY_INVITES
+lk cloud launch      # creates the project, writes [cloud].project, ships the first release
+lk cloud status      # the HTTPS hostname and readiness
+lk cloud logs --follow
+```
+
+Keep the invite code: it is what `quant relay` needs on the owner's machine.
+`lk cloud launch` writes `project` into `[cloud]`; commit that line. From then
+on plain `lk deploy` ships the relay to Cloud, and `lk cloud rollback <n>`
+returns to an earlier release. To issue another invite, add it to the secret
+(`lk cloud secret set RELAY_INVITES --from-env RELAY_INVITES` with both codes)
+and redeploy.
+
+Then point the owner's daemon at it, with the hostname from
+`lk cloud status`, and check it stays connected:
+
+```sh
+quant relay set wss://<relay-host> --invite <code>
+quant relay status
+quant link        # the printed link now carries relay= and rid=
+```
+
+### Acceptance gates on the live service
+
+These need the live control plane and stay open until someone records them for
+the release:
+
+- `/data` is writable by UID 10001. The image runs as `10001:10001`; if the
+  volume mounts root-owned, the relay fails at its first migration, visible in
+  `lk cloud logs`.
+- A `wss://` connection survives more than two minutes idle through Cloud's
+  proxy (the relay's idle timeout is `RELAY_IDLE_SECS`, 300 by default).
+- A restart (`lk deploy` of the same source) keeps registrations and spent
+  invites, and `lk cloud db backups` lists a backup that restores.
+- A phone and the CLI reach the daemon through the relay from outside the home
+  network.
+
+Until they pass, keep the Fly relay as the fallback described in section 7.

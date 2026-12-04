@@ -48,6 +48,45 @@ pub fn registration_from_env() -> std::io::Result<RegistrationMode> {
 	}
 }
 
+/// Make sure every invite in `codes` exists, and return the ones added.
+///
+/// `codes` is `RELAY_INVITES`: codes separated by commas or white space. A
+/// host with no way to run `relay invite add` in its container, such as
+/// the managed Leptoskit cloud, sets it as a secret instead. A code that is
+/// already there, spent or not, is left alone, so restarts never reopen one.
+///
+/// # Errors
+///
+/// When the database cannot be read or written.
+pub async fn seed_invites(
+	db: &leptoskit_db::Db,
+	codes: &str,
+) -> Result<Vec<String>, leptoskit_db::DbError> {
+	let mut added = Vec::new();
+	for code in codes
+		.split(|c: char| c == ',' || c.is_whitespace())
+		.filter(|code| !code.is_empty())
+	{
+		let known = relay_db::Invite::query()
+			.filter(|row| row.code.eq(code))
+			.first(db)
+			.await?
+			.is_some();
+		if known || added.iter().any(|seen| seen == code) {
+			continue;
+		}
+		relay_db::NewInvite {
+			code: code.to_owned(),
+			used_by: None,
+			used_at: None,
+		}
+		.insert(db)
+		.await?;
+		added.push(code.to_owned());
+	}
+	Ok(added)
+}
+
 /// The limits this relay enforces, from `RELAY_*` environment variables:
 /// `RELAY_MAX_CONNECTIONS`, `RELAY_BYTES_PER_DAY`, `RELAY_MAX_FRAME`,
 /// `RELAY_IDLE_SECS`, `RELAY_ACCEPT_SECS`, `RELAY_PENDING_CONNECTS`.
