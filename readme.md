@@ -6,6 +6,8 @@ Quant records what you do — what is on your screens, what you hear and say, wh
 
 > **Status: early.** The vault, access control, daemon, CLI, MCP server, and macOS capture work and are tested end to end. The Android collector (built with [leptoskit](https://github.com/leptoskit/leptoskit)) builds and runs as a [development app](docs/phone.md); it has not been measured on devices or released. Single user by design.
 
+**New here?** [Start recording today](docs/start-here.md) covers macOS, Linux and an Android phone in one page.
+
 ## Why
 
 Questions like "how did I sleep after late coffee?", "when do I focus best?", or "what did we agree on in Tuesday's call?" are answerable from data you already produce. The data is also the most sensitive you have. Quant treats both facts as requirements:
