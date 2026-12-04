@@ -5,6 +5,7 @@ members = [
 	"platforms/android",
 	"platforms/harmonyos",
 	"platforms/ios",
+	"platforms/linux",
 	"platforms/macos",
 	"platforms/watchos",
 	"platforms/wearos",

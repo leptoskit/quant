@@ -104,7 +104,7 @@ impl Service {
 						.complete(call.id, Err(Error::InvalidArgument))?;
 					return Ok(true);
 				};
-				if let Some(job) = Self::command(command) {
+				if let Some(job) = job_for(command) {
 					self.next_ticket += 1;
 					self.commands.insert(self.next_ticket, call.id);
 					self.core.send(job, Some(self.next_ticket));
@@ -130,61 +130,6 @@ impl Service {
 		}
 	}
 
-	/// The worker's job for a command, or `None` when it is done here.
-	fn command(command: Command) -> Option<Job> {
-		Some(match command {
-			Command::Refresh => Job::Refresh { moments: true },
-			Command::Unlock { passphrase } => Job::Unlock(Zeroizing::new(passphrase)),
-			Command::Lock => Job::Lock,
-			Command::Pause { minutes } => Job::Pause(minutes),
-			Command::Resume => Job::Resume,
-			Command::Save { minutes } => Job::Save(minutes),
-			Command::Approve {
-				client,
-				scopes,
-				lookback_hours,
-				deny_classes,
-			} => {
-				Job::Approve {
-					client,
-					scopes,
-					lookback_hours,
-					deny_classes,
-				}
-			}
-			Command::Deny { client } => Job::Deny(client),
-			Command::Revoke { grant } => Job::Revoke(grant),
-			Command::Play { id } => Job::Play(id),
-			Command::Rename { id, title } => Job::Rename { id, title },
-			Command::OpenSettings { pane } => {
-				crate::desktop::open_url(pane.url());
-				return None;
-			}
-			Command::OpenAtLogin { enabled } => Job::OpenAtLogin(enabled),
-			Command::TouchIdChallenge => Job::TouchIdChallenge,
-			Command::UnlockWithDevice {
-				device,
-				challenge,
-				signature,
-			} => {
-				Job::UnlockWithDevice {
-					device,
-					challenge,
-					signature,
-				}
-			}
-			Command::EnrolTouchId { public_key } => Job::EnrolTouchId { public_key },
-			Command::TouchIdOff => Job::TouchIdOff,
-			Command::RevokeDevice { device } => Job::RevokeDevice(device),
-			Command::PhoneLink => Job::PhoneLink,
-			Command::History(query) => Job::History(query),
-			Command::Forget { ids } => Job::Forget(ids),
-			Command::ForgetSpan(span) => Job::ForgetSpan(span),
-			Command::CaptureSettings => Job::CaptureSettings,
-			Command::ChangeCapture(change) => Job::ChangeCapture(change),
-		})
-	}
-
 	/// Answer every watch that has not seen the current snapshot.
 	fn answer_watchers(&mut self, host: &mut WasmHost<HeadlessBackend>) -> Result<bool, Error> {
 		let version = self.snapshot.version;
@@ -202,6 +147,61 @@ impl Service {
 		}
 		Ok(true)
 	}
+}
+
+/// The worker's job for a command, or `None` when it is done here.
+pub(crate) fn job_for(command: Command) -> Option<Job> {
+	Some(match command {
+		Command::Refresh => Job::Refresh { moments: true },
+		Command::Unlock { passphrase } => Job::Unlock(Zeroizing::new(passphrase)),
+		Command::Lock => Job::Lock,
+		Command::Pause { minutes } => Job::Pause(minutes),
+		Command::Resume => Job::Resume,
+		Command::Save { minutes } => Job::Save(minutes),
+		Command::Approve {
+			client,
+			scopes,
+			lookback_hours,
+			deny_classes,
+		} => {
+			Job::Approve {
+				client,
+				scopes,
+				lookback_hours,
+				deny_classes,
+			}
+		}
+		Command::Deny { client } => Job::Deny(client),
+		Command::Revoke { grant } => Job::Revoke(grant),
+		Command::Play { id } => Job::Play(id),
+		Command::Rename { id, title } => Job::Rename { id, title },
+		Command::OpenSettings { pane } => {
+			crate::desktop::open_url(pane.url());
+			return None;
+		}
+		Command::OpenAtLogin { enabled } => Job::OpenAtLogin(enabled),
+		Command::TouchIdChallenge => Job::TouchIdChallenge,
+		Command::UnlockWithDevice {
+			device,
+			challenge,
+			signature,
+		} => {
+			Job::UnlockWithDevice {
+				device,
+				challenge,
+				signature,
+			}
+		}
+		Command::EnrolTouchId { public_key } => Job::EnrolTouchId { public_key },
+		Command::TouchIdOff => Job::TouchIdOff,
+		Command::RevokeDevice { device } => Job::RevokeDevice(device),
+		Command::PhoneLink => Job::PhoneLink,
+		Command::History(query) => Job::History(query),
+		Command::Forget { ids } => Job::Forget(ids),
+		Command::ForgetSpan(span) => Job::ForgetSpan(span),
+		Command::CaptureSettings => Job::CaptureSettings,
+		Command::ChangeCapture(change) => Job::ChangeCapture(change),
+	})
 }
 
 fn reply(host: &mut WasmHost<HeadlessBackend>, call: CallId, reply: &Reply) -> Result<(), Error> {

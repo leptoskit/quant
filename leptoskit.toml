@@ -7,7 +7,7 @@ name = "quant"
 version = "0.1.0"
 default_target = "desktop"
 default_platform = "macos"
-platforms = ["web", "server", "macos", "android", "ios", "wearos", "watchos", "harmonyos"]
+platforms = ["web", "server", "macos", "linux", "android", "ios", "wearos", "watchos", "harmonyos"]
 icon = "assets/brand/icon.svg"
 
 # The full-bleed drawing, for platforms that mask the icon themselves.
@@ -113,6 +113,47 @@ missing-plugins = "error"
 [targets.landing]
 platform = "web"
 frontend = "landing"
+
+# The same window on Linux, drawn with GTK by the app-owned runner in
+# platforms/linux. The runner installs the window's capability from
+# quant_service itself (the generated registrant cannot run app services on
+# Linux), so no plugin is selected here. Capture is the daemon's job.
+[targets.linux]
+platform = "linux"
+frontend = "desktop"
+
+[targets.linux.build]
+client_package = "quant_app"
+
+[targets.linux.build.inputs]
+assets = "assets/app"
+
+[targets.linux.native]
+package_id = "dev.leptoskit.quant"
+viewport_width = 720.0
+viewport_height = 860.0
+plugins = []
+missing-plugins = "error"
+
+# The Linux window with synthetic data, for design review and screenshots.
+[targets.linux-preview]
+platform = "linux"
+frontend = "desktop"
+
+[targets.linux-preview.build]
+backend = false
+client_package = "quant_app"
+features = ["ui-preview"]
+
+[targets.linux-preview.build.inputs]
+assets = "assets/app"
+
+[targets.linux-preview.native]
+package_id = "dev.leptoskit.quant.preview"
+viewport_width = 720.0
+viewport_height = 860.0
+plugins = []
+missing-plugins = "error"
 
 # Local design review only: the guest uses synthetic data and no vault bridge.
 [targets.desktop-preview]

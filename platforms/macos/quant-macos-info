@@ -4,6 +4,12 @@ set -eu
 # Leptoskit's generation hook runs under the native build lock. Its macOS
 # bundler reads one platform plist for all targets, then seals it with codesign.
 request=$(cat)
+# The hook only writes the macOS plist. Elsewhere (the Linux window shares
+# the `desktop` frontend) there is no plutil and nothing to do.
+if ! command -v plutil >/dev/null 2>&1; then
+    echo '{"ok":true}'
+    exit 0
+fi
 hook_value() {
     printf '%s' "$request" | plutil -extract "$1" raw -expect string -o - -
 }

@@ -18,6 +18,8 @@ ui-preview = []
 # The native Wasm guest. The window talks only to the app's own service.
 native = ["leptoskit/guest", "leptoskit_bridge/guest"]
 macos = ["native", "leptoskit/macos", "dep:leptoskit_plugin_device_keys"]
+# The same window on Linux, drawn with GTK; no Touch ID there.
+linux = ["native"]
 # The phone screen and its collector, in place of the desktop window. The
 # guest drives the plugins that record location, app usage, battery and
 # thermal state, and hands what they report to the `quant-phone` service.

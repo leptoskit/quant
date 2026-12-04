@@ -3597,6 +3597,7 @@ dependencies = [
  "leptoskit_auth",
  "leptoskit_axum",
  "leptoskit_bridge",
+ "leptoskit_codepush",
  "leptoskit_config",
  "leptoskit_devtools",
  "leptoskit_form",
@@ -3616,6 +3617,7 @@ dependencies = [
  "leptoskit_rpc",
  "leptoskit_tui",
  "leptoskit_uikit",
+ "leptoskit_wasm",
  "leptoskit_watch",
  "leptoskit_watchos",
  "leptoskit_wearos",
@@ -3782,6 +3784,7 @@ dependencies = [
  "leptoskit_log",
  "log",
  "thiserror 2.0.21",
+ "tokio-util",
  "web-sys",
 ]
 
@@ -3790,6 +3793,7 @@ name = "leptoskit_bridge_ffi"
 version = "0.4.0"
 source = "git+https://github.com/leptoskit/leptoskit?rev=53bc831f18612affb2723f5b810f136eda4e94e8#53bc831f18612affb2723f5b810f136eda4e94e8"
 dependencies = [
+ "futures",
  "leptoskit_appkit",
  "leptoskit_bridge",
  "leptoskit_codepush",
@@ -3801,6 +3805,7 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -6534,6 +6539,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "quant_linux"
+version = "0.1.0"
+dependencies = [
+ "leptoskit",
+ "leptoskit_bridge_ffi",
+ "quant_service",
+]
+
+[[package]]
 name = "quant_macos"
 version = "0.1.0"
 dependencies = [
@@ -8401,6 +8415,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",
