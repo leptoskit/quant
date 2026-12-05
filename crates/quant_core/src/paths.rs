@@ -2,6 +2,13 @@
 //!
 //! The daemon and every local client agree on these, so a client finds the
 //! socket without opening the vault.
+//!
+//! Windows has no Unix sockets the daemon's runtime can serve, so there the
+//! daemon listens over TLS on a loopback port and writes the port and its
+//! certificate fingerprint to a file in the vault (see
+//! [`write_loopback_endpoint`]). The vault folder is the user's own, so only
+//! they can read the file, and a client pins the certificate it names: no
+//! other account can stand in for the daemon to collect the passphrase.
 
 use std::io::Write;
 use std::path::Path;
@@ -14,6 +21,17 @@ const MAX_SOCKET_PATH: usize = 100;
 pub fn default_vault_root() -> PathBuf {
 	if let Some(home) = std::env::var_os("QUANT_HOME") {
 		return PathBuf::from(home);
+	}
+	if cfg!(windows) {
+		// The per-user, non-roaming application data folder.
+		let local = std::env::var_os("LOCALAPPDATA")
+			.map(PathBuf::from)
+			.or_else(|| {
+				std::env::var_os("USERPROFILE")
+					.map(|home| PathBuf::from(home).join("AppData/Local"))
+			})
+			.unwrap_or_else(|| PathBuf::from("."));
+		return local.join("Quant");
 	}
 	let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from);
 	if cfg!(target_os = "macos") {
@@ -28,7 +46,13 @@ pub fn default_vault_root() -> PathBuf {
 /// The daemon's socket for the vault at `root`: `quant.sock` in the vault,
 /// or, when that path is too long for a Unix socket, a file in a private
 /// `/tmp/quant-<uid>` directory named after the vault path.
+///
+/// On Windows it is `quant.endpoint` in the vault: the file naming the
+/// daemon's loopback address and certificate, see [`write_loopback_endpoint`].
 pub fn socket_path(root: &Path) -> PathBuf {
+	if cfg!(windows) {
+		return root.join(LOOPBACK_ENDPOINT);
+	}
 	let beside = root.join("quant.sock");
 	if beside.as_os_str().len() < MAX_SOCKET_PATH {
 		return beside;
@@ -50,6 +74,66 @@ pub fn secure_socket_dir(root: &Path) -> std::io::Result<()> {
 	prepare_short_socket_dir(dir)
 }
 
+/// The file a loopback daemon names itself in, beside the vault.
+const LOOPBACK_ENDPOINT: &str = "quant.endpoint";
+
+/// Where a daemon serving over loopback TLS can be reached: its address and
+/// the SHA-256 fingerprint of its certificate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoopbackEndpoint {
+	/// `127.0.0.1:port`.
+	pub address: std::net::SocketAddr,
+	/// The certificate's SHA-256, as lowercase hex.
+	pub fingerprint: String,
+}
+
+/// Name the daemon's loopback listener in `path`, readable by the owner
+/// only: the address on the first line, the certificate fingerprint on the
+/// second.
+///
+/// # Errors
+/// Returns the error writing the file.
+pub fn write_loopback_endpoint(path: &Path, endpoint: &LoopbackEndpoint) -> std::io::Result<()> {
+	write_private(
+		path,
+		format!("{}\n{}\n", endpoint.address, endpoint.fingerprint).as_bytes(),
+	)
+}
+
+/// Read what [`write_loopback_endpoint`] wrote.
+///
+/// # Errors
+/// `NotFound` when no daemon is serving (the file is removed when it
+/// stops), and `InvalidData` for a file that does not name a loopback
+/// address and a fingerprint.
+pub fn read_loopback_endpoint(path: &Path) -> std::io::Result<LoopbackEndpoint> {
+	let text = std::fs::read_to_string(path)?;
+	let invalid = || {
+		std::io::Error::new(
+			std::io::ErrorKind::InvalidData,
+			format!("{} does not name a daemon", path.display()),
+		)
+	};
+	let mut lines = text.lines().map(str::trim);
+	let address: std::net::SocketAddr = lines
+		.next()
+		.and_then(|line| line.parse().ok())
+		.ok_or_else(invalid)?;
+	let fingerprint = lines
+		.next()
+		.filter(|line| line.len() == 64 && line.bytes().all(|byte| byte.is_ascii_hexdigit()))
+		.ok_or_else(invalid)?;
+	// Only ever this machine: a file that points elsewhere was not written
+	// by the daemon.
+	if !address.ip().is_loopback() {
+		return Err(invalid());
+	}
+	Ok(LoopbackEndpoint {
+		address,
+		fingerprint: fingerprint.to_ascii_lowercase(),
+	})
+}
+
 /// Atomically replace `path` with `contents`, using owner-only permissions on
 /// Unix.
 ///
@@ -62,9 +146,19 @@ pub fn secure_socket_dir(root: &Path) -> std::io::Result<()> {
 /// Returns an I/O error if the temporary file cannot be created in the
 /// destination directory, prepared, written, or renamed.
 pub fn write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-	private_temp(path, contents)?
-		.persist(path)
-		.map_err(|error| error.error)?;
+	let temp = private_temp(path, contents)?;
+	#[cfg(windows)]
+	{
+		// tempfile persists with MoveFileExW, which refuses to replace a file
+		// that a reader has open. std's rename uses POSIX semantics on NTFS,
+		// so readers keep the old contents and never see an error.
+		let staged = temp.into_temp_path().keep().map_err(|error| error.error)?;
+		std::fs::rename(&staged, path).inspect_err(|_| {
+			let _ = std::fs::remove_file(&staged);
+		})?;
+	}
+	#[cfg(not(windows))]
+	temp.persist(path).map_err(|error| error.error)?;
 	Ok(())
 }
 
@@ -163,6 +257,43 @@ mod tests {
 	use super::*;
 
 	#[test]
+	#[cfg(windows)]
+	fn windows_names_the_loopback_endpoint_beside_the_vault() {
+		let root = Path::new(r"C:\Users\me\AppData\Local\Quant");
+		assert_eq!(socket_path(root), root.join("quant.endpoint"));
+		secure_socket_dir(root).unwrap();
+	}
+
+	#[test]
+	fn loopback_endpoints_round_trip_and_stay_on_this_machine() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("quant.endpoint");
+		let endpoint = LoopbackEndpoint {
+			address: "127.0.0.1:49152".parse().unwrap(),
+			fingerprint: "ab".repeat(32),
+		};
+		write_loopback_endpoint(&path, &endpoint).unwrap();
+		assert_eq!(read_loopback_endpoint(&path).unwrap(), endpoint);
+
+		std::fs::write(&path, format!("192.168.1.2:7717\n{}\n", "ab".repeat(32))).unwrap();
+		assert_eq!(
+			read_loopback_endpoint(&path).unwrap_err().kind(),
+			std::io::ErrorKind::InvalidData
+		);
+		std::fs::write(&path, "127.0.0.1:7717\nnot a fingerprint\n").unwrap();
+		assert_eq!(
+			read_loopback_endpoint(&path).unwrap_err().kind(),
+			std::io::ErrorKind::InvalidData
+		);
+		std::fs::remove_file(&path).unwrap();
+		assert_eq!(
+			read_loopback_endpoint(&path).unwrap_err().kind(),
+			std::io::ErrorKind::NotFound
+		);
+	}
+
+	#[test]
+	#[cfg(not(windows))]
 	fn short_roots_keep_the_socket_beside_the_vault() {
 		let root = Path::new("/Users/me/Library/Application Support/Quant");
 		assert_eq!(socket_path(root), root.join("quant.sock"));
@@ -170,6 +301,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg(not(windows))]
 	fn long_roots_move_the_socket_to_a_private_directory() {
 		let root = PathBuf::from("/").join("deep".repeat(30));
 		let socket = socket_path(&root);

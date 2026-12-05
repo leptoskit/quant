@@ -26,40 +26,50 @@
 //!
 //! On Linux the crate runs `rewind`, `calls` and `apps` through the desktop's
 //! own tools (`parec`, `pactl`, `ffmpeg` and `xdotool`); see `linux`. On
-//! other platforms [`spawn`] reports every source unavailable and starts
-//! nothing.
+//! Windows it runs the same three: WASAPI for the microphone and what plays,
+//! the privacy settings' record of which apps use the microphone for calls,
+//! and Win32 for the focused window, with `ffmpeg` to compress; see
+//! `win`. On other platforms [`spawn`] reports every source unavailable
+//! and starts nothing.
 
-// Capture has to call Apple's Objective-C and C APIs.
+// Capture has to call Apple's Objective-C and C APIs, and Win32's.
 #![allow(unsafe_code)]
 
 mod aac;
 pub mod calls;
 mod config;
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+#[cfg_attr(not(capture), allow(dead_code))]
 mod control;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod counters;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod dhash;
-#[cfg(target_os = "linux")]
+#[cfg(ffmpeg)]
 mod ffmpeg;
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+#[cfg_attr(not(capture), allow(dead_code))]
 mod focus;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+use linux as sys;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod privacy;
 pub mod resample;
 pub mod rewind;
+#[cfg(ffmpeg)]
+mod rolling;
 #[cfg(target_os = "macos")]
 mod speech_permission;
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+#[cfg(ffmpeg)]
+mod threads;
+#[cfg_attr(not(capture), allow(dead_code))]
 mod transcribe;
 pub mod vad;
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+#[cfg_attr(not(capture), allow(dead_code))]
 mod wav;
-
+#[cfg(windows)]
+mod win;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -79,13 +89,16 @@ pub use rewind::Track;
 pub use speech_permission::authorize_speech;
 pub use transcribe::Transcribe;
 pub use transcribe::transcribe;
+#[cfg(windows)]
+use win as sys;
 
 /// The names sources report their status under, in start order.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(ffmpeg))]
 pub const SOURCES: &[&str] = &["apps", "input", "screen", "audio", "rewind", "calls"];
-/// The names sources report their status under, in start order. Linux has
-/// no screenshots, input counts or live listener yet, so they are not listed.
-#[cfg(target_os = "linux")]
+/// The names sources report their status under, in start order. Linux and
+/// Windows have no screenshots, input counts or live listener yet, so they
+/// are not listed.
+#[cfg(ffmpeg)]
 pub const SOURCES: &[&str] = &["apps", "rewind", "calls"];
 
 /// Start capturing. Each enabled source runs on its own thread until the
@@ -99,14 +112,16 @@ pub fn spawn(config: CaptureConfig, sink: Arc<dyn Sink>, device: DeviceId) -> Ca
 	let threads = macos::spawn(config, sink, device, &stop);
 	#[cfg(target_os = "linux")]
 	let threads = linux::spawn(config, sink, device, &stop);
-	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+	#[cfg(windows)]
+	let threads = win::spawn(config, sink, device, &stop);
+	#[cfg(not(capture))]
 	let threads = {
 		let _ = (config, device);
 		for &source in SOURCES {
 			sink.status(
 				source,
 				false,
-				Some("capture is only available on macOS and Linux".to_owned()),
+				Some("capture is only available on macOS, Linux and Windows".to_owned()),
 			);
 		}
 		drop(sink);
@@ -181,13 +196,19 @@ pub fn lower_priority() {
 	linux::lower_priority();
 }
 
+/// Lower the calling thread's priority, as the capture sources do.
+#[cfg(windows)]
+pub fn lower_priority() {
+	win::lower_priority();
+}
+
 /// Run the calling thread at utility quality of service. No-op where the
 /// platform has no such knob.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(capture))]
 pub fn lower_priority() {}
 
 /// A built-in stream id.
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+#[cfg_attr(not(capture), allow(dead_code))]
 fn stream(name: &str) -> StreamId {
 	StreamId::new(name).expect("built-in stream ids are valid")
 }

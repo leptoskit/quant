@@ -289,6 +289,78 @@ pub async fn serve_socket(
 	result
 }
 
+/// Serve on Windows, which has no Unix sockets: over TLS on a loopback
+/// port, named with the certificate's fingerprint in the file at `path`
+/// (see [`quant_core::paths::write_loopback_endpoint`]). Local clients read
+/// the file and pin the certificate. Returns when `shutdown` resolves.
+#[cfg(not(unix))]
+pub async fn serve_socket(
+	state: Arc<State>,
+	path: &Path,
+	shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+	serve_loopback(state, path, shutdown).await
+}
+
+/// Claim the vault for this daemon: a lock on a file beside its socket,
+/// held for as long as the returned file is open, and released by the
+/// system if the daemon crashes. The holder's process id goes in a `.pid`
+/// file beside it. Take it before capturing, so a second
+/// daemon for the same vault stops before it records anything twice.
+///
+/// # Errors
+/// `AddrInUse` when another daemon holds it, or the error opening the file.
+pub fn claim(socket: &Path) -> std::io::Result<std::fs::File> {
+	let lock = std::fs::OpenOptions::new()
+		.create(true)
+		.truncate(false)
+		.write(true)
+		.open(socket.with_extension("lock"))?;
+	match lock.try_lock() {
+		Ok(()) => {
+			// Which process holds it, for `quant service` to stop on Windows.
+			let _ = std::fs::write(socket.with_extension("pid"), std::process::id().to_string());
+			Ok(lock)
+		}
+		Err(std::fs::TryLockError::WouldBlock) => {
+			Err(std::io::Error::new(
+				std::io::ErrorKind::AddrInUse,
+				format!("another quantd is already serving {}", socket.display()),
+			))
+		}
+		Err(std::fs::TryLockError::Error(error)) => Err(error),
+	}
+}
+
+/// Serve over TLS on a loopback port, and name it in the file at `path`
+/// for local clients: how the daemon serves where there are no Unix
+/// sockets. Returns when `shutdown` resolves, removing the file. Call
+/// [`claim`] first so only one daemon names itself there.
+pub async fn serve_loopback(
+	state: Arc<State>,
+	path: &Path,
+	shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+	let identity =
+		tls::TlsIdentity::load_or_create(&state.vault.store).map_err(std::io::Error::other)?;
+	let listener = tls::TlsListener::bind(
+		std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)),
+		&identity,
+	)
+	.await?;
+	let endpoint = quant_core::paths::LoopbackEndpoint {
+		address: listener.local_addr()?,
+		fingerprint: identity.fingerprint(),
+	};
+	quant_core::paths::write_loopback_endpoint(path, &endpoint)?;
+	tracing::info!(endpoint = %path.display(), address = %endpoint.address, "serving");
+	let result = axum::serve(listener, router(state))
+		.with_graceful_shutdown(shutdown)
+		.await;
+	let _ = std::fs::remove_file(path);
+	result
+}
+
 /// Serve over TLS on TCP, for phones and other devices on the local
 /// network. Devices pin the certificate fingerprint from the pairing link.
 pub async fn serve_tls(

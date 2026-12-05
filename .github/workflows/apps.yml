@@ -44,6 +44,16 @@ jobs:
             runner: macos-latest
             packages: -p quant_app -p quant_model -p quant_service
             build: build --release
+          # The same window on Linux (GTK 4) and Windows (Win32), each built
+          # by its app-owned runner on its own system.
+          - target: linux
+            runner: ubuntu-latest
+            packages: -p quant_app -p quant_model -p quant_service
+            build: build --release --platform linux
+          - target: windows
+            runner: windows-latest
+            packages: -p quant_app -p quant_model -p quant_service
+            build: build --release --platform windows
           # The phone collector. A release needs the upload keystore, so this
           # job builds the debug APK: the Rust host cross-compiled with the
           # runner's NDK, the plugins' Kotlin, and the Gradle project.
@@ -73,6 +83,10 @@ jobs:
             packages: -p landing -p landing_app -p landing_backend -p landing_shared
             build: build --release
     runs-on: ${{ matrix.runner }}
+    # Git's bash on Windows, so every step reads the same everywhere.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,6 +97,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: target-${{ matrix.target }}
+      # ring (patched from git) and the vendored OpenSSL need a native Perl
+      # and NASM where ring's build script looks for it.
+      - name: Native Perl and NASM
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          choco install nasm --yes --no-progress
+          . scripts/windows-build-tools.ps1
       - name: Format
         run: cargo fmt --all --check
       - name: Check
@@ -130,8 +152,11 @@ jobs:
         # Both simulator architectures: the CLI picks one from the runner.
         run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
       - name: Add the macOS bundle metadata generator
-        if: matrix.target == 'desktop'
+        if: matrix.target == 'desktop' || matrix.target == 'linux'
         run: echo "$GITHUB_WORKSPACE/platforms/macos" >> "$GITHUB_PATH"
+      - name: Install GTK 4
+        if: matrix.target == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev
       - name: Build
         if: matrix.target != 'ios'
         run: |
@@ -228,6 +253,21 @@ jobs:
         with:
           name: quant-desktop-macos-dev
           path: ${{ runner.temp }}/quant-desktop-macos-*-dev.zip
+          if-no-files-found: error
+      - name: Package the Windows development build
+        if: matrix.target == 'windows'
+        # The window with its guest, and the CLI and daemon it talks to.
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p quant_cli --bins
+          cp target/release/quant.exe target/release/quantd.exe .leptoskit/windows/app/
+          sha=$(git rev-parse HEAD)
+          (cd .leptoskit/windows/app && 7z a "$RUNNER_TEMP/quant-desktop-windows-x86_64-$sha-dev.zip" .)
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'windows'
+        with:
+          name: quant-desktop-windows-dev
+          path: ${{ runner.temp }}/quant-desktop-windows-*-dev.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'android' || matrix.target == 'wearos'

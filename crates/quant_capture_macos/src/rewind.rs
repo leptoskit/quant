@@ -18,7 +18,7 @@ use crate::wav::duration_ms;
 
 /// Which input a chunk came from. Each becomes the `source` attribute of an
 /// `audio.buffer` record.
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+#[cfg_attr(not(capture), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Track {
 	/// The default microphone.
@@ -168,7 +168,7 @@ fn control() -> &'static std::sync::Mutex<Option<Sender<Command>>> {
 /// Claim the control slot while the source runs. Only one source runs at a
 /// time; a second registration is refused so the slot never points at a
 /// stopped thread.
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+#[cfg_attr(not(capture), allow(dead_code))]
 pub(crate) fn take_control(sender: Sender<Command>) -> bool {
 	let mut slot = control()
 		.lock()
@@ -181,7 +181,7 @@ pub(crate) fn take_control(sender: Sender<Command>) -> bool {
 }
 
 /// Release the control slot.
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+#[cfg_attr(not(capture), allow(dead_code))]
 pub(crate) fn release_control() {
 	let mut slot = control()
 		.lock()

@@ -9,6 +9,7 @@ members = [
 	"platforms/macos",
 	"platforms/watchos",
 	"platforms/wearos",
+	"platforms/windows",
 ]
 default-members = ["crates/quant_access", "crates/quant_api", "crates/quant_capture_macos", "crates/quant_cli", "crates/quant_client", "crates/quant_collector", "crates/quant_core", "crates/quant_crypto", "crates/quant_daemon", "crates/quant_derive", "crates/quant_import", "crates/quant_learn", "crates/quant_mcp", "crates/quant_relay", "crates/quant_store", "crates/quant_web_server"]
 
@@ -135,6 +136,10 @@ unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v7", "serde"] }
 webpki-roots = "0.26"
 whisper-rs = "0.16"
+# Windows: app focus and idle time from Win32, and the registry for the
+# sign-in programs and which apps hold the microphone.
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-registry = "0.6"
 zeroize = { version = "1", features = ["derive"] }
 
 [workspace.lints.rust]

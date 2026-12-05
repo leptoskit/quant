@@ -1,7 +1,8 @@
-//! The window's capability on Linux.
+//! The window's capability on Linux and Windows.
 //!
-//! The Linux host runs the guest on GTK, whose plugin host takes async
-//! plugins rather than the app services the Apple and Android hosts poll.
+//! The Linux and Windows hosts are the app's own Rust runners (GTK and
+//! Win32), whose plugin host takes async plugins rather than the app
+//! services the Apple and Android hosts poll.
 //! This plugin answers the same two methods as [`crate::service`] (`WATCH`
 //! for snapshots, `COMMAND` for work) over the same daemon worker, so the
 //! window's guest is identical on every desktop. There is no menu bar: the
@@ -37,9 +38,10 @@ use crate::daemon::Shared;
 /// The most a snapshot or a reply may take on the wire: History pages and
 /// QR codes are the largest, well under this.
 ///
-/// The GTK host reserves twice this for every call in flight out of 32 MiB
-/// in all, and the window always has a watch waiting. At 8 MiB a second call
-/// was refused as "bridge capacity exceeded"; 2 MiB leaves room for seven.
+/// The runner's host reserves twice this for every call in flight out of
+/// 32 MiB in all, and the window always has a watch waiting. At 8 MiB a
+/// second call was refused as "bridge capacity exceeded"; 2 MiB leaves room
+/// for seven.
 const REPLY_LIMIT: usize = 2 * 1024 * 1024;
 
 /// Start the daemon worker and return the window's capability. `cache` is
