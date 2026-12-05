@@ -77,13 +77,7 @@ impl Recorder {
 		};
 		let (sender, receiver) = mpsc::channel();
 		let config = supported.config();
-		let stream = open(
-			&endpoint,
-			supported.sample_format(),
-			config.clone(),
-			rate,
-			sender,
-		)?;
+		let stream = open(&endpoint, supported.sample_format(), config, rate, sender)?;
 		stream
 			.play()
 			.map_err(|error| format!("could not start recording: {error}"))?;
