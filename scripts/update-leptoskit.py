@@ -44,6 +44,8 @@ def main():
         if count != 1:
             raise SystemExit(f"Expected one SDK revision in {dockerfile}")
         updates[dockerfile] = contents
+    # The root Dockerfile is the relay's, for LeptosKit Cloud.
+    updates[root / "Dockerfile"] = updates[root / "deploy" / "relay" / "Dockerfile"]
     for path, contents in updates.items():
         path.write_text(contents)
     print(f"Pinned Leptoskit main to {revision}", flush=True)

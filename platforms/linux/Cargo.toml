@@ -1,0 +1,28 @@
+[package]
+name = "quant_linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "leptoskit_app"
+crate-type = ["staticlib"]
+
+# The Linux window: the GTK runner for the `quant_app` guest, and the
+# window's capability from `quant_service`, which talks to the daemon.
+[target.'cfg(target_os = "linux")'.dependencies]
+leptoskit = { workspace = true, features = ["wasm", "rive", "gtk", "codepush-http"] }
+leptoskit_bridge_ffi = { workspace = true, features = ["app", "async-host"] }
+quant_service = { workspace = true }
+
+[[bin]]
+name = "quant-linux"
+path = "src/main.rs"
+
+# The generated registrant exports C entry points, which the workspace's
+# `unsafe_code = "deny"` would refuse.
+[lints]
+
+[lints.cargo]
+unused_dependencies = "allow"

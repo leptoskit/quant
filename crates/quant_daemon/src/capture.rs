@@ -117,7 +117,7 @@ pub fn pause(state: &State, until: Option<Timestamp>) {
 	if let Some(handle) = inner.handle.take() {
 		handle.stop();
 	}
-	for source in quant_capture_macos::SOURCES {
+	for &source in quant_capture_macos::SOURCES {
 		quant_core::Sink::status(state, source, false, Some("paused".to_owned()));
 	}
 }

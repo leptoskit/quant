@@ -6,6 +6,8 @@ Quant records what you do — what is on your screens, what you hear and say, wh
 
 > **Status: early.** The vault, access control, daemon, CLI, MCP server, and macOS capture work and are tested end to end. The Android collector (built with [leptoskit](https://github.com/leptoskit/leptoskit)) builds and runs as a [development app](docs/phone.md); it has not been measured on devices or released. Single user by design.
 
+**New here?** [Start recording today](docs/start-here.md) covers macOS, Linux and an Android phone in one page.
+
 ## Why
 
 Questions like "how did I sleep after late coffee?", "when do I focus best?", or "what did we agree on in Tuesday's call?" are answerable from data you already produce. The data is also the most sensitive you have. Quant treats both facts as requirements:
@@ -105,6 +107,35 @@ Everything captured shows up in the window's **History** tab (or `quant history`
 Screenshots leave out known password managers and detected private or incognito browser windows, and their window titles are not recorded; which app was in front, and for how long, still is. Review the exclusions with `quant capture show` before relying on them. Changing what is captured, or pausing it, needs your passphrase, so an agent cannot quietly turn capture off. Use `quant daemon --no-capture` to serve the vault without recording.
 
 The menu-bar app in [desktop app](docs/desktop.md) shows the same status, pauses and resumes, saves the last minutes of audio, and approves agents, without a terminal.
+
+## Quick start (Linux)
+
+Linux records the Rewind buffer (your microphone and everything the computer
+plays), notices calls, keeps each call as a clip, and on X11 records which
+window has focus. Screenshots, input counts and the live listener are macOS
+only for now. Capture uses tools your desktop already has:
+
+```sh
+sudo apt install ffmpeg pulseaudio-utils xdotool    # Fedora: ffmpeg pulseaudio-utils xdotool
+cargo install --path crates/quant_cli
+
+quant init               # the vault key goes in GNOME Keyring, KWallet or KeePassXC
+quant service install    # a systemd user service, started now and at login
+quant status             # each source says what it is doing, or which tool it lacks
+```
+
+`parec` and `pactl` talk to PipeWire through `pipewire-pulse` as well as to
+PulseAudio. If `quant init` cannot reach a keyring (a session with no Secret
+Service), start one and run `quant remember-key`. Calls are noticed from the
+apps recording through the sound server (Zoom, Teams, Slack, Discord, Signal,
+Telegram, Skype, WhatsApp and Webex, plus Meet or Zoom in Chrome, Chromium,
+Firefox, Brave, Edge, Vivaldi or Opera). Clips are transcribed on the machine
+by [whisper.cpp](https://github.com/ggml-org/whisper.cpp): install its
+`whisper-cli`, download a model, and point Quant at it with
+`quant capture set --whisper-model ~/models/ggml-base.en.bin`.
+
+Everything below about Rewind, saving moments, history and agents works the
+same on Linux.
 
 ## Rewind: the last day of audio
 

@@ -16,6 +16,7 @@ pub(crate) struct Focus {
 
 impl Focus {
 	/// A key that changes whenever the app or window does.
+	#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 	pub(crate) fn key(&self) -> String {
 		format!(
 			"{}|{}|{}",

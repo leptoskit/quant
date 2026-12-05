@@ -51,8 +51,9 @@ pub enum CaptureAction {
 		/// Stop excluding this app.
 		#[arg(long = "include-app")]
 		include: Vec<String>,
-		/// A ggml Whisper model for transcripts (needs a build with the
-		/// `whisper` feature).
+		/// A ggml Whisper model for transcripts: on a Mac, in a build with
+		/// the `whisper` feature; on Linux, run by whisper.cpp's
+		/// `whisper-cli`.
 		#[arg(long)]
 		whisper_model: Option<std::path::PathBuf>,
 	},

@@ -86,6 +86,10 @@ enum Command {
 		#[arg(long)]
 		no_keychain: bool,
 	},
+	/// Keep the vault key in the OS keychain (asks for the passphrase), so
+	/// the daemon can start at login without a terminal. Use it when `quant
+	/// init` could not reach the keychain, or after `--no-keychain`.
+	RememberKey,
 	/// Run the daemon in the foreground.
 	Daemon(daemon::DaemonArgs),
 	/// Install, remove, or inspect the background service.
@@ -752,6 +756,7 @@ async fn run_cli() -> Result<()> {
 
 	match cli.command {
 		Command::Init { no_keychain } => init(&cx, no_keychain),
+		Command::RememberKey => remember_key(&cx),
 		Command::Daemon(args) => daemon::run(&cx.paths, args).await,
 		Command::Service { action } => service::run(&cx.paths, &action),
 		Command::Pair { name, kind, scopes } => pair(&cx, name, kind, &scopes).await,
@@ -979,12 +984,36 @@ fn init(cx: &Ctx, no_keychain: bool) -> Result<()> {
 		println!(
 			"The vault key is not in the keychain; `quant daemon` will ask for the passphrase."
 		);
+	} else if let Err(error) = quant_crypto::keychain::store(&vault.manifest.vault_id, vault.key())
+	{
+		println!("The vault is ready, but the keychain refused its key: {error}.");
+		println!("{KEYCHAIN_HELP}");
 	} else {
-		quant_crypto::keychain::store(&vault.manifest.vault_id, vault.key())?;
 		println!("Saved the vault key to the keychain so the daemon can start at login.");
 	}
 	println!("\nNext: `quant service install` to capture in the background, then");
 	println!("`quant mcp --setup` to connect an AI agent.");
+	Ok(())
+}
+
+/// What to do when the OS keychain cannot hold the vault key.
+const KEYCHAIN_HELP: &str = "On Linux the key goes in the Secret Service: GNOME Keyring, KWallet \
+                             or KeePassXC, unlocked at login. Start one, then run `quant \
+                             remember-key`. Until then, `quant daemon` asks for the passphrase \
+                             when it starts in a terminal.";
+
+fn remember_key(cx: &Ctx) -> Result<()> {
+	if !cx.paths.exists() {
+		bail!(
+			"no vault at {}; run `quant init` first",
+			cx.paths.root.display()
+		);
+	}
+	let passphrase = rpassword::prompt_password("Vault passphrase: ")?;
+	let vault = quant_store::Vault::unlock(cx.paths.clone(), &passphrase)?;
+	quant_crypto::keychain::store(&vault.manifest.vault_id, vault.key())
+		.with_context(|| KEYCHAIN_HELP.to_owned())?;
+	println!("Saved the vault key to the keychain; the daemon can now start at login.");
 	Ok(())
 }
 

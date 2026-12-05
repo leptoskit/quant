@@ -13,6 +13,11 @@
 # filesystem.
 #
 # The SQLite database is the one thing it writes, on a volume at /data.
+#
+# The repository root's Dockerfile is a byte-for-byte copy of this file,
+# because LeptosKit Cloud builds only a root Dockerfile and the relay is the
+# app Quant ships there (docs/deployment-plan.md, section 12).
+# scripts/check-project.py keeps the two equal.
 
 # Refresh base digests with `docker buildx imagetools inspect <image>:<tag>`.
 ARG RUST_VERSION=1.100.0

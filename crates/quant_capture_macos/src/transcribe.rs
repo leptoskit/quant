@@ -26,9 +26,90 @@ pub fn transcribe(m4a: &[u8], settings: &Transcribe) -> Result<String, String> {
 	if settings.whisper_model.is_some() {
 		return whisper(m4a, settings);
 	}
-	#[cfg(not(all(target_os = "macos", feature = "whisper")))]
+	#[cfg(target_os = "linux")]
+	return whisper_cli(m4a, settings);
+	#[cfg(not(any(all(target_os = "macos", feature = "whisper"), target_os = "linux")))]
 	let _ = settings;
+	#[cfg(not(target_os = "linux"))]
 	apple(m4a)
+}
+
+/// Transcribe with whisper.cpp's command-line program, on Linux:
+/// `QUANT_WHISPER`, or `whisper-cli` (older builds call it `whisper-cpp`) on
+/// the `PATH`, with the model in `audio.whisper_model`.
+#[cfg(target_os = "linux")]
+fn whisper_cli(m4a: &[u8], settings: &Transcribe) -> Result<String, String> {
+	use std::process::Command;
+	use std::process::Stdio;
+
+	let model = settings.whisper_model.as_ref().ok_or(
+		"no transcriber set up: install whisper.cpp and choose a model with `quant capture set \
+		 --whisper-model <path to ggml model>`",
+	)?;
+	let staged = crate::ffmpeg::stage(m4a)?;
+	let samples = crate::ffmpeg::decode_file(staged.path(), crate::resample::TARGET_RATE)?;
+	let pcm: Vec<i16> = samples
+		.iter()
+		.map(|sample| {
+			#[allow(clippy::cast_possible_truncation)]
+			let scaled = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
+			scaled
+		})
+		.collect();
+	let directory = tempfile::Builder::new()
+		.prefix("quant-whisper-")
+		.tempdir()
+		.map_err(|error| format!("could not stage the clip: {error}"))?;
+	let wav = directory.path().join("clip.wav");
+	std::fs::write(
+		&wav,
+		crate::wav::encode_wav(&pcm, crate::resample::TARGET_RATE),
+	)
+	.map_err(|error| format!("could not stage the clip: {error}"))?;
+	let out = directory.path().join("clip");
+	let programs: Vec<std::path::PathBuf> = std::env::var_os("QUANT_WHISPER")
+		.filter(|value| !value.is_empty())
+		.map_or_else(
+			|| vec!["whisper-cli".into(), "whisper-cpp".into()],
+			|program| vec![program.into()],
+		);
+	let mut last_error = String::new();
+	for program in programs {
+		let mut command = Command::new(&program);
+		command
+			.arg("-m")
+			.arg(model)
+			.arg("-f")
+			.arg(&wav)
+			.args(["-nt", "-np", "-otxt", "-of"])
+			.arg(&out)
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(Stdio::piped());
+		if let Some(language) = &settings.language {
+			command.args(["-l", language]);
+		}
+		match command.output() {
+			Ok(output) if output.status.success() => {
+				return std::fs::read_to_string(out.with_extension("txt"))
+					.map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+					.map_err(|error| format!("whisper.cpp wrote no transcript: {error}"));
+			}
+			Ok(output) => {
+				return Err(format!(
+					"whisper.cpp failed: {}",
+					String::from_utf8_lossy(&output.stderr)
+						.lines()
+						.last()
+						.unwrap_or_default()
+				));
+			}
+			Err(error) => last_error = format!("{}: {error}", program.display()),
+		}
+	}
+	Err(format!(
+		"needs whisper.cpp's `whisper-cli` to transcribe on Linux ({last_error})"
+	))
 }
 
 /// Decode a clip to the 16 kHz mono 16-bit samples recognisers want.
@@ -170,7 +251,7 @@ fn apple(m4a: &[u8]) -> Result<String, String> {
 }
 
 /// Apple's recognizer is only available on macOS.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn apple(m4a: &[u8]) -> Result<String, String> {
 	let _ = m4a;
 	Err("on-device speech recognition needs macOS".to_owned())

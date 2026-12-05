@@ -29,13 +29,39 @@ pub fn write(cache: &Path, id: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
 }
 
 /// Play a clip with `afplay`, the system's command-line player.
+#[cfg(target_os = "macos")]
 pub fn play(path: &Path) -> std::io::Result<Child> {
-	Command::new("/usr/bin/afplay")
-		.arg(path)
+	quiet(Command::new("/usr/bin/afplay").arg(path)).spawn()
+}
+
+/// Play a clip with `ffplay`, which comes with the `ffmpeg` capture already
+/// needs, or `mpv` when that is all there is.
+#[cfg(not(target_os = "macos"))]
+pub fn play(path: &Path) -> std::io::Result<Child> {
+	let ffplay = quiet(
+		Command::new("ffplay")
+			.args(["-nodisp", "-autoexit", "-loglevel", "quiet"])
+			.arg(path),
+	)
+	.spawn();
+	match ffplay {
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+			quiet(
+				Command::new("mpv")
+					.args(["--no-video", "--really-quiet"])
+					.arg(path),
+			)
+			.spawn()
+		}
+		other => other,
+	}
+}
+
+fn quiet(command: &mut Command) -> &mut Command {
+	command
 		.stdin(Stdio::null())
 		.stdout(Stdio::null())
 		.stderr(Stdio::null())
-		.spawn()
 }
 
 /// Remove clips left by an earlier run.

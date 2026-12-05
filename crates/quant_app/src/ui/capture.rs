@@ -200,7 +200,7 @@ fn top(state: &State, paused: bool, busy: bool, problem: Option<&str>) -> Elemen
 			)
 			.child(
 				Text(
-					"Everything stays on this Mac, sealed in your vault. Change any of it \
+					"Everything stays on this computer, sealed in your vault. Change any of it \
 					 whenever you like; capture picks it up within a few seconds.",
 				)
 				.class(MUTED),
@@ -328,7 +328,7 @@ fn listening(state: &State, settings: &CaptureSettings) -> Element {
 				))
 				.child(chip(
 					state,
-					"What the Mac plays",
+					"What this computer plays",
 					settings.rewind_system,
 					"capture-rewind-system".to_owned(),
 					CaptureChange::RewindSystem {
@@ -340,15 +340,15 @@ fn listening(state: &State, settings: &CaptureSettings) -> Element {
 	card.child(setting(
 		state,
 		"Listener",
-		"Writes down speech near your Mac as it happens, so you can search what was said. It runs \
-		 on this Mac; no audio or text leaves it.",
+		"Writes down speech near your computer as it happens, so you can search what was said. It \
+		 runs on this computer; no audio or text leaves it.",
 		settings.listener,
 		"capture-listener",
 		|on| CaptureChange::Listener { on },
 	))
 	.child(note(
 		"Other people are recorded too",
-		"Rewind and the listener hear everyone near your Mac. Let people know they're being \
+		"Rewind and the listener hear everyone near your computer. Let people know they're being \
 		 recorded, and check the rules where you are: some places need everyone's consent.",
 	))
 }
@@ -372,8 +372,8 @@ fn calls(state: &State, settings: &CaptureSettings) -> Element {
 				state,
 				"Keep call audio and a transcript",
 				if settings.rewind {
-					"Saves both sides of each call from Rewind and transcribes it on this Mac. \
-					 Play it or read it in History."
+					"Saves both sides of each call from Rewind and transcribes it on this \
+					 computer. Play it or read it in History."
 				} else {
 					"Turn on Rewind above first: call audio comes from it."
 				},
@@ -395,7 +395,7 @@ fn calls(state: &State, settings: &CaptureSettings) -> Element {
 		"Before you record a call",
 		"Recording laws differ from place to place. In many, such as California, Illinois and \
 		 Germany, everyone on the call must agree first. Say you're recording at the start of \
-		 each call. Quant keeps call audio only on this Mac.",
+		 each call. Quant keeps call audio only on this computer.",
 	))
 }
 
@@ -406,8 +406,8 @@ fn screenshots(state: &State, settings: &CaptureSettings) -> Element {
 		.child(setting(
 			state,
 			"Take screenshots",
-			"A picture of the screen when it changes, read for text on this Mac, so you can find \
-			 what you saw. Never while the screen is locked or you're away.",
+			"A picture of the screen when it changes, read for text on this computer, so you can \
+			 find what you saw. Never while the screen is locked or you're away.",
 			settings.screen,
 			"capture-screen",
 			|on| CaptureChange::Screen { on },
@@ -610,16 +610,18 @@ fn add_app(state: &State) -> Element {
 			View()
 				.class("flex-row items-center gap-2")
 				.child(
-					TextInput()
-						.class("flex-1 text-sm")
-						.placeholder("Bundle id, like com.apple.Notes")
-						.accessibility_label("App to exclude")
-						.test_id("capture-add-app")
-						.on_change(move |text: &str| {
-							let mut panel = typing.capture.get_untracked();
-							text.clone_into(&mut panel.typed);
-							typing.capture.set(panel);
-						}),
+					View().class(super::FIELD_GROW).child(
+						TextInput()
+							.class(super::INPUT)
+							.placeholder("Bundle id, like com.apple.Notes")
+							.accessibility_label("App to exclude")
+							.test_id("capture-add-app")
+							.on_change(move |text: &str| {
+								let mut panel = typing.capture.get_untracked();
+								text.clone_into(&mut panel.typed);
+								typing.capture.set(panel);
+							}),
+					),
 				)
 				.child(
 					Button("Exclude")

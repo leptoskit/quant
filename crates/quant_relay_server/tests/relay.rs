@@ -311,6 +311,36 @@ async fn invite_only_fails_closed_on_an_empty_database() {
 }
 
 #[tokio::test]
+async fn invites_from_the_environment_open_the_relay_once() {
+	let (url, store) = serve(RegistrationMode::InviteOnly, limits()).await;
+	let added = relay::seed_invites(store.db(), "first-code, second-code\nfirst-code")
+		.await
+		.unwrap();
+	assert_eq!(added, ["first-code", "second-code"]);
+
+	let key = RelayKey::generate();
+	assert_eq!(
+		try_listen(&url, &key, Some("first-code")).await,
+		None,
+		"a seeded invite registers a daemon"
+	);
+	// A restart seeds the same secret again: the spent code stays spent.
+	assert!(
+		relay::seed_invites(store.db(), "first-code,second-code")
+			.await
+			.unwrap()
+			.is_empty()
+	);
+	assert_eq!(
+		try_listen(&url, &RelayKey::generate(), Some("first-code"))
+			.await
+			.as_deref(),
+		Some(HANDSHAKE),
+		"reseeding never reopens a spent invite"
+	);
+}
+
+#[tokio::test]
 async fn an_invite_registers_once_and_the_daemon_reconnects_by_key() {
 	let (url, store) = serve(RegistrationMode::InviteOnly, limits()).await;
 	let code = "welcome-to-relay";

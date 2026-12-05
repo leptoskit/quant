@@ -66,6 +66,10 @@ def main():
     for name in ("landing", "relay"):
         docker = (root / "deploy" / name / "Dockerfile").read_text()
         assert re.search(rf"(?m)^ARG LEPTOSKIT_REV={revision}$", docker)
+    # LeptosKit Cloud builds only the root Dockerfile: it is the relay's.
+    assert (root / "Dockerfile").read_text() == (root / "deploy" / "relay" / "Dockerfile").read_text(), (
+        "Dockerfile must be a copy of deploy/relay/Dockerfile: cp deploy/relay/Dockerfile Dockerfile"
+    )
     print(f"One application, {len(packages)} Cargo packages, {len(config['targets'])} named targets; SDK {revision}.")
 
 
