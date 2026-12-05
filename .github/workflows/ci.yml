@@ -97,6 +97,15 @@ jobs:
       # clip tests encode real chunks through it.
       - name: Install ffmpeg
         run: choco install ffmpeg --yes --no-progress
+      # ring and the vendored OpenSSL run Perl build scripts that Git Bash's
+      # MSYS Perl (first on Git Bash's PATH) cannot run; point them at the
+      # runner's Strawberry Perl, and install NASM for ring.
+      - name: Native Perl and NASM
+        run: |
+          choco install nasm --yes --no-progress
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          echo 'PERL_EXECUTABLE=C:\Strawberry\perl\bin\perl.exe' >> "$GITHUB_ENV"
+          echo 'OPENSSL_SRC_PERL=C:\Strawberry\perl\bin\perl.exe' >> "$GITHUB_ENV"
       - name: Clippy
         run: cargo clippy --locked --all-targets $PACKAGES -- -D warnings
       - name: Test

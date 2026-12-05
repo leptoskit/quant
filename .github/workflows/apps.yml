@@ -97,6 +97,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: target-${{ matrix.target }}
+      # ring and the vendored OpenSSL run Perl build scripts that Git Bash's
+      # MSYS Perl (first on Git Bash's PATH) cannot run; point them at the
+      # runner's Strawberry Perl, and install NASM for ring.
+      - name: Native Perl and NASM
+        if: matrix.target == 'windows'
+        run: |
+          choco install nasm --yes --no-progress
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          echo 'PERL_EXECUTABLE=C:\Strawberry\perl\bin\perl.exe' >> "$GITHUB_ENV"
+          echo 'OPENSSL_SRC_PERL=C:\Strawberry\perl\bin\perl.exe' >> "$GITHUB_ENV"
       - name: Format
         run: cargo fmt --all --check
       - name: Check
