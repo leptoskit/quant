@@ -226,6 +226,7 @@ struct Chunk {
 }
 
 /// CPU-seconds this process has used, user and system.
+#[cfg(unix)]
 fn cpu_seconds() -> f64 {
 	let mut usage = unsafe { std::mem::zeroed::<libc::rusage>() };
 	// SAFETY: a plain getrusage call with a valid out-pointer.
@@ -236,6 +237,12 @@ fn cpu_seconds() -> f64 {
 	#[allow(clippy::cast_lossless)]
 	let seconds = |time: libc::timeval| time.tv_sec as f64 + time.tv_usec as f64 / 1e6;
 	seconds(usage.ru_utime) + seconds(usage.ru_stime)
+}
+
+/// Not measured on Windows: the benchmark reports zero CPU time there.
+#[cfg(not(unix))]
+fn cpu_seconds() -> f64 {
+	0.0
 }
 
 /// Counts what the sink stores, so storing each chunk is real work.

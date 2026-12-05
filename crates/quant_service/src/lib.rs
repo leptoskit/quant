@@ -24,8 +24,6 @@ mod daemon;
 )]
 mod desktop;
 mod history;
-#[cfg(target_os = "linux")]
-pub mod linux;
 mod playback;
 #[cfg_attr(
 	not(target_os = "macos"),
@@ -39,6 +37,8 @@ mod playback;
 mod resident;
 mod service;
 mod settings;
+#[cfg(any(target_os = "linux", windows))]
+pub mod window;
 #[cfg_attr(
 	not(target_os = "macos"),
 	allow(

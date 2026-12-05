@@ -18,44 +18,20 @@
 mod apps;
 mod calls;
 pub(crate) mod pulse;
-mod rewind;
 
-use std::panic;
-use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::thread;
 use std::thread::JoinHandle;
 
+/// The rolling buffer's recorders: `parec`.
+pub(crate) use pulse as input;
 use quant_core::DeviceId;
-use quant_core::Record;
 use quant_core::Sink;
 
 use crate::config::CaptureConfig;
-use crate::control::Status;
 use crate::control::Stop;
 use crate::privacy::Exclusions;
-
-/// What every source thread needs.
-#[derive(Clone)]
-pub(crate) struct Context {
-	pub(crate) sink: Arc<dyn Sink>,
-	pub(crate) device: DeviceId,
-	pub(crate) stop: Stop,
-}
-
-impl Context {
-	/// Hand a record to the sink, logging (not failing) if it refuses.
-	pub(crate) fn emit(&self, record: Record) {
-		let stream = record.stream.clone();
-		if let Err(error) = self.sink.record(record) {
-			tracing::warn!(%stream, %error, "sink refused a record");
-		}
-	}
-
-	pub(crate) fn status(&self, name: &'static str) -> Status {
-		Status::new(Arc::clone(&self.sink), name)
-	}
-}
+pub(crate) use crate::threads::Context;
+use crate::threads::Threads;
 
 /// Lower the calling thread's scheduling priority, so capture never
 /// competes with what the person is doing.
@@ -71,51 +47,7 @@ pub(crate) fn spawn(
 	device: DeviceId,
 	stop: &Stop,
 ) -> Vec<JoinHandle<()>> {
-	let context = Context {
-		sink,
-		device,
-		stop: stop.clone(),
-	};
-	let mut threads = Vec::new();
-
-	let mut start = |name: &'static str, enabled: bool, run: Box<dyn FnOnce(&Context) + Send>| {
-		if !enabled {
-			context
-				.sink
-				.status(name, false, Some("disabled".to_owned()));
-			return;
-		}
-		let thread_context = context.clone();
-		let spawned = thread::Builder::new()
-			.name(format!("quant-{name}"))
-			.spawn(move || {
-				lower_priority();
-				let context = thread_context;
-				let outcome = panic::catch_unwind(AssertUnwindSafe(|| run(&context)));
-				if let Err(panic) = outcome {
-					let message = panic
-						.downcast_ref::<&str>()
-						.map(ToString::to_string)
-						.or_else(|| panic.downcast_ref::<String>().cloned())
-						.unwrap_or_else(|| "unknown panic".to_owned());
-					tracing::error!(source = name, %message, "capture source crashed");
-					context
-						.sink
-						.status(name, false, Some(format!("crashed: {message}")));
-				}
-			});
-		match spawned {
-			Ok(handle) => threads.push(handle),
-			Err(error) => {
-				context.sink.status(
-					name,
-					false,
-					Some(format!("could not start thread: {error}")),
-				);
-			}
-		}
-	};
-
+	let mut threads = Threads::new(sink, device, stop);
 	let CaptureConfig {
 		screen,
 		apps,
@@ -125,17 +57,17 @@ pub(crate) fn spawn(
 		calls,
 	} = config;
 	let exclusions = Exclusions::new(&screen.excluded_bundle_ids, &screen.excluded_title_patterns);
-	start(
+	threads.start(
 		"apps",
 		apps.enabled,
 		Box::new(move |cx| apps::run(cx, &apps, &exclusions)),
 	);
-	start(
+	threads.start(
 		"rewind",
 		rewind.enabled,
-		Box::new(move |cx| rewind::run(cx, &rewind)),
+		Box::new(move |cx| crate::rolling::run(cx, &rewind)),
 	);
-	start(
+	threads.start(
 		"calls",
 		calls.enabled,
 		Box::new(move |cx| calls::run(cx, &calls)),
@@ -144,5 +76,5 @@ pub(crate) fn spawn(
 	// yet. They report nothing, so the window and `quant status` list only
 	// what this computer can record instead of three sources forever off.
 	let _ = (input, audio);
-	threads
+	threads.into_handles()
 }

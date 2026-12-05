@@ -26,18 +26,18 @@ pub fn transcribe(m4a: &[u8], settings: &Transcribe) -> Result<String, String> {
 	if settings.whisper_model.is_some() {
 		return whisper(m4a, settings);
 	}
-	#[cfg(target_os = "linux")]
+	#[cfg(ffmpeg)]
 	return whisper_cli(m4a, settings);
-	#[cfg(not(any(all(target_os = "macos", feature = "whisper"), target_os = "linux")))]
+	#[cfg(not(any(all(target_os = "macos", feature = "whisper"), ffmpeg)))]
 	let _ = settings;
-	#[cfg(not(target_os = "linux"))]
+	#[cfg(not(ffmpeg))]
 	apple(m4a)
 }
 
-/// Transcribe with whisper.cpp's command-line program, on Linux:
+/// Transcribe with whisper.cpp's command-line program, on Linux and Windows:
 /// `QUANT_WHISPER`, or `whisper-cli` (older builds call it `whisper-cpp`) on
 /// the `PATH`, with the model in `audio.whisper_model`.
-#[cfg(target_os = "linux")]
+#[cfg(ffmpeg)]
 fn whisper_cli(m4a: &[u8], settings: &Transcribe) -> Result<String, String> {
 	use std::process::Command;
 	use std::process::Stdio;
@@ -108,7 +108,7 @@ fn whisper_cli(m4a: &[u8], settings: &Transcribe) -> Result<String, String> {
 		}
 	}
 	Err(format!(
-		"needs whisper.cpp's `whisper-cli` to transcribe on Linux ({last_error})"
+		"needs whisper.cpp's `whisper-cli` to transcribe here ({last_error})"
 	))
 }
 
@@ -251,7 +251,7 @@ fn apple(m4a: &[u8]) -> Result<String, String> {
 }
 
 /// Apple's recognizer is only available on macOS.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(capture))]
 fn apple(m4a: &[u8]) -> Result<String, String> {
 	let _ = m4a;
 	Err("on-device speech recognition needs macOS".to_owned())

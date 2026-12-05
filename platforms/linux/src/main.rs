@@ -1,6 +1,6 @@
 //! The Quant window on Linux: GTK startup and event delivery for the same
 //! `quant_app` guest the Mac shows. The window's capability (`quant-desktop`)
-//! comes from `quant_service::linux`, installed here because the generated
+//! comes from `quant_service::window`, installed here because the generated
 //! registrant only knows plugins that `native.plugins` names.
 
 #[cfg(target_os = "linux")]
@@ -52,7 +52,10 @@ mod application {
 		let mut plugins = PluginHost::new(wake_from_plugin);
 		super::generated::plugins(&mut plugins, &mut host)?;
 		let context = leptoskit_bridge_ffi::app::desktop_context("dev.leptoskit.quant")?;
-		plugins.install_async(&mut host, quant_service::linux::plugin(&context.cache_dir)?)?;
+		plugins.install_async(
+			&mut host,
+			quant_service::window::plugin(&context.cache_dir)?,
+		)?;
 		host.start(INITIAL_WIDTH as f32, INITIAL_HEIGHT as f32)?;
 
 		let host = Rc::new(RefCell::new(host));
@@ -83,7 +86,7 @@ mod application {
 
 		install_viewport(&host, &window, &frames, &wake);
 		let (settings, motion_listener) = install_rive_environment(&window, &frames);
-		install_development(&host, &plugins, &wasm, &frames, &wake);
+		install_development(&host, &plugins, &wasm, &context.cache_dir, &frames, &wake);
 
 		wake.arm();
 		frames.request();
@@ -147,6 +150,7 @@ mod application {
 		host: &Host,
 		plugins: &Plugins,
 		running: &[u8],
+		cache: &std::path::Path,
 		frames: &Rc<RiveFrames>,
 		wake: &Rc<GuestWake>,
 	) {
@@ -157,6 +161,7 @@ mod application {
 		let plugins = Rc::downgrade(plugins);
 		let frames = Rc::downgrade(frames);
 		let wake = Rc::downgrade(wake);
+		let cache = cache.to_path_buf();
 		gtk::glib::timeout_add_local(DEVELOPMENT_POLL, move || {
 			let (Some(host), Some(plugins), Some(frames)) =
 				(weak.upgrade(), plugins.upgrade(), frames.upgrade())
@@ -165,7 +170,12 @@ mod application {
 			};
 
 			if let Some(wasm) = guests.try_iter().last() {
-				let result = reload(&mut host.borrow_mut(), &mut plugins.borrow_mut(), &wasm);
+				let result = reload(
+					&mut host.borrow_mut(),
+					&mut plugins.borrow_mut(),
+					&cache,
+					&wasm,
+				);
 				if let Err(error) = result {
 					eprintln!("leptoskit dev: {error}");
 				} else {
@@ -186,13 +196,16 @@ mod application {
 	fn reload(
 		host: &mut WasmHost<GtkBackend>,
 		plugins: &mut PluginHost,
+		cache: &std::path::Path,
 		wasm: &[u8],
 	) -> runtime::AppResult<()> {
 		host.replace_guest(wasm)?;
-		// Calls the old guest made answer no one now.
+		// Calls the old guest made answer no one now, and the old window
+		// plugin is shut down with them; the new guest gets a fresh one.
 		plugins.reset();
 		super::generated::configure(host);
 		super::generated::plugins(plugins, host)?;
+		plugins.install_async(host, quant_service::window::plugin(cache)?)?;
 		let viewport = host.surface().viewport();
 		host.start(viewport.width, viewport.height)?;
 		host.pump_timers()?;

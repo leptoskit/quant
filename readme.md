@@ -6,7 +6,7 @@ Quant records what you do — what is on your screens, what you hear and say, wh
 
 > **Status: early.** The vault, access control, daemon, CLI, MCP server, and macOS capture work and are tested end to end. The Android collector (built with [leptoskit](https://github.com/leptoskit/leptoskit)) builds and runs as a [development app](docs/phone.md); it has not been measured on devices or released. Single user by design.
 
-**New here?** [Start recording today](docs/start-here.md) covers macOS, Linux and an Android phone in one page.
+**New here?** [Start recording today](docs/start-here.md) covers macOS, Linux, Windows and an Android phone in one page.
 
 ## Why
 
@@ -45,7 +45,7 @@ Questions like "how did I sleep after late coffee?", "when do I focus best?", or
 | `quant_store`   | The encrypted vault: SQLCipher records and series, full-text search, sealed media, retention. |
 | `quant_api`     | The daemon's wire types.                                                                       |
 | `quant_derive`  | Derived memory: posture spans from body-worn accelerometers, daily summaries.                 |
-| `quant_capture_macos` | macOS capture: screen text (Vision OCR), focused apps and windows, input counts, microphone speech, the Rewind rolling audio buffer. |
+| `quant_capture_macos` | Desktop capture. macOS: screen text (Vision OCR), focused apps and windows, input counts, microphone speech, the Rewind rolling audio buffer. Linux and Windows: Rewind, calls and focused apps. |
 | `quant_daemon`  | `quantd`: serves the API on a private socket and enforces every grant.                        |
 | `quant_client`  | A signing client for the CLI, the MCP server, and devices.                                    |
 | `quant_collector` | A device-side encrypted spool that queues captures offline and drains them to the vault, with adapters for the Leptoskit location, app usage, battery and thermal plugins. |
@@ -136,6 +136,29 @@ by [whisper.cpp](https://github.com/ggml-org/whisper.cpp): install its
 
 Everything below about Rewind, saving moments, history and agents works the
 same on Linux.
+
+## Quick start (Windows)
+
+Windows records the same Rewind buffer through WASAPI (the default microphone
+and whatever the default speakers play), notices calls from the app holding
+the microphone, keeps each call as a clip, and records which window has focus.
+In PowerShell:
+
+```powershell
+winget install Gyan.FFmpeg
+cargo install --path crates/quant_cli   # quant.exe and the console-less quantd.exe
+
+quant init               # the vault key goes in Windows Credential Manager
+quant service install    # quantd starts now and at sign-in (no admin rights)
+quant status
+```
+
+Turn on **Let desktop apps access your microphone** in Settings, Privacy &
+security, Microphone: Windows records there which app is using the microphone,
+and Quant reads that to notice calls. The daemon serves the vault on a
+loopback TLS port whose address and certificate fingerprint live in the vault
+folder (`%LOCALAPPDATA%\Quant`), so only your account can reach it.
+Transcripts use `whisper-cli.exe` from whisper.cpp, as on Linux.
 
 ## Rewind: the last day of audio
 
@@ -305,6 +328,8 @@ public website and relay deploy independently without becoming separate apps.
 | `desktop` | `platforms/macos`, `crates/quant_service`, `crates/quant_app` | Native menu-bar service, with a window created on demand. |
 | `landing` | `crates/landing_*`, `crates/quant_landing_server` | Public site, its own routes and assets; no vault access. |
 | `relay` | `crates/quant_relay_server`, `crates/relay_db` | Blind encrypted-connection relay with its own metadata database. |
+| `linux`, `linux-preview` | `platforms/linux`, `crates/quant_service`, `crates/quant_app` | The same window as a GTK 4 app; capture runs in `quantd`. A development build, not a release. |
+| `windows`, `windows-preview` | `platforms/windows`, `crates/quant_service`, `crates/quant_app` | The same window as a Win32 app; capture runs in `quantd.exe`. A development build, built in CI only; not yet run by hand on Windows. |
 | `android` | `platforms/android`, `crates/quant_phone`, `crates/quant_app` | Phone collector for location, app usage, battery and heat. A development build, not a release. |
 | `ios` | `platforms/ios`, `crates/quant_phone`, `crates/quant_app` | The same collector on an iPhone; app usage is lock and unlock only. A development build, not yet run on a device. |
 | `wearos`, `watchos` | `platforms/wearos`, `platforms/watchos`, `crates/quant_phone`, `crates/quant_app` | Watch collectors (Wear OS 3+ and Apple Watch). Development builds, not releases. |

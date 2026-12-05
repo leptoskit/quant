@@ -69,3 +69,36 @@ jobs:
           cargo check --locked --target wasm32-unknown-unknown -p quant_app --features watchos
           cargo check --locked --target wasm32-unknown-unknown -p quant_app --features harmonyos
           cargo check --locked --target wasm32-unknown-unknown -p quant_app --features harmonyos-watch
+
+  # Windows runs the desktop half of Quant: the CLI and daemon, capture, the
+  # window's service, and everything they stand on. The owner web server is
+  # Unix only (it serves through openat and Unix sockets), so it is not
+  # built here.
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGES: >-
+        -p quant_access -p quant_api -p quant_capture_macos -p quant_cli
+        -p quant_client -p quant_collector -p quant_core -p quant_crypto
+        -p quant_daemon -p quant_derive -p quant_import -p quant_learn
+        -p quant_mcp -p quant_relay -p quant_service -p quant_store
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # Capture compresses the rolling buffer with ffmpeg, and the daemon's
+      # clip tests encode real chunks through it.
+      - name: Install ffmpeg
+        run: choco install ffmpeg --yes --no-progress
+      - name: Clippy
+        run: cargo clippy --locked --all-targets $PACKAGES -- -D warnings
+      - name: Test
+        run: cargo test --locked $PACKAGES
+

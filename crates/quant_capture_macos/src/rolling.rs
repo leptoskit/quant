@@ -1,11 +1,13 @@
-//! The `rewind` source on Linux: a rolling buffer of the last day of sound.
+//! The `rewind` source on Linux and Windows: a rolling buffer of the last
+//! day of sound.
 //!
-//! It records the default microphone and the monitor of the default output
-//! (what the computer plays) through `parec`, measures each with the same
-//! voice detector the Mac uses, and cuts a one-minute `audio.buffer` AAC
-//! chunk per track, encoded by `ffmpeg` on a low-priority thread. Nothing
-//! is transcribed while it runs. A recorder that stops, such as when the
-//! sound server restarts or a headset is unplugged, is started again.
+//! It records the default microphone and what the computer plays (on Linux
+//! the default output's monitor through `parec`, on Windows the default
+//! output in WASAPI loopback), measures each with the same voice detector
+//! the Mac uses, and cuts a one-minute `audio.buffer` AAC chunk per track,
+//! encoded by `ffmpeg` on a low-priority thread. Nothing is transcribed
+//! while it runs. A recorder that stops, such as when the sound server
+//! restarts or a headset is unplugged, is started again.
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -15,10 +17,6 @@ use std::time::Instant;
 use jiff::Timestamp;
 use quant_core::Record;
 
-use super::Context;
-use super::pulse::Device;
-use super::pulse::Message;
-use super::pulse::Recorder;
 use crate::aac::AacFile;
 use crate::aac::AacWriter;
 use crate::config::AudioConfig;
@@ -32,6 +30,10 @@ use crate::rewind::peak_dbfs;
 use crate::rewind::release_control;
 use crate::rewind::take_control;
 use crate::stream;
+use crate::sys::input::Device;
+use crate::sys::input::Message;
+use crate::sys::input::Recorder;
+use crate::threads::Context;
 use crate::vad::Vad;
 use crate::vad::VadSettings;
 use crate::wav::duration_ms;
@@ -126,7 +128,7 @@ fn listen(cx: &Context, config: &RewindConfig, status: &mut Status) -> Result<()
 		.spawn({
 			let rates = (config.sample_rate, config.bitrate);
 			move || {
-				super::lower_priority();
+				crate::lower_priority();
 				encoder_loop(rates, &inbox, &outbox);
 			}
 		})
@@ -358,7 +360,7 @@ impl State<'_> {
 				Chunking::new(now, config.chunk_secs, config.sample_rate),
 			);
 			vad.insert(input.track, Vad::new(settings.clone()));
-			devices.insert(input.track, super::pulse::device_name(input.device));
+			devices.insert(input.track, crate::sys::input::device_name(input.device));
 		}
 		State {
 			cx,

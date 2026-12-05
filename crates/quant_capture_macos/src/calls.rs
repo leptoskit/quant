@@ -79,6 +79,22 @@ pub(crate) const KNOWN_APPS: &[KnownApp] = &[
 	app("skypeforlinux", "Skype"),
 	app("whatsapp*", "WhatsApp"),
 	app("webex*", "Webex"),
+	// Windows: Settings names a desktop program by its file and a Store
+	// app by its package family.
+	app("zoom.exe", "Zoom"),
+	app("ms-teams.exe", "Teams"),
+	app("teams.exe", "Teams"),
+	app("MSTeams_*", "Teams"),
+	app("slack.exe", "Slack"),
+	app("signal.exe", "Signal"),
+	app("telegram.exe", "Telegram"),
+	app("skype.exe", "Skype"),
+	app("Microsoft.SkypeApp_*", "Skype"),
+	app("5319275A.WhatsAppDesktop_*", "WhatsApp"),
+	app("CiscoCollabHost.exe", "Webex"),
+	app("atmgr.exe", "Webex"),
+	app("ringcentral.exe", "RingCentral"),
+	app("g2mcomm.exe", "GoTo Meeting"),
 	browser("com.apple.Safari*", "Safari"),
 	browser("com.apple.WebKit.GPU", "Safari"),
 	browser("com.google.Chrome*", "Chrome"),
@@ -98,6 +114,9 @@ pub(crate) const KNOWN_APPS: &[KnownApp] = &[
 	browser("microsoft-edge*", "Edge"),
 	browser("vivaldi*", "Vivaldi"),
 	browser("opera*", "Opera"),
+	browser("chrome.exe", "Chrome"),
+	browser("msedge.exe", "Edge"),
+	browser("TheBrowserCompany.Arc_*", "Arc"),
 ];
 
 /// A process with audio open, as the system reports it.
@@ -496,6 +515,32 @@ mod tests {
 		let calls = run(&mut tracker, &polls);
 		assert_eq!(calls.len(), 1);
 		assert_eq!((calls[0].app.as_str(), calls[0].browser), ("Chrome", true));
+	}
+
+	#[test]
+	fn windows_calling_apps_and_browsers_are_known_by_program() {
+		let config = CallsConfig::default();
+		let mut tracker = CallTracker::new(&config);
+		let windows_app = |file: &str, stem: &str| {
+			AudioUser {
+				pid: 0,
+				bundle_id: Some(file.to_owned()),
+				name: Some(stem.to_owned()),
+				input: true,
+			}
+		};
+		for (file, stem, app) in [
+			("Zoom.exe", "Zoom", "Zoom"),
+			("ms-teams.exe", "ms-teams", "Teams"),
+			("MSTeams_8wekyb3d8bbwe", "MSTeams", "Teams"),
+			("Discord.exe", "Discord", "Discord"),
+			("msedge.exe", "msedge", "Edge"),
+		] {
+			let started = tracker.observe(&[windows_app(file, stem)], at(0));
+			assert!(started.is_none());
+			assert_eq!(tracker.current().map(|(name, _)| name), Some(app), "{file}");
+			tracker.close();
+		}
 	}
 
 	#[test]
