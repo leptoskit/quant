@@ -82,7 +82,8 @@ Windows 10 or 11. Screenshots and the live listener are macOS only for now.
 Run these in PowerShell:
 
 ```powershell
-winget install Gyan.FFmpeg
+winget install Gyan.FFmpeg StrawberryPerl.StrawberryPerl NASM.NASM
+. scripts\windows-build-tools.ps1      # Perl and NASM for the crypto build, once per shell
 cargo install --path crates/quant_cli   # installs quant.exe and quantd.exe
 quant init                       # the key goes in Windows Credential Manager
 quant service install            # starts quantd now and at sign-in

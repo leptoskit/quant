@@ -145,7 +145,8 @@ the microphone, keeps each call as a clip, and records which window has focus.
 In PowerShell:
 
 ```powershell
-winget install Gyan.FFmpeg
+winget install Gyan.FFmpeg StrawberryPerl.StrawberryPerl NASM.NASM
+. scripts\windows-build-tools.ps1      # Perl and NASM for the crypto build, once per shell
 cargo install --path crates/quant_cli   # quant.exe and the console-less quantd.exe
 
 quant init               # the vault key goes in Windows Credential Manager
