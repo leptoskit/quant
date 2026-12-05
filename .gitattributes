@@ -1,0 +1,6 @@
+# Keep LF on every checkout, including Windows runners, so rustfmt
+# (newline_style = "Unix") and include_str! see the same bytes everywhere.
+* text=auto eol=lf
+# Batch files keep the CRLF they were committed with.
+*.bat -text
+*.cmd -text
