@@ -24,6 +24,10 @@ pub struct DaemonArgs {
 	/// `quant relay set`.
 	#[arg(long)]
 	no_relay: bool,
+	/// Append the log here instead of writing it to standard error, for a
+	/// daemon started without a terminal (as `quantd` is on Windows).
+	#[arg(long)]
+	pub log_file: Option<std::path::PathBuf>,
 }
 
 fn open(paths: &VaultPaths) -> Result<Vault> {
@@ -61,18 +65,57 @@ async fn shutdown() {
 			_ = term.recv() => {}
 		}
 	}
-	#[cfg(not(unix))]
+	// Windows: Ctrl+C, the console closing, and the session ending.
+	#[cfg(windows)]
+	{
+		use tokio::signal::windows;
+		let (Ok(mut close), Ok(mut logoff), Ok(mut shutdown)) = (
+			windows::ctrl_close(),
+			windows::ctrl_logoff(),
+			windows::ctrl_shutdown(),
+		) else {
+			let _ = ctrl_c.await;
+			return;
+		};
+		tokio::select! {
+			_ = ctrl_c => {}
+			_ = close.recv() => {}
+			_ = logoff.recv() => {}
+			_ = shutdown.recv() => {}
+		}
+	}
+	#[cfg(not(any(unix, windows)))]
 	let _ = ctrl_c.await;
 }
 
 /// Run the daemon until interrupted.
 pub async fn run(paths: &VaultPaths, args: DaemonArgs) -> Result<()> {
-	tracing_subscriber::fmt()
-		.with_env_filter(
-			tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-		)
-		.with_writer(std::io::stderr)
-		.init();
+	let filter =
+		tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+	if let Some(log) = &args.log_file {
+		if let Some(dir) = log.parent() {
+			std::fs::create_dir_all(dir)?;
+		}
+		let file = std::fs::OpenOptions::new()
+			.create(true)
+			.append(true)
+			.open(log)
+			.with_context(|| format!("could not open the log at {}", log.display()))?;
+		tracing_subscriber::fmt()
+			.with_env_filter(filter)
+			.with_ansi(false)
+			.with_writer(std::sync::Mutex::new(file))
+			.init();
+	} else {
+		tracing_subscriber::fmt()
+			.with_env_filter(filter)
+			.with_writer(std::io::stderr)
+			.init();
+	}
+	// One daemon per vault: a second one stops here, before it captures.
+	paths.secure_socket_dir()?;
+	let _claim = quant_daemon::claim(&paths.socket())
+		.inspect_err(|error| tracing::error!(%error, "not starting"))?;
 	let vault = open(paths)?;
 	let state = Arc::new(State::new(vault)?);
 	let maintenance = quant_daemon::spawn_maintenance(Arc::clone(&state));
@@ -119,7 +162,6 @@ pub async fn run(paths: &VaultPaths, args: DaemonArgs) -> Result<()> {
 			.await
 		}));
 	}
-	paths.secure_socket_dir()?;
 	let socket = paths.socket();
 	let (serving, mut stopped) = (Arc::clone(&state), stop.subscribe());
 	tasks.push(tokio::spawn(async move {

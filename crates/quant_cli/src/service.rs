@@ -187,9 +187,38 @@ pub fn run(paths: &VaultPaths, action: &Action) -> Result<()> {
 	} else if cfg!(target_os = "linux") {
 		linux(paths, action, &exe)
 	} else {
-		bail!("background services are supported on macOS and Linux")
+		#[cfg(windows)]
+		return windows::run(paths, action, &exe);
+		#[cfg(not(windows))]
+		bail!("background services are supported on macOS, Linux and Windows")
 	}
 }
+
+/// What Windows runs at login: `quantd`, the console-less daemon, with the
+/// vault, a log file beside it, and the phone listener when asked for.
+/// Every path is quoted, since `C:\Users\Ada Lovelace` is an ordinary home.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_run_command(
+	quantd: &Path,
+	vault_root: &Path,
+	log: &Path,
+	tcp: Option<SocketAddr>,
+) -> String {
+	let quote = |path: &Path| format!("\"{}\"", path.display());
+	let tcp = tcp
+		.map(|address| format!(" --tcp {address}"))
+		.unwrap_or_default();
+	format!(
+		"{} --vault {} --log-file {}{tcp}",
+		quote(quantd),
+		quote(vault_root),
+		quote(log)
+	)
+}
+
+#[cfg(windows)]
+#[path = "service_windows.rs"]
+mod windows;
 
 fn macos(paths: &VaultPaths, action: &Action, exe: &Path) -> Result<()> {
 	let plist = plist_path();
@@ -339,6 +368,29 @@ mod tests {
 	use super::render_plist;
 
 	#[test]
+	fn windows_starts_quantd_with_quoted_paths() {
+		let command = super::windows_run_command(
+			Path::new("C:/Users/Ada Lovelace/.cargo/bin/quantd.exe"),
+			Path::new("C:/Users/Ada Lovelace/AppData/Local/Quant"),
+			Path::new("C:/Users/Ada Lovelace/AppData/Local/Quant/logs/quantd.log"),
+			None,
+		);
+		assert_eq!(
+			command,
+			"\"C:/Users/Ada Lovelace/.cargo/bin/quantd.exe\" --vault \"C:/Users/Ada \
+			 Lovelace/AppData/Local/Quant\" --log-file \"C:/Users/Ada \
+			 Lovelace/AppData/Local/Quant/logs/quantd.log\""
+		);
+		let with_phones = super::windows_run_command(
+			Path::new("quantd.exe"),
+			Path::new("v"),
+			Path::new("l"),
+			Some("0.0.0.0:7717".parse().unwrap()),
+		);
+		assert!(with_phones.ends_with(" --tcp 0.0.0.0:7717"));
+	}
+
+	#[test]
 	fn labels_and_plist_paths_are_distinct() {
 		assert_eq!(LABEL, "dev.leptoskit.quant.daemon");
 		assert_eq!(LEGACY_LABEL, "dev.leptoskit.quant");
@@ -352,6 +404,7 @@ mod tests {
 		assert_ne!(daemon_path, legacy_path);
 	}
 
+	#[cfg(unix)]
 	#[test]
 	fn render_plist_without_tcp() {
 		let body = render_plist(
@@ -385,6 +438,7 @@ mod tests {
 		assert!(body.contains("<string>0.0.0.0:7717</string>"));
 	}
 
+	#[cfg(unix)]
 	#[test]
 	fn render_plist_escapes_xml_special_characters() {
 		let body = render_plist(

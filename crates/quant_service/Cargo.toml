@@ -36,8 +36,9 @@ zeroize = { workspace = true }
 [dev-dependencies]
 rqrr = { version = "0.11", default-features = false }
 
-# The Linux host runs the window's guest on GTK, which takes async plugins.
-[target.'cfg(target_os = "linux")'.dependencies]
+# The Linux and Windows runners host the window's guest themselves (GTK and
+# Win32), and take async plugins.
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
 leptoskit_bridge = { workspace = true, features = ["async-host"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

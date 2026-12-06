@@ -1,9 +1,9 @@
-//! AAC on Linux, through the `ffmpeg` command.
+//! AAC on Linux and Windows, through the `ffmpeg` command.
 //!
-//! Linux has no system AAC encoder, so the rolling buffer hands each closed
-//! chunk to `ffmpeg` and keeps the `.m4a` it writes. The files are the same
-//! kind the Mac makes (mono AAC in an MPEG-4 container), so a clip plays in
-//! any player and the daemon joins and mixes them the same way.
+//! Neither has a system AAC encoder Quant can use, so the rolling buffer hands
+//! each closed chunk to `ffmpeg` and keeps the `.m4a` it writes. The files are
+//! the same kind the Mac makes (mono AAC in an MPEG-4 container), so a clip
+//! plays in any player and the daemon joins and mixes them the same way.
 //!
 //! Encoding runs once a minute per track on the encoder thread, at the
 //! priority the capture threads run at; decoding runs only when a moment or
@@ -36,9 +36,14 @@ pub(crate) fn available() -> Result<(), String> {
 		Ok(status) if status.success() => Ok(()),
 		Ok(status) => Err(format!("`{}` failed ({status})", program.display())),
 		Err(error) => {
+			let example = if cfg!(windows) {
+				"`winget install Gyan.FFmpeg`"
+			} else {
+				"`sudo apt install ffmpeg`"
+			};
 			Err(format!(
-				"needs ffmpeg to compress audio; install it (for example `sudo apt install \
-				 ffmpeg`) or set QUANT_FFMPEG ({}: {error})",
+				"needs ffmpeg to compress audio; install it (for example {example}) or set \
+				 QUANT_FFMPEG ({}: {error})",
 				program.display()
 			))
 		}

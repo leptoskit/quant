@@ -325,9 +325,10 @@ impl AacWriter {
 	}
 }
 
-/// An AAC chunk open for writing on Linux. The samples wait in memory (a
-/// minute at 16 kHz is under 4 MB) and `ffmpeg` encodes them on finish.
-#[cfg(target_os = "linux")]
+/// An AAC chunk open for writing on Linux and Windows. The samples wait in
+/// memory (a minute at 16 kHz is under 4 MB) and `ffmpeg` encodes them on
+/// finish.
+#[cfg(ffmpeg)]
 #[derive(Debug)]
 pub struct AacWriter {
 	samples: Vec<f32>,
@@ -335,7 +336,7 @@ pub struct AacWriter {
 	bitrate: u32,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(ffmpeg)]
 impl AacWriter {
 	/// A writer for mono AAC at `sample_rate`, `bitrate` bits per second.
 	pub fn new(sample_rate: u32, bitrate: u32) -> Result<Self, String> {
@@ -364,25 +365,25 @@ impl AacWriter {
 }
 
 /// A writer that cannot run on this platform.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(capture))]
 #[derive(Debug)]
 pub struct AacWriter;
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(capture))]
 impl AacWriter {
 	/// Always fails: there is no AAC encoder here.
 	pub fn new(_: u32, _: u32) -> Result<Self, String> {
-		Err("AAC encoding needs macOS or Linux".to_owned())
+		Err("AAC encoding needs macOS, Linux or Windows".to_owned())
 	}
 
 	/// Always fails.
 	pub fn write(&mut self, _: &[f32]) -> Result<(), String> {
-		Err("AAC encoding needs macOS or Linux".to_owned())
+		Err("AAC encoding needs macOS, Linux or Windows".to_owned())
 	}
 
 	/// Always fails.
 	pub fn finish(self) -> Result<AacFile, String> {
-		Err("AAC encoding needs macOS or Linux".to_owned())
+		Err("AAC encoding needs macOS, Linux or Windows".to_owned())
 	}
 }
 
@@ -404,7 +405,7 @@ pub fn decode(bytes: &[u8], skip_frames: u64, take_frames: u64) -> Result<(Vec<f
 		let samples = reader.read(take_frames)?;
 		Ok((samples, rate))
 	}
-	#[cfg(target_os = "linux")]
+	#[cfg(ffmpeg)]
 	{
 		let (samples, rate) = crate::ffmpeg::decode(bytes)?;
 		let skip = usize::try_from(skip_frames)
@@ -414,10 +415,10 @@ pub fn decode(bytes: &[u8], skip_frames: u64, take_frames: u64) -> Result<(Vec<f
 		let samples = samples.into_iter().skip(skip).take(take).collect();
 		Ok((samples, rate))
 	}
-	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+	#[cfg(not(capture))]
 	{
 		let _ = (bytes, skip_frames, take_frames);
-		Err("AAC decoding needs macOS or Linux".to_owned())
+		Err("AAC decoding needs macOS, Linux or Windows".to_owned())
 	}
 }
 

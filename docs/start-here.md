@@ -76,6 +76,42 @@ Transcripts on Linux come from [whisper.cpp](https://github.com/ggml-org/whisper
 build or install its `whisper-cli`, download a model such as
 `ggml-base.en.bin`, then `quant capture set --whisper-model PATH`.
 
+## Windows
+
+Windows 10 or 11. Screenshots and the live listener are macOS only for now.
+Run these in PowerShell:
+
+```powershell
+winget install Gyan.FFmpeg StrawberryPerl.StrawberryPerl NASM.NASM
+. scripts\windows-build-tools.ps1      # Perl and NASM for the crypto build, once per shell
+cargo install --path crates/quant_cli   # installs quant.exe and quantd.exe
+quant init                       # the key goes in Windows Credential Manager
+quant service install            # starts quantd now and at sign-in
+quant status
+```
+
+In Settings, Privacy & security, Microphone, turn on **Microphone access** and
+**Let desktop apps access your microphone**. Windows records which app holds
+the microphone there, and that is how Quant notices a call. Rewind records the
+microphone and whatever the default speakers play.
+
+The daemon listens on a private loopback port only your account can find; it
+runs without a console and logs to `logs\quantd.log` in the vault
+(`%LOCALAPPDATA%\Quant`). `quant service uninstall` stops it and removes it
+from sign-in.
+
+The window needs the Visual Studio C++ build tools and the Leptoskit CLI from
+the pinned commit as above:
+
+```powershell
+scripts\build-windows.ps1 windows
+.leptoskit\windows\app\quant.exe
+```
+
+`scripts\build-windows.ps1 windows-preview` builds it with illustrative data.
+Transcripts come from whisper.cpp's `whisper-cli.exe` on your `PATH`, then
+`quant capture set --whisper-model PATH`, as on Linux.
+
 ## Android phone
 
 The phone app sends where you are, which apps you use, battery and motion to
@@ -99,6 +135,8 @@ Pair it with the computer on the same network:
 ```sh
 quant service install --tcp 0.0.0.0:7717
 ```
+
+(On Windows, allow `quantd.exe` on private networks when the firewall asks.)
 
 Open the window's **Devices** tab, choose **Connect a phone**, and scan the code
 with the phone's camera (or paste the link into the app). The phone shows a

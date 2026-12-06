@@ -1,6 +1,6 @@
 [package]
 name = "quant_capture_macos"
-description = "First-party desktop capture: on macOS screen frames with OCR, app focus, input activity, microphone speech, and a rolling audio buffer; on Linux the rolling audio buffer, calls and app focus."
+description = "First-party desktop capture: on macOS screen frames with OCR, app focus, input activity, microphone speech, and a rolling audio buffer; on Linux and Windows the rolling audio buffer, calls and app focus."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -24,6 +24,14 @@ tracing = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true }
 tempfile = { workspace = true }
+
+# Windows: WASAPI through cpal for the rolling buffer, Win32 for the
+# foreground window, and the registry for which apps hold the microphone.
+[target.'cfg(windows)'.dependencies]
+cpal = { workspace = true }
+tempfile = { workspace = true }
+windows = { workspace = true }
+windows-registry = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tempfile = { workspace = true }

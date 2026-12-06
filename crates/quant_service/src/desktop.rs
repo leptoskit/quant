@@ -70,11 +70,17 @@ mod other {
 	/// The window's service polls the core here.
 	pub fn poll_soon() {}
 
-	/// Open a link with the desktop's handler.
+	/// Open a link with the desktop's handler: `xdg-open`, or on Windows
+	/// Explorer, which hands it to the default browser.
 	pub fn open_url(url: &str) {
 		let url = url.to_owned();
+		let opener = if cfg!(windows) {
+			"explorer"
+		} else {
+			"xdg-open"
+		};
 		std::thread::spawn(move || {
-			let _ = std::process::Command::new("xdg-open")
+			let _ = std::process::Command::new(opener)
 				.arg(url)
 				.stdin(std::process::Stdio::null())
 				.stdout(std::process::Stdio::null())

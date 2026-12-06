@@ -7,7 +7,7 @@ name = "quant"
 version = "0.1.0"
 default_target = "desktop"
 default_platform = "macos"
-platforms = ["web", "server", "macos", "linux", "android", "ios", "wearos", "watchos", "harmonyos"]
+platforms = ["web", "server", "macos", "linux", "windows", "android", "ios", "wearos", "watchos", "harmonyos"]
 icon = "assets/brand/icon.svg"
 
 # The full-bleed drawing, for platforms that mask the icon themselves.
@@ -79,6 +79,12 @@ render = "csr"
 [[frontends.desktop.plugins]]
 name = "quant-macos-info"
 command = "quant-macos-info"
+
+# The same window for the Windows runner. It is `desktop` without the
+# macOS bundle hook, which is a shell script Windows cannot start.
+[frontends.window]
+package = "quant_app"
+render = "csr"
 
 [frontends.owner]
 package = "quant_app"
@@ -171,6 +177,46 @@ features = ["ui-preview"]
 assets = "assets/app"
 
 [targets.linux-preview.native]
+package_id = "dev.leptoskit.quant.preview"
+viewport_width = 720.0
+viewport_height = 860.0
+plugins = []
+missing-plugins = "error"
+
+# The same window on Windows, drawn with Win32 controls by the app-owned
+# runner in platforms/windows. Like Linux, the runner installs the window's
+# capability from quant_service itself; capture is the daemon's job.
+[targets.windows]
+platform = "windows"
+frontend = "window"
+
+[targets.windows.build]
+client_package = "quant_app"
+
+[targets.windows.build.inputs]
+assets = "assets/app"
+
+[targets.windows.native]
+package_id = "dev.leptoskit.quant"
+viewport_width = 720.0
+viewport_height = 860.0
+plugins = []
+missing-plugins = "error"
+
+# The Windows window with synthetic data, for design review and screenshots.
+[targets.windows-preview]
+platform = "windows"
+frontend = "window"
+
+[targets.windows-preview.build]
+backend = false
+client_package = "quant_app"
+features = ["ui-preview"]
+
+[targets.windows-preview.build.inputs]
+assets = "assets/app"
+
+[targets.windows-preview.native]
 package_id = "dev.leptoskit.quant.preview"
 viewport_width = 720.0
 viewport_height = 860.0

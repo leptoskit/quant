@@ -326,9 +326,22 @@ impl TransportPool {
 					.map_err(|e| self.unreachable(e))?;
 				handshake_h1(stream).await
 			}
+			// Windows: the daemon serves TLS on a loopback port and names it,
+			// with its certificate, in the file at the socket's path.
 			#[cfg(not(unix))]
-			Endpoint::Unix(_) => {
-				Err(self.unreachable(std::io::Error::other("unix sockets are unavailable")))
+			Endpoint::Unix(path) => {
+				let named = quant_core::paths::read_loopback_endpoint(path)
+					.map_err(|e| self.unreachable(e))?;
+				let fingerprint =
+					crate::parse_fingerprint(&named.fingerprint).ok_or_else(|| {
+						self.unreachable(std::io::Error::other(
+							"the daemon's fingerprint is invalid",
+						))
+					})?;
+				let tls = connect_direct_tls(&named.address.to_string(), fingerprint)
+					.await
+					.map_err(|e| self.unreachable(e))?;
+				handshake_tls(tls).await
 			}
 			Endpoint::Tcp(address) => {
 				let tcp = TcpStream::connect(address)

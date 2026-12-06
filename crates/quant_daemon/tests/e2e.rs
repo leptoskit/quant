@@ -859,7 +859,7 @@ async fn only_the_owner_configures_and_pauses_capture() {
 
 /// Encode one minute of speech-like audio as a real AAC chunk. Each `voice`
 /// sounds different so no two chunks hash the same.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn aac_chunk(seconds: u32, voice: u32) -> Vec<u8> {
 	let rate = 16_000_u32;
 	let mut writer = quant_capture_macos::AacWriter::new(rate, 24_000).unwrap();
@@ -874,7 +874,7 @@ fn aac_chunk(seconds: u32, voice: u32) -> Vec<u8> {
 }
 
 /// Seed the vault with three minutes of rolling-buffer chunks ending now.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn seed_buffer(state: &State) -> Timestamp {
 	let device = DeviceId::new();
 	let now = Timestamp::now();
@@ -905,7 +905,7 @@ fn seed_buffer(state: &State) -> Timestamp {
 }
 
 #[tokio::test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 async fn saving_a_moment_needs_write_scope_and_never_returns_audio() {
 	let h = start().await;
 	let buffer_from = seed_buffer(&h.state);
@@ -1040,7 +1040,7 @@ async fn saving_a_moment_needs_write_scope_and_never_returns_audio() {
 }
 
 /// Whether the sweep removed this hash.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn swept_removed(state: &State, hash: &str) -> bool {
 	matches!(
 		state.vault.get_media(hash),
@@ -2350,7 +2350,7 @@ async fn a_call_with_no_rewind_audio_says_why_nothing_was_kept() {
 }
 
 #[tokio::test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 async fn a_finished_call_keeps_its_rewind_audio_as_a_clip() {
 	let h = start().await;
 	let buffer_from = seed_buffer(&h.state);

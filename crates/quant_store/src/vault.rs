@@ -488,6 +488,7 @@ mod tests {
 		}
 	}
 
+	#[cfg(unix)]
 	#[test]
 	fn long_vault_paths_get_a_short_private_socket() {
 		let short = VaultPaths::new("/v");

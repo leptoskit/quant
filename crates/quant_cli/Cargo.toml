@@ -12,6 +12,12 @@ publish.workspace = true
 name = "quant"
 path = "src/main.rs"
 
+# The daemon on Windows, built without a console window so it can start at
+# login out of sight. Elsewhere it only points at `quant daemon`.
+[[bin]]
+name = "quantd"
+path = "src/bin/quantd.rs"
+
 [dependencies]
 anyhow = { workspace = true }
 clap = { workspace = true }
@@ -38,6 +44,9 @@ tracing-subscriber = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 quant_capture_macos = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = { workspace = true }
 
 [lints]
 workspace = true
