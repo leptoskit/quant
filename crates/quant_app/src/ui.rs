@@ -12,7 +12,6 @@ use std::sync::atomic::Ordering;
 use leptoskit::native::reactive::For;
 use leptoskit::native::reactive::Show;
 use leptoskit::prelude::Button;
-use leptoskit::prelude::Checkbox;
 use leptoskit::prelude::Color;
 use leptoskit::prelude::Dimension;
 use leptoskit::prelude::Element;
@@ -51,14 +50,17 @@ use quant_model::Snapshot;
 
 mod capture;
 mod history;
+mod kit;
 mod now;
 
 pub use capture::CapturePanel;
 pub use capture::finish as finish_capture;
 pub use history::HistoryPanel;
 pub use history::finish as finish_history;
+use leptoskit::native::Role;
 
 use crate::theme;
+use crate::theme::Icon;
 
 /// The window's sections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -82,17 +84,6 @@ pub enum Tab {
 }
 
 impl Tab {
-	const ALL: [Tab; 8] = [
-		Tab::Status,
-		Tab::Moments,
-		Tab::History,
-		Tab::Capture,
-		Tab::Agents,
-		Tab::Questions,
-		Tab::Devices,
-		Tab::Audit,
-	];
-
 	fn label(self) -> &'static str {
 		match self {
 			Tab::Status => "Now",
@@ -114,6 +105,8 @@ pub struct Approval {
 	choice: ScopeChoice,
 	lookback: usize,
 	deny_classes: Vec<String>,
+	/// The owner ticked that the client shows the same pairing code.
+	matched: bool,
 }
 
 /// Sends a command to the service.
@@ -167,6 +160,12 @@ pub struct State {
 	pub history: RwSignal<HistoryPanel>,
 	/// The Capture tab.
 	pub capture: RwSignal<CapturePanel>,
+	/// Whether the owner asked to unlock from the sidebar.
+	pub unlocking: RwSignal<bool>,
+	/// The notice the owner closed, so it stays closed.
+	pub dismissed: RwSignal<Option<String>>,
+	/// The grant or device whose "Remove access" is waiting to be confirmed.
+	pub confirming: RwSignal<Option<String>>,
 	phone_generation: Arc<AtomicU64>,
 	send: Send,
 }
@@ -186,6 +185,9 @@ impl State {
 			phone: RwSignal::new(PhonePanel::Closed),
 			history: RwSignal::new(HistoryPanel::default()),
 			capture: RwSignal::new(CapturePanel::default()),
+			unlocking: RwSignal::new(false),
+			dismissed: RwSignal::new(None),
+			confirming: RwSignal::new(None),
 			phone_generation: Arc::new(AtomicU64::new(0)),
 			send,
 		}
@@ -215,6 +217,7 @@ impl State {
 					choice: ScopeChoice::new(&client.requested),
 					lookback: quant_model::DEFAULT_LOOKBACK,
 					deny_classes: Vec::new(),
+					matched: false,
 				}
 			})
 	}
@@ -229,50 +232,31 @@ impl State {
 
 // Quant is always night: the same palette as the phone, the icon and the
 // launch screen. The window sets the dark appearance, so system controls
-// draw dark too; the `dark:` classes in the other tabs are the ones in use.
+// draw dark too. The tokens and shared controls live in [`kit`].
 
-/// Secondary explanation.
-const MUTED: &str = "text-xs leading-relaxed text-[#A9A3D6]";
-/// The smallest label: a time, a count.
-const CAPTION: &str = "text-[11px] text-[#8A83C4]";
-/// A small heading over a group, such as an hour.
-const EYEBROW: &str = "pt-2 text-[11px] font-semibold text-[#9D90FF]";
-/// A bordered card.
-const CARD: &str = "gap-3 p-5 rounded-3xl border border-[#2A2560] bg-[#17143A]";
-/// An ordinary action.
-const CONTROL: &str =
-	"px-3.5 py-2 rounded-xl bg-[#221E4F] text-[#E4E0FA] text-xs font-medium active:bg-[#2C2763]";
-/// The one main action in a card.
-const PRIMARY: &str =
-	"px-3.5 py-2 rounded-xl bg-[#6B5BF5] text-white text-xs font-semibold active:bg-[#5A4AE6]";
-/// An action that deletes or stops something for good.
-const DANGER: &str = "px-3.5 py-2 rounded-xl bg-[#D93A5B] text-white text-xs font-semibold";
-/// A text-weight action that stays out of the way.
-const QUIET: &str =
-	"px-2 py-1 rounded-lg bg-transparent text-[#9D90FF] text-xs font-medium active:bg-[#221E4F]";
-/// The frame around a text field; the field itself stays transparent so
-/// the Linux and Mac toolkits both draw the same rounded box with room inside
-/// it.
-const FIELD: &str = "flex-row items-center px-3 rounded-xl border border-[#2A2560] bg-[#0E0C24]";
-/// A field's frame that fills the rest of its row.
-const FIELD_GROW: &str =
-	"flex-1 flex-row items-center px-3 rounded-xl border border-[#2A2560] bg-[#0E0C24]";
-/// A text field inside [`FIELD`].
-const INPUT: &str = "flex-1 h-10 bg-transparent border-0 text-sm text-[#F4F1FF]";
-/// A filter that is off.
-const CHIP: &str = "px-3 py-1.5 rounded-full border border-[#3A3380] bg-[#1E1A4A] text-[#E4E0FA] \
-                    text-xs font-medium active:bg-[#2A2466]";
-/// A filter that is on.
-const CHIP_ON: &str = "px-3 py-1.5 rounded-full border border-[#6B5BF5] bg-[#6B5BF5] text-white \
-                       text-xs font-semibold";
-/// A page title inside a tab.
-const TITLE: &str = "text-xl font-bold text-[#F4F1FF]";
-/// A card's heading.
-const HEADING: &str = "text-sm font-semibold text-[#F4F1FF]";
-/// A paragraph.
-const BODY: &str = "text-sm leading-relaxed text-[#E4E0FA]";
-/// Why something failed.
-const PROBLEM: &str = "text-sm leading-relaxed text-[#FF8FA3]";
+use kit::BODY;
+use kit::CARD;
+use kit::CARD_TITLE;
+use kit::DANGER;
+use kit::EYEBROW;
+use kit::FIELD;
+use kit::FIELD_GROW;
+use kit::HERO;
+use kit::INPUT;
+use kit::LABEL;
+use kit::LIST;
+use kit::LIST_FIRST;
+use kit::LIST_ROW;
+use kit::META;
+use kit::MUTED;
+use kit::PRIMARY;
+use kit::PRIMARY_OFF;
+use kit::QUIET;
+use kit::QUIET_DANGER;
+use kit::ROW_TITLE;
+use kit::SECONDARY;
+use kit::SEGMENTS;
+use kit::Tone;
 
 /// The steps under the pairing QR code.
 const PHONE_SCAN: &str = "Open the camera on your phone and point it at this code.";
@@ -281,34 +265,39 @@ const PHONE_FALLBACK: &str = "If the camera can't open `quant://` links, select 
 const PHONE_APPROVE: &str =
 	"When the phone appears under Agents, check its pairing code matches, then approve it.";
 
-/// The whole window.
+/// The whole window: the sidebar, and the open page beside it.
 #[component]
 pub fn Screen(state: State) -> Element {
 	View()
-		.class("flex-1 bg-[#0E0C24]")
-		.child(header(&state))
-		.child(tabs(&state))
+		.class("flex-1 flex-row bg-[#0E0C24]")
+		.child(sidebar(&state))
 		.child(
-			ScrollView()
-				.class("flex-1")
-				.child(View().class("gap-4 px-6 pt-2 pb-6").child(body(&state))),
+			View().class("flex-1").child(notice(&state)).child(
+				ScrollView().class("flex-1").child(
+					View()
+						.class("w-full max-w-[820px] gap-5 px-7 pt-6 pb-10 max-md:px-5")
+						.child(body(&state)),
+				),
+			),
 		)
-		.child(owner_bar(&state))
 }
 
-fn header(state: &State) -> Element {
+/// The sidebar: the mark, what Quant is doing, the pages, and the lock.
+/// Below 768 points wide it narrows to icons.
+fn sidebar(state: &State) -> Element {
+	View()
+		.class(
+			"w-[200px] max-md:w-[68px] gap-5 px-3 pt-5 pb-4 border-r border-[#221E4F] bg-[#0B0A1F]",
+		)
+		.child(brand(state))
+		.child(nav(state))
+		.child(View().class("flex-1"))
+		.child(owner_box(state))
+}
+
+fn brand(state: &State) -> Element {
 	let snapshot = state.snapshot;
-	let problem = state.problem;
-	let message = move || {
-		let err = problem.with(Clone::clone);
-		let failed = err.is_some();
-		snapshot.with(|snapshot| {
-			err.or_else(|| snapshot.notice.as_ref().map(|notice| notice.text.clone()))
-				.filter(|text| !text.is_empty() && *text != snapshot.headline)
-				.map(|text| (text, failed))
-		})
-	};
-	let pill = move || {
+	let live = move || {
 		snapshot.with(|s| {
 			match (&s.link, s.paused) {
 				(Link::Ready, false) => ("Recording", true),
@@ -320,111 +309,249 @@ fn header(state: &State) -> Element {
 		})
 	};
 	let view = View()
-		.class("gap-3 px-6 pt-6 pb-4")
+		.class("gap-4")
 		.child(
 			View()
-				.class("flex-row items-center gap-3")
-				.child(theme::logo("w-9 h-9"))
+				.class("flex-row items-center gap-2.5 px-1.5 max-md:justify-center max-md:px-0")
+				.child(theme::logo("w-8 h-8"))
 				.child(
-					View()
-						.class("flex-1 gap-0.5")
-						.child(Text("Quant").class("text-2xl font-bold text-[#F4F1FF]"))
-						.child(
-							Text(move || snapshot.with(|s| s.headline.clone()))
-								.class("text-xs text-[#A9A3D6]")
-								.test_id("headline"),
-						),
-				)
-				.child(For(
-					move || vec![pill()],
-					|pill| *pill,
-					|(label, live)| state_pill(label, live),
-				)),
+					Text("Quant")
+						.class("text-lg font-bold text-[#F4F1FF] max-md:hidden")
+						.aria_hidden(true),
+				),
 		)
 		.child(For(
-			move || message().into_iter().collect::<Vec<_>>(),
-			Clone::clone,
-			|(text, failed)| notice_banner(&text, failed),
+			move || vec![live()],
+			|pill| *pill,
+			move |(label, live)| state_card(snapshot, label, live),
 		));
 	#[cfg(feature = "ui-preview")]
 	let view = view.child(
-		Text("UI PREVIEW · ILLUSTRATIVE DATA").class("text-[10px] font-semibold text-[#FFC46B]"),
+		Text("PREVIEW · SAMPLE DATA")
+			.class("px-1.5 text-[10px] font-semibold tracking-wider text-[#FFC46B] max-md:hidden"),
 	);
 	view
 }
 
-/// The pill at the top right: recording, paused or offline.
-fn state_pill(label: &'static str, live: bool) -> Element {
-	let (frame, dot, text) = if live {
+/// What Quant is doing right now: a dot, a word, and the service's line.
+fn state_card(snapshot: RwSignal<Snapshot>, label: &'static str, live: bool) -> Element {
+	let frame = "gap-1 px-3 py-2.5 rounded-xl border border-[#2A2560] bg-[#120F2E] \
+	             max-md:items-center max-md:px-0";
+	let (dot, ink) = if live {
 		(
-			"flex-row items-center gap-2 px-3 py-1.5 rounded-full bg-[#3D2018] border \
-			 border-[#7A3A28]",
-			"w-2 h-2 rounded-full bg-[#FF7A59] animate-pulse",
-			"text-xs font-semibold text-[#FF9C80]",
+			"w-2.5 h-2.5 rounded-full bg-[#FF7A59] animate-pulse",
+			"text-[13px] font-semibold text-[#F4F1FF] max-md:hidden",
 		)
 	} else {
 		(
-			"flex-row items-center gap-2 px-3 py-1.5 rounded-full bg-[#1E1A4A] border \
-			 border-[#2A2560]",
-			"w-2 h-2 rounded-full bg-[#8A83C4]",
-			"text-xs font-semibold text-[#CFC8FF]",
+			"w-2.5 h-2.5 rounded-full border border-[#8E86D8]",
+			"text-[13px] font-semibold text-[#E4E0FA] max-md:hidden",
 		)
 	};
 	View()
 		.class(frame)
-		.child(View().class(dot))
-		.child(Text(label).class(text).test_id("state"))
+		.accessibility_label(label)
+		.child(
+			View()
+				.class("flex-row items-center gap-2")
+				.child(View().class(dot))
+				.child(Text(label).class(ink).test_id("state")),
+		)
+		.child(
+			Text(move || snapshot.with(|s| detail(label, &s.headline)))
+				.class("text-xs leading-snug text-[#B4AEE0] max-md:hidden")
+				.test_id("headline"),
+		)
 }
 
-/// What just happened, or why the last command failed.
-fn notice_banner(text: &str, failed: bool) -> Element {
-	let (frame, style) = if failed {
-		(
-			"px-4 py-3 rounded-2xl border border-[#7A2E45] bg-[#3D1626]",
-			"text-sm font-medium text-[#FF8FA3]",
-		)
-	} else {
-		(
-			"px-4 py-3 rounded-2xl border border-[#1F6B54] bg-[#123A30]",
-			"text-sm font-medium text-[#5BE0B3]",
-		)
-	};
-	View()
-		.class(frame)
-		.child(Text(text.to_owned()).class(style).test_id("notice"))
+/// The service's line under the state's own word, without saying the word
+/// twice: "Recording · 4 sources" under "Recording" reads "4 sources".
+fn detail(label: &str, headline: &str) -> String {
+	headline
+		.strip_prefix(label)
+		.map_or(headline, |rest| rest.trim_start_matches(" · "))
+		.to_owned()
 }
 
-fn tabs(state: &State) -> Element {
+/// What a page is, for the sidebar.
+fn tab_icon(tab: Tab) -> Icon {
+	match tab {
+		Tab::Status => Icon::Pulse,
+		Tab::Moments => Icon::Clip,
+		Tab::History => Icon::Clock,
+		Tab::Capture => Icon::Mic,
+		Tab::Devices => Icon::Screen,
+		Tab::Agents => Icon::Key,
+		Tab::Questions => Icon::Chat,
+		Tab::Audit => Icon::Shield,
+	}
+}
+
+fn nav(state: &State) -> Element {
 	let tab = state.tab;
+	let snapshot = state.snapshot;
 	For(
-		move || vec![tab.get()],
-		|open| *open,
-		move |open| {
-			View().class("px-6 pb-4").child(
-				View()
-					.class(
-						"flex-row flex-wrap gap-1 p-1 rounded-2xl border border-[#2A2560] \
-						 bg-[#141134]",
+		move || {
+			let waiting = snapshot.with(|s| s.owner.as_ref().map_or(0, |o| o.pending.len()));
+			vec![(tab.get(), waiting)]
+		},
+		Clone::clone,
+		move |(open, waiting)| {
+			let group = |label: &'static str, tabs: &[Tab]| {
+				let mut view = View().class("gap-0.5");
+				if !label.is_empty() {
+					view = view
+						.child(Text(label).class(
+							"px-2.5 pb-1 text-xs font-semibold tracking-wider text-[#9A93D0] \
+							 max-md:hidden",
+						))
+						.child(View().class("md:hidden h-px mx-3 mb-2 bg-[#2A2560]"));
+				}
+				view.children(tabs.iter().map(|each| {
+					nav_item(
+						tab,
+						*each,
+						*each == open,
+						(*each == Tab::Agents).then_some(waiting),
 					)
-					.children(Tab::ALL.into_iter().map(|each| {
-						Button(each.label())
-							.class(if each == open {
-								"px-3 py-2 rounded-xl bg-[#6B5BF5] text-white text-xs font-semibold"
-							} else {
-								"px-3 py-2 rounded-xl bg-transparent text-[#A9A3D6] text-xs \
-								 font-medium active:bg-[#221E4F]"
-							})
-							.test_id(format!("tab-{}", each.label()))
-							.on_press(move || tab.set(each))
-					})),
-			)
+				}))
+			};
+			View()
+				.class("gap-4")
+				.role(Role::Navigation)
+				.child(group("", &[Tab::Status, Tab::Moments, Tab::History]))
+				.child(group("SET UP", &[Tab::Capture, Tab::Devices]))
+				.child(group("SHARING", &[Tab::Agents, Tab::Questions, Tab::Audit]))
 		},
 	)
 }
 
+fn nav_item(tab: RwSignal<Tab>, each: Tab, open: bool, waiting: Option<usize>) -> Element {
+	let waiting = waiting.filter(|count| *count > 0);
+	let label = match waiting {
+		Some(count) => format!("{}, {count} waiting", each.label()),
+		None => each.label().to_owned(),
+	};
+	let mut item = Pressable(label)
+		.class(if open {
+			"relative flex-row items-center gap-2.5 h-9 px-2.5 rounded-lg bg-[#241F55] \
+			 max-md:justify-center"
+		} else {
+			"relative flex-row items-center gap-2.5 h-9 px-2.5 rounded-lg bg-transparent \
+			 hover:bg-[#17143A] active:bg-[#17143A] max-md:justify-center"
+		})
+		.test_id(format!("tab-{}", each.label()))
+		.on_press(move || tab.set(each))
+		.child(theme::icon(
+			tab_icon(each),
+			if open {
+				"w-[18px] h-[18px] text-[#F4F1FF]"
+			} else {
+				"w-[18px] h-[18px] text-[#9A93D0]"
+			},
+		))
+		.child(Text(each.label()).class(if open {
+			"flex-1 text-sm font-semibold text-[#F4F1FF] max-md:hidden"
+		} else {
+			"flex-1 text-sm font-medium text-[#B4AEE0] max-md:hidden"
+		}));
+	if open {
+		item = item.aria_current(leptoskit::native::Current::Page);
+	}
+	if let Some(count) = waiting {
+		item = item
+			.child(
+				View()
+					.class(
+						"min-w-[20px] h-5 px-1.5 items-center justify-center rounded-full \
+						 bg-[#5B4BD6] max-md:hidden",
+					)
+					.child(Text(count.to_string()).class("text-xs font-bold text-white")),
+			)
+			.child(View().class(
+				"md:hidden absolute top-1.5 right-3 w-2.5 h-2.5 rounded-full border \
+				 border-[#0B0A1F] bg-[#8B7CFF]",
+			));
+	}
+	item
+}
+
+/// What just happened, or why the last command failed, over the page.
+fn notice(state: &State) -> Element {
+	let snapshot = state.snapshot;
+	let problem = state.problem;
+	let dismissed = state.dismissed;
+	let message = move || {
+		let err = problem.with(Clone::clone);
+		let failed = err.is_some();
+		snapshot.with(|snapshot| {
+			err.or_else(|| snapshot.notice.as_ref().map(|notice| notice.text.clone()))
+				.filter(|text| !text.is_empty() && *text != snapshot.headline)
+				.filter(|text| dismissed.with(|gone| gone.as_deref() != Some(text.as_str())))
+				.map(|text| (text, failed))
+		})
+	};
+	For(
+		move || message().into_iter().collect::<Vec<_>>(),
+		Clone::clone,
+		move |(text, failed)| notice_banner(dismissed, &text, failed),
+	)
+}
+
+fn notice_banner(dismissed: RwSignal<Option<String>>, text: &str, failed: bool) -> Element {
+	let locked = text.starts_with("Locked");
+	let (frame, ink, icon) = if failed {
+		(
+			"flex-row items-center gap-3 mx-7 mt-5 pl-4 pr-1.5 py-1.5 rounded-xl border \
+			 border-[#7A2E45] bg-[#3D1626] max-md:mx-5",
+			"flex-1 text-sm font-medium text-[#FF8FA3]",
+			theme::icon(Icon::Bell, "w-[18px] h-[18px] text-[#FF8FA3]"),
+		)
+	} else {
+		(
+			"flex-row items-center gap-3 mx-7 mt-5 pl-4 pr-1.5 py-1.5 rounded-xl border \
+			 border-[#3A3380] bg-[#1A1742] max-md:mx-5",
+			"flex-1 text-sm font-medium text-[#F4F1FF]",
+			if locked {
+				theme::icon(Icon::Lock, "w-[18px] h-[18px] text-[#B7AEFF]")
+			} else {
+				theme::icon(Icon::Check, "w-[18px] h-[18px] text-[#5BE0B3]")
+			},
+		)
+	};
+	let gone = text.to_owned();
+	View()
+		.class(frame)
+		.role(if failed { Role::Alert } else { Role::Status })
+		.child(icon)
+		.child(Text(text.to_owned()).class(ink).test_id("notice"))
+		.child(
+			Pressable("Dismiss")
+				.class(
+					"w-8 h-8 items-center justify-center rounded-full bg-[#2A2466] \
+					 hover:bg-[#3A3380]",
+				)
+				.test_id("notice-dismiss")
+				.on_press(move || dismissed.set(Some(gone.clone())))
+				.child(theme::icon(Icon::Close, "w-4 h-4 text-[#B4AEE0]")),
+		)
+}
+
+/// Whether a page needs the vault unlocked to show anything.
+fn needs_owner(tab: Tab) -> bool {
+	!matches!(tab, Tab::Status | Tab::Moments | Tab::Devices)
+}
+
 fn body(state: &State) -> Element {
 	let tab = state.tab;
-	let (status, capture, history, moments, agents, devices, questions, audit) = (
+	let snapshot = state.snapshot;
+	let unlocking = state.unlocking;
+	// The sidebar's Unlock opens the lock page over a page that needs no
+	// unlock; a page that does shows it already.
+	let asking =
+		move || unlocking.get() && !needs_owner(tab.get()) && snapshot.with(|s| s.owner.is_none());
+	let (ask, status, capture, history, moments, agents, devices, questions, audit) = (
+		state.clone(),
 		state.clone(),
 		state.clone(),
 		state.clone(),
@@ -436,8 +563,14 @@ fn body(state: &State) -> Element {
 	);
 	View()
 		.class("gap-0")
+		.child(Show(asking, move || {
+			View().class("gap-5").child(lock_card(
+				&ask,
+				"Unlock to approve agents, see your history and change what Quant records.",
+			))
+		}))
 		.child(Show(
-			move || tab.get() == Tab::Status,
+			move || !asking() && tab.get() == Tab::Status,
 			move || now::tab(&status),
 		))
 		.child(Show(
@@ -449,7 +582,7 @@ fn body(state: &State) -> Element {
 			move || history::tab(&history),
 		))
 		.child(Show(
-			move || tab.get() == Tab::Moments,
+			move || !asking() && tab.get() == Tab::Moments,
 			move || moments_tab(&moments),
 		))
 		.child(Show(
@@ -457,7 +590,7 @@ fn body(state: &State) -> Element {
 			move || agents_tab(&agents),
 		))
 		.child(Show(
-			move || tab.get() == Tab::Devices,
+			move || !asking() && tab.get() == Tab::Devices,
 			move || devices_tab(&devices),
 		))
 		.child(Show(
@@ -483,7 +616,7 @@ fn link_card(link: &Link, daemon: Option<&str>) -> Element {
 			(
 				format!("Waiting for approval · {code}"),
 				format!(
-					"Run `quant approve {code}` in a terminal, or unlock below and approve “Quant \
+					"Run `quant approve {code}` in a terminal, or unlock and approve “Quant \
 					 desktop” under Agents."
 				),
 			)
@@ -508,8 +641,9 @@ fn link_card(link: &Link, daemon: Option<&str>) -> Element {
 		}
 	};
 	View()
-		.class(CARD)
-		.child(Text(title).class(HEADING).test_id("link"))
+		.class(HERO)
+		.child(theme::tile_warn(Icon::Sync))
+		.child(Text(title).class(CARD_TITLE).test_id("link"))
 		.children((!detail.is_empty()).then(|| Text(detail).class(MUTED)))
 }
 
@@ -529,26 +663,39 @@ fn phone_card_for(state: &State, panel: PhonePanel) -> Element {
 	let open = panel != PhonePanel::Closed;
 	let mut view = View()
 		.class(CARD)
-		.child(Text("Your phone").class(HEADING))
 		.child(
-			Text(
-				"Pair the Quant app on your phone with this vault. The phone sends what it \
-				 notices here; your memory stays on this computer.",
-			)
-			.class(MUTED),
+			View()
+				.class("flex-row items-start gap-3")
+				.child(theme::tile(Icon::Phone))
+				.child(
+					View()
+						.class("flex-1 gap-1")
+						.child(Text("Your phone").class(CARD_TITLE))
+						.child(
+							Text(
+								"Pair the Quant app on your phone with this computer. The phone \
+								 sends what it notices here; your memory stays on this computer.",
+							)
+							.class(MUTED),
+						),
+				),
 		)
 		.child(
 			View()
 				.class("flex-row flex-wrap gap-2")
 				.child(
-					Button("Connect a phone")
-						.class(PRIMARY)
-						.test_id("connect-phone")
-						.on_press(move || start_phone_link(&connect)),
+					Button(if open {
+						"New pairing link"
+					} else {
+						"Connect a phone"
+					})
+					.class(PRIMARY)
+					.test_id("connect-phone")
+					.on_press(move || start_phone_link(&connect)),
 				)
 				.children(open.then(|| {
 					Button("Hide")
-						.class(CONTROL)
+						.class(SECONDARY)
 						.test_id("phone-hide")
 						.on_press(move || close_phone_link(&hide))
 				})),
@@ -568,9 +715,8 @@ fn phone_panel(panel: PhonePanel) -> Element {
 				.test_id("phone-loading")
 		}
 		PhonePanel::Unavailable(reason) => {
-			View()
-				.class("gap-2 p-4 rounded-2xl border border-[#6B5320] bg-[#3D2E14]")
-				.child(Text(reason).class(BODY).test_id("phone-unavailable"))
+			kit::note("No pairing link yet", "")
+				.child(Text(reason).class(MUTED).test_id("phone-unavailable"))
 		}
 		PhonePanel::Ready(link) => phone_ready(&link),
 	}
@@ -668,190 +814,124 @@ fn moments_tab(state: &State) -> Element {
 	let state = state.clone();
 	For(
 		move || {
-			let (ready, moments) = snapshot.with(|s| (s.link == Link::Ready, s.moments.clone()));
-			vec![(ready, moments, renaming.get())]
+			let (ready, open, moments) =
+				snapshot.with(|s| (s.link == Link::Ready, s.owner.is_some(), s.moments.clone()));
+			vec![(ready, open, moments, renaming.get())]
 		},
 		Clone::clone,
-		move |(ready, moments, renaming)| {
-			moments_view(&state, ready, &moments, renaming.as_deref())
+		move |(ready, open, moments, renaming)| {
+			moments_view(&state, ready, open, &moments, renaming.as_deref())
 		},
 	)
 }
 
-fn moments_view(state: &State, ready: bool, moments: &[Moment], renaming: Option<&str>) -> Element {
-	let save = View()
-		.class("flex-row items-center gap-2")
-		.child(Text("Clip the last").class("pr-1 text-xs font-medium text-[#A9A3D6]"))
-		.children(now::CLIPS.map(|(minutes, amount, unit)| {
-			let state = state.clone();
-			Button(if minutes < 60 {
-				format!("{minutes} min")
-			} else {
-				format!("{amount} {unit}")
-			})
-			.class(if ready {
-				CHIP
-			} else {
-				"px-3 py-1.5 rounded-full border border-[#2A2560] bg-[#141134] text-[#6A64A8] \
-				 text-xs opacity-50"
-			})
-			.enabled(ready)
-			.test_id(format!("save-{minutes}"))
-			.on_press(move || state.send(Command::Save { minutes }))
-		}));
+/// "Save the last" and its four lengths, smaller than on Now.
+fn save_row(state: &State, ready: bool) -> Element {
+	View()
+		.class(HERO)
+		.child(Text("SAVE THE LAST").class(EYEBROW))
+		.child(now::save_tiles(state, ready))
+}
+
+fn moments_view(
+	state: &State,
+	ready: bool,
+	open: bool,
+	moments: &[Moment],
+	renaming: Option<&str>,
+) -> Element {
 	let calls = moments
 		.iter()
 		.filter(|m| m.title.starts_with("Call on "))
 		.count();
 	let summary = match (moments.len(), calls) {
-		(0, _) => "Nothing kept yet".to_owned(),
-		(1, _) => "1 clip".to_owned(),
-		(n, 0) => format!("{n} clips"),
-		(n, c) => format!("{n} clips · {c} from calls"),
+		(0, _) => "Nothing kept yet. Save a stretch of the last day, or finish a call.".to_owned(),
+		(1, _) => "1 clip, transcribed on this computer.".to_owned(),
+		(n, 0) => format!("{n} clips, transcribed on this computer."),
+		(n, 1) => format!("{n} clips, 1 from a call."),
+		(n, c) => format!("{n} clips, {c} from calls."),
 	};
-	let list = moments
-		.iter()
-		.map(|moment| moment_row(state, moment, renaming == Some(&moment.id)));
-	View()
-		.class("gap-3")
-		.child(
-			View()
-				.class("gap-1 px-1")
-				.child(Text("Clips").class(TITLE))
-				.child(Text(summary).class(MUTED)),
-		)
-		.child(
-			View()
-				.class("p-3 rounded-2xl border border-[#2A2560] bg-[#141134]")
-				.child(save),
-		)
-		.children(list)
-		.children(moments.is_empty().then(|| {
-			View()
-				.class(
-					"items-center gap-3 px-6 py-10 rounded-3xl border border-[#2A2560] \
-					 bg-[#141134]",
-				)
-				.child(theme::tile(theme::Icon::Clip))
-				.child(Text("Your clips will live here").class(HEADING))
-				.child(
-					Text(
-						"Clip the last few minutes whenever something is worth keeping. Calls are \
-						 kept here on their own, with a transcript.",
-					)
-					.class("text-xs leading-relaxed text-center text-[#A9A3D6]"),
-				)
-		}))
+	let mut view = View()
+		.class("gap-5")
+		.child(kit::page("Clips", summary, None))
+		.child(save_row(state, ready));
+	if moments.is_empty() {
+		return view.child(kit::empty(
+			Icon::Clip,
+			"Your clips will live here",
+			"Save the last few minutes whenever something is worth keeping. Calls are kept here \
+			 on their own, with a transcript.",
+		));
+	}
+	let mut list = View().class(LIST);
+	for (index, moment) in moments.iter().enumerate() {
+		list = list.child(moment_row(
+			state,
+			moment,
+			index == 0,
+			open,
+			renaming == Some(&moment.id),
+		));
+	}
+	view = view.child(list);
+	view
 }
 
-fn moment_row(state: &State, moment: &Moment, renaming: bool) -> Element {
+fn moment_row(state: &State, moment: &Moment, first: bool, open: bool, renaming: bool) -> Element {
 	let id = moment.id.clone();
-	let call = moment.title.starts_with("Call on ");
-	let mut text = View().class("flex-1 gap-1");
-	if renaming {
+	let editor = renaming.then(|| {
 		let title = state.title;
 		let (save, cancel) = (state.clone(), state.clone());
 		let save_id = id.clone();
-		text = text.child(
-			View()
-				.class("flex-row items-center gap-2")
-				.child(
-					View().class(FIELD_GROW).child(
-						TextInput()
-							.class(INPUT)
-							.value(moment.title.clone())
-							.accessibility_label("Title")
-							.test_id("rename-title")
-							.on_change(move |text: &str| title.set(text.to_owned())),
-					),
-				)
-				.child(
-					Button("Save")
-						.class(PRIMARY)
-						.test_id("rename-save")
-						.on_press(move || {
-							save.send(Command::Rename {
-								id: save_id.clone(),
-								title: save.title.get_untracked(),
-							});
-							save.renaming.set(None);
-						}),
-				)
-				.child(
-					Button("Cancel")
-						.class(CONTROL)
-						.on_press(move || cancel.renaming.set(None)),
-				),
-		);
-	} else {
-		text = text.child(Text(&moment.title).class("text-base font-semibold text-[#F4F1FF]"));
-	}
-	text = text.child(
-		Text(format!(
-			"{}{} · {}",
-			if call { "Call · " } else { "" },
-			moment.when,
-			moment.duration
-		))
-		.class(CAPTION),
-	);
-	let mut card = View().class(CARD).child(
-		View()
-			.class("flex-row items-start gap-3")
-			.child(if call {
-				theme::tile(theme::Icon::Call)
-			} else {
-				theme::tile(theme::Icon::Clip)
-			})
-			.child(text),
-	);
-	if let Some(snippet) = &moment.snippet {
-		card = card.child(
-			View()
-				.class("px-4 py-3 rounded-2xl border-l-2 border-[#6B5BF5] bg-[#100E2A]")
-				.child(
-					Text(format!("“{snippet}”")).class("text-sm leading-relaxed text-[#CFC8FF]"),
-				),
-		);
-	}
-	let (play, rename) = (state.clone(), state.clone());
-	let (play_id, title) = (id.clone(), moment.title.clone());
-	card.child(
 		View()
 			.class("flex-row items-center gap-2")
 			.child(
-				Pressable(format!("Play {}", moment.title))
-					.class(if moment.playable {
-						"flex-row items-center gap-2 px-4 py-2 rounded-xl bg-[#6B5BF5] \
-						 active:bg-[#5A4AE6]"
-					} else {
-						"flex-row items-center gap-2 px-4 py-2 rounded-xl bg-[#221E4F] opacity-50"
-					})
-					.enabled(moment.playable)
-					.test_id(format!("play-{id}"))
-					.on_press(move || {
-						play.send(Command::Play {
-							id: play_id.clone(),
-						});
-					})
-					.child(theme::icon(theme::Icon::Play, "w-4 h-4 text-white"))
-					.child(Text("Play").class("text-xs font-semibold text-white")),
+				View().class(FIELD_GROW).child(
+					TextInput()
+						.class(INPUT)
+						.value(moment.title.clone())
+						.accessibility_label("Title")
+						.test_id("rename-title")
+						.on_change(move |text: &str| title.set(text.to_owned())),
+				),
 			)
 			.child(
-				Button("Rename")
-					.class(QUIET)
-					.test_id(format!("rename-{id}"))
+				Button("Save")
+					.class(PRIMARY)
+					.test_id("rename-save")
 					.on_press(move || {
-						rename.title.set(title.clone());
-						rename.renaming.set(Some(id.clone()));
+						save.send(Command::Rename {
+							id: save_id.clone(),
+							title: save.title.get_untracked(),
+						});
+						save.renaming.set(None);
 					}),
-			),
-	)
+			)
+			.child(
+				Button("Cancel")
+					.class(QUIET)
+					.on_press(move || cancel.renaming.set(None)),
+			)
+	});
+	let rename = state.clone();
+	let title = moment.title.clone();
+	let more = kit::icon_action(
+		Icon::Pencil,
+		format!("Rename {}", moment.title),
+		false,
+		format!("rename-{id}"),
+		move || {
+			rename.title.set(title.clone());
+			rename.renaming.set(Some(id.clone()));
+		},
+	);
+	now::clip_row(state, moment, first, open, Some(more), editor)
 }
 
 fn agents_tab(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let approvals = state.approvals;
+	let confirming = state.confirming;
 	let state = state.clone();
 	For(
 		move || {
@@ -860,35 +940,83 @@ fn agents_tab(state: &State) -> Element {
 					.as_ref()
 					.map(|o| (o.pending.clone(), o.grants.clone()))
 			});
-			vec![(agents, approvals.get())]
+			vec![(agents, approvals.get(), confirming.get())]
 		},
 		Clone::clone,
-		move |(agents, _)| {
+		move |(agents, _, confirming)| {
 			match agents {
-				Some((pending, grants)) => agents_view(&state, &pending, &grants),
-				None => locked("Unlock to see and approve agents."),
+				Some((pending, grants)) => {
+					agents_view(&state, &pending, &grants, confirming.as_deref())
+				}
+				None => locked(&state, "Agents", "Unlock to see and approve agents."),
 			}
 		},
 	)
 }
 
-fn agents_view(state: &State, pending: &[PendingClient], grants: &[GrantRow]) -> Element {
-	View()
-		.class("gap-3")
-		.child(Text("Waiting for approval").class(HEADING))
-		.children(pending.iter().map(|client| pending_card(state, client)))
-		.children(
-			pending
-				.is_empty()
-				.then(|| Text("Nobody is waiting.").class(MUTED)),
-		)
-		.child(Text("Active grants").class(HEADING))
-		.children(grants.iter().map(|grant| grant_card(state, grant)))
-		.children(
-			grants
-				.is_empty()
-				.then(|| Text("No live grants.").class(MUTED)),
-		)
+/// A scope, as a person would put it: `health:summary` is "Health and
+/// fitness, summaries only".
+pub(crate) fn scope_words(scope: &str) -> String {
+	let (kind, level) = scope.split_once(':').unwrap_or((scope, ""));
+	let thing = match kind {
+		"health" => "Health and fitness",
+		"apps" => "Apps you used",
+		"screen" => "Text on your screen",
+		"audio" | "speech" => "What was said near you",
+		"calls" => "Your calls",
+		"location" | "places" => "Places you went",
+		"moments" | "clips" => "Your saved clips",
+		"notes" => "Your notes",
+		"input" => "What you typed",
+		"memory.profile" => "Your profile",
+		"memory" => "Your memory",
+		"phone" => "Your phone's readings",
+		_ => return scope.to_owned(),
+	};
+	match level {
+		"summary" => format!("{thing}, summaries only"),
+		"read" => format!("{thing}, in full"),
+		"" => thing.to_owned(),
+		other => format!("{thing} ({other})"),
+	}
+}
+
+fn agents_view(
+	state: &State,
+	pending: &[PendingClient],
+	grants: &[GrantRow],
+	confirming: Option<&str>,
+) -> Element {
+	let mut view = View().class("gap-5").child(kit::page(
+		"Agents",
+		"AI tools you let read your memory. Nothing is shared until you approve it.",
+		None,
+	));
+	if pending.is_empty() && grants.is_empty() {
+		return view.child(kit::empty(
+			Icon::Key,
+			"No agents yet",
+			"When an AI tool such as Claude Code asks to read your memory, it shows here for you \
+			 to approve, with exactly what it wants.",
+		));
+	}
+	if !pending.is_empty() {
+		view = view
+			.child(Text("WAITING FOR YOU").class(EYEBROW))
+			.children(pending.iter().map(|client| pending_card(state, client)));
+	}
+	let mut allowed = View().class("gap-3").child(Text("ALLOWED").class(EYEBROW));
+	if grants.is_empty() {
+		allowed = allowed.child(Text("No agent can read your memory right now.").class(MUTED));
+	} else {
+		let mut list = View().class(LIST);
+		for (index, grant) in grants.iter().enumerate() {
+			let asked = confirming == Some(grant.id.as_str());
+			list = list.child(grant_row(state, grant, index == 0, asked));
+		}
+		allowed = allowed.child(list);
+	}
+	view.child(allowed)
 }
 
 fn pending_card(state: &State, client: &PendingClient) -> Element {
@@ -896,67 +1024,78 @@ fn pending_card(state: &State, client: &PendingClient) -> Element {
 	let scopes = approval.choice.choices().iter().map(|(scope, granted)| {
 		let state = state.clone();
 		let (scope, approval) = (scope.clone(), approval.clone());
-		let label = Text(scope.clone()).class(BODY);
-		View()
-			.class("flex-row items-center gap-2")
-			.child(
-				Checkbox(*granted)
-					.accessibility_label(scope.clone())
-					.test_id(format!("scope-{scope}"))
-					.on_toggle(move |granted| {
-						let mut approval = approval.clone();
-						approval.choice.set(&scope, granted);
-						state.set_approval(approval);
-					}),
-			)
-			.child(label)
+		let label = scope_words(&scope);
+		let test = format!("scope-{scope}");
+		kit::check(&label, *granted, test, move |granted| {
+			let mut approval = approval.clone();
+			approval.choice.set(&scope, granted);
+			state.set_approval(approval);
+		})
 	});
-	let lookbacks = View().class("flex-row flex-wrap gap-1").children(
-		quant_model::LOOKBACKS
-			.iter()
-			.enumerate()
-			.map(|(index, (label, _))| {
-				let state = state.clone();
-				let approval = approval.clone();
-				let label = if index == approval.lookback {
-					format!("● {label}")
-				} else {
-					(*label).to_owned()
-				};
-				Button(label).class(CONTROL).on_press(move || {
-					state.set_approval(Approval {
-						lookback: index,
-						..approval.clone()
-					});
-				})
-			}),
-	);
-	let deny_checks = (client.kind == "agent").then(|| {
-		let rows = quant_model::SENSITIVE_CLASSES.iter().map(|(class, label)| {
+	let lookbacks = View()
+		.class(SEGMENTS)
+		.children(
+			quant_model::LOOKBACKS
+				.iter()
+				.enumerate()
+				.map(|(index, (label, _))| {
+					let state = state.clone();
+					let approval = approval.clone();
+					kit::option(
+						label,
+						index == approval.lookback,
+						format!("lookback-{index}"),
+						move || {
+							state.set_approval(Approval {
+								lookback: index,
+								..approval.clone()
+							});
+						},
+					)
+				}),
+		);
+	// Kinds it asked for by name are already up to the ticks above; the rest
+	// can still turn up inside a summary, such as a profile.
+	let asked_for = |class: &str| {
+		client.requested.iter().any(|scope| {
+			let kind = scope
+				.split_once(':')
+				.map_or(scope.as_str(), |(kind, _)| kind);
+			match class {
+				"location" => matches!(kind, "location" | "places"),
+				other => kind == other,
+			}
+		})
+	};
+	let hidden = quant_model::SENSITIVE_CLASSES
+		.iter()
+		.filter(|(class, _)| !asked_for(class))
+		.collect::<Vec<_>>();
+	let deny_checks = (client.kind == "agent" && !hidden.is_empty()).then(|| {
+		let rows = hidden.into_iter().map(|(class, label)| {
 			let state = state.clone();
 			let approval = approval.clone();
 			let class = (*class).to_owned();
 			let denied = approval.deny_classes.contains(&class);
-			View()
-				.class("flex-row items-center gap-2")
-				.child(
-					Checkbox(denied)
-						.accessibility_label(*label)
-						.test_id(format!("deny-{class}"))
-						.on_toggle(move |withhold| {
-							let mut approval = approval.clone();
-							approval.deny_classes.retain(|c| c != &class);
-							if withhold {
-								approval.deny_classes.push(class.clone());
-							}
-							state.set_approval(approval);
-						}),
-				)
-				.child(Text(*label).class(BODY))
+			let test = format!("deny-{class}");
+			let label = match class.as_str() {
+				"health" => "Leave out health and fitness".to_owned(),
+				"location" => "Leave out places you went".to_owned(),
+				"others" => "Leave out other people's voices and messages".to_owned(),
+				_ => label.replacen("Withhold", "Leave out", 1),
+			};
+			kit::check(&label, denied, test, move |withhold| {
+				let mut approval = approval.clone();
+				approval.deny_classes.retain(|c| c != &class);
+				if withhold {
+					approval.deny_classes.push(class.clone());
+				}
+				state.set_approval(approval);
+			})
 		});
 		View()
 			.class("gap-1")
-			.child(Text("Sensitive classes to withhold").class(MUTED))
+			.child(Text("Even inside summaries").class(LABEL))
 			.children(rows)
 	});
 	let command = quant_model::approve_with_denied(
@@ -964,41 +1103,129 @@ fn pending_card(state: &State, client: &PendingClient) -> Element {
 		&approval.choice,
 		approval.lookback,
 		&approval.deny_classes,
-	);
+	)
+	.filter(|_| approval.matched);
 	let (approve, deny) = (state.clone(), state.clone());
 	let id = client.id.clone();
+	let kind = match client.kind.as_str() {
+		"agent" => "AI agent",
+		"phone" => "Phone",
+		"desktop" => "This computer's window",
+		other => other,
+	};
+	let detail = client
+		.agent
+		.as_deref()
+		.map(agent_words)
+		.filter(|agent| !agent.is_empty());
+	let matched = {
+		let state = state.clone();
+		let approval = approval.clone();
+		kit::check(
+			&format!("{} shows the same code", client.name),
+			approval.matched,
+			format!("match-{}", client.code),
+			move |matched| {
+				state.set_approval(Approval {
+					matched,
+					..approval.clone()
+				});
+			},
+		)
+	};
+	let step = |number: &'static str, text: String| {
+		View()
+			.class("flex-row items-center gap-2.5")
+			.child(
+				View()
+					.class("w-6 h-6 items-center justify-center rounded-full bg-[#2A2466]")
+					.child(Text(number).class("text-xs font-bold text-[#F4F1FF]")),
+			)
+			.child(Text(text).class(LABEL))
+	};
 	View()
-		.class(CARD)
-		.child(Text(format!("{} ({})", client.name, client.kind)).class(HEADING))
-		.children(
-			client
-				.agent
-				.as_deref()
-				.map(|agent| Text(agent).class(MUTED)),
-		)
-		.child(
-			Text(format!(
-				"Pairing code {} · asked {}",
-				client.code, client.asked
-			))
-			.class(MUTED),
-		)
-		.children(scopes)
-		.children(
-			client
-				.requested
-				.is_empty()
-				.then(|| Text("It asked for no scopes.").class(MUTED)),
-		)
-		.children(deny_checks)
-		.child(Text("How far back it may see").class(MUTED))
-		.child(lookbacks)
+		.class(HERO)
 		.child(
 			View()
-				.class("flex-row gap-2")
+				.class("flex-row items-start gap-3")
+				.child(theme::tile_warn(Icon::Key))
+				.child(
+					View()
+						.class("flex-1 gap-1")
+						.child(Text(&client.name).class(CARD_TITLE))
+						.child(
+							Text(match &detail {
+								Some(detail) => {
+									format!(
+										"{kind} {detail} · asked {}",
+										client.asked.to_lowercase()
+									)
+								}
+								None => format!("{kind} · asked {}", client.asked.to_lowercase()),
+							})
+							.class(META),
+						),
+				)
+				.child(kit::badge(Tone::Warn, "Wants access")),
+		)
+		.child(
+			View()
+				.class("gap-3")
+				.child(step("1", format!("Look for this code in {}", client.name)))
+				.child(
+					View()
+						.class("self-start ml-[34px] px-4 py-2 rounded-lg bg-[#2A2466]")
+						.child(
+							Text(&client.code)
+								.class("text-xl font-medium tracking-widest text-[#F4F1FF]"),
+						),
+				)
+				.child(View().class("ml-[34px]").child(matched)),
+		)
+		.child(
+			View()
+				.class("gap-1")
+				.child(step("2", "Choose what it can read".to_owned()))
+				.child(
+					View().class("ml-[34px] gap-1").children(scopes).children(
+						client
+							.requested
+							.is_empty()
+							.then(|| Text("It asked for nothing to read.").class(MUTED)),
+					),
+				),
+		)
+		.children(deny_checks.map(|checks| View().class("ml-[34px]").child(checks)))
+		.child(
+			View()
+				.class("ml-[34px] gap-2")
+				.child(Text("How far back it may see").class(LABEL))
+				.child(lookbacks),
+		)
+		.child(
+			View()
+				.class("flex-row items-center gap-2 pt-3 border-t border-[#3A3380]")
+				.child(
+					Text(if approval.matched {
+						"Approve lets it read only what is ticked."
+					} else {
+						"Tick that the codes match to approve."
+					})
+					.class(format!("flex-1 {META}")),
+				)
+				.child(
+					Button("Deny")
+						.class(SECONDARY)
+						.test_id(format!("deny-{}", client.code))
+						.on_press(move || deny.send(Command::Deny { client: id.clone() })),
+				)
 				.child(
 					Button("Approve")
-						.class(PRIMARY)
+						.class(if command.is_some() {
+							PRIMARY
+						} else {
+							PRIMARY_OFF
+						})
 						.enabled(command.is_some())
 						.test_id(format!("approve-{}", client.code))
 						.on_press(move || {
@@ -1006,76 +1233,187 @@ fn pending_card(state: &State, client: &PendingClient) -> Element {
 								approve.send(command);
 							}
 						}),
-				)
-				.child(
-					Button("Deny")
-						.class(CONTROL)
-						.test_id(format!("deny-{}", client.code))
-						.on_press(move || deny.send(Command::Deny { client: id.clone() })),
 				),
 		)
 }
 
-fn grant_card(state: &State, grant: &GrantRow) -> Element {
-	let state = state.clone();
+/// What an agent says about itself, without its name or model: "Claude
+/// Code (Anthropic) claude-opus-5-5 on studio" reads "from Anthropic, on
+/// studio".
+fn agent_words(agent: &str) -> String {
+	let rest = agent.find(" (").map_or(agent, |at| &agent[at + 1..]).trim();
+	let Some((maker, tail)) = rest
+		.strip_prefix('(')
+		.and_then(|inner| inner.split_once(')'))
+	else {
+		return String::new();
+	};
+	let maker = maker.trim();
+	match tail.rsplit_once(" on ") {
+		Some((_, host)) if !host.trim().is_empty() => format!("from {maker}, on {}", host.trim()),
+		_ => format!("from {maker}"),
+	}
+}
+
+fn grant_row(state: &State, grant: &GrantRow, first: bool, asked: bool) -> Element {
 	let id = grant.id.clone();
-	let expires = grant
-		.expires
-		.as_ref()
-		.map_or_else(String::new, |at| format!(" · expires {at}"));
+	let expires = grant.expires.as_ref().map_or_else(
+		|| " · until you remove it".to_owned(),
+		|at| format!(" · access ends {}", at.to_lowercase()),
+	);
+	let reads = grant
+		.scopes
+		.iter()
+		.map(|scope| scope_words(scope))
+		.collect::<Vec<_>>()
+		.join("; ");
+	let mut text = View()
+		.class("flex-1 gap-1")
+		.child(Text(&grant.label).class(ROW_TITLE))
+		.child(Text(format!("Can read: {}", lower_first(&reads))).class(MUTED))
+		.child(Text(format!("The last {}{expires}", grant.lookback)).class(META));
+	if asked {
+		text = text.child(confirm_remove(
+			state,
+			&format!("{} will stop reading your memory right away.", grant.label),
+			format!("revoke-confirm-{}", grant.label),
+			Command::Revoke { grant: id.clone() },
+		));
+	}
+	let ask = state.clone();
 	View()
-		.class(CARD)
+		.class(if first { LIST_FIRST } else { LIST_ROW })
+		.child(theme::tile_ok(Icon::Key))
+		.child(text)
+		.children((!asked).then(|| {
+			Button("Remove access")
+				.class(QUIET_DANGER)
+				.accessibility_label(format!("Remove access for {}", grant.label))
+				.test_id(format!("revoke-{}", grant.label))
+				.on_press(move || ask.confirming.set(Some(id.clone())))
+		}))
+}
+
+/// The second step of taking access back: what stops, Keep, and the red
+/// button that does it.
+fn confirm_remove(state: &State, what: &str, test: String, command: Command) -> Element {
+	let (keep, remove) = (state.clone(), state.clone());
+	View()
+		.class("gap-3 mt-2 p-3 rounded-xl border border-[#7A2E45] bg-[#2A1222]")
+		.role(Role::AlertDialog)
+		.child(Text(what.to_owned()).class(BODY))
 		.child(
 			View()
-				.class("flex-row items-center justify-between gap-2")
-				.child(Text(&grant.label).class(HEADING))
+				.class("flex-row justify-end gap-2")
 				.child(
-					Button("Revoke")
-						.class(CONTROL)
-						.test_id(format!("revoke-{}", grant.label))
-						.on_press(move || state.send(Command::Revoke { grant: id.clone() })),
+					Button("Keep")
+						.class(SECONDARY)
+						.on_press(move || keep.confirming.set(None)),
+				)
+				.child(
+					Button("Remove access")
+						.class(DANGER)
+						.test_id(test)
+						.on_press(move || {
+							remove.confirming.set(None);
+							remove.send(command.clone());
+						}),
 				),
 		)
-		.child(Text(grant.scopes.join("  ")).class(BODY))
-		.child(Text(format!("Sees back {}{expires}", grant.lookback)).class(MUTED))
-		.children(grant.agent.as_deref().map(|agent| Text(agent).class(MUTED)))
 }
 
 fn devices_tab(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let touch_id = state.touch_id;
+	let confirming = state.confirming;
 	let phone = state.clone();
 	let state = state.clone();
 	// Pairing a phone needs no unlock, and sits outside the owner region so
 	// copying the link keeps its selection while the snapshot refreshes.
-	View().class("gap-4").child(phone_card(&phone)).child(For(
-		move || {
-			let (owner_devices, device_id) = snapshot.with(|s| {
-				(
-					s.owner
-						.as_ref()
-						.map(|o| (o.devices.clone(), o.passphrase_session)),
-					s.touch_id.device_id.clone(),
-				)
-			});
-			vec![(owner_devices, device_id, touch_id.get())]
-		},
-		Clone::clone,
-		move |(owner_devices, device_id, availability)| {
-			match owner_devices {
-				Some((devices, passphrase_session)) => {
-					devices_view(
-						&state,
-						&devices,
-						passphrase_session,
-						device_id.as_deref(),
-						&availability,
+	View()
+		.class("gap-5")
+		.child(kit::page(
+			"Devices",
+			"Your phone sends what it notices to this computer. The devices below can also unlock \
+			 Quant.",
+			None,
+		))
+		.child(phone_card(&phone))
+		.child(this_computer(&phone))
+		.child(For(
+			move || {
+				let (owner_devices, device_id) = snapshot.with(|s| {
+					(
+						s.owner
+							.as_ref()
+							.map(|o| (o.devices.clone(), o.passphrase_session)),
+						s.touch_id.device_id.clone(),
 					)
+				});
+				vec![(owner_devices, device_id, touch_id.get(), confirming.get())]
+			},
+			Clone::clone,
+			move |(owner_devices, device_id, availability, confirming)| {
+				match owner_devices {
+					Some((devices, passphrase_session)) => {
+						devices_view(
+							&state,
+							&devices,
+							passphrase_session,
+							device_id.as_deref(),
+							&availability,
+							confirming.as_deref(),
+						)
+					}
+					None => {
+						View()
+							.class("gap-3")
+							.child(Text("CAN UNLOCK QUANT").class(EYEBROW))
+							.child(
+								View()
+									.class(
+										"flex-row items-center gap-3 p-4 rounded-2xl border \
+										 border-[#2A2560] bg-[#141134]",
+									)
+									.child(theme::icon(
+										Icon::Lock,
+										"w-[18px] h-[18px] text-[#9A93D0]",
+									))
+									.child(
+										Text("Unlock to manage owner devices.")
+											.class("flex-1 text-[13px] text-[#B4AEE0]"),
+									),
+							)
+					}
 				}
-				None => locked("Unlock to manage owner devices."),
-			}
+			},
+		))
+}
+
+/// Settings for this computer that need no unlock: opening at login.
+fn this_computer(state: &State) -> Element {
+	let snapshot = state.snapshot;
+	let state = state.clone();
+	For(
+		move || vec![snapshot.with(|s| s.opens_at_login)],
+		|login| *login,
+		move |login| {
+			let Some(enabled) = login else {
+				return View();
+			};
+			let state = state.clone();
+			View()
+				.class("gap-3")
+				.child(Text("THIS COMPUTER").class(EYEBROW))
+				.child(View().class(CARD).child(kit::setting(
+					"Open Quant at login",
+					"Start recording as soon as you sign in to this computer.",
+					enabled,
+					"open-at-login",
+					move |enabled| state.send(Command::OpenAtLogin { enabled }),
+				)))
 		},
-	))
+	)
 }
 
 fn devices_view(
@@ -1084,27 +1422,53 @@ fn devices_view(
 	passphrase_session: bool,
 	device_id: Option<&str>,
 	availability: &TouchIdAvailability,
+	confirming: Option<&str>,
 ) -> Element {
 	// Only a Mac answers the Touch ID check; elsewhere the card stays away.
 	let touch_id = availability.available || availability.reason.is_some() || device_id.is_some();
-	View()
+	let mut list = View()
 		.class("gap-3")
+		.child(Text("CAN UNLOCK QUANT").class(EYEBROW));
+	if devices.is_empty() {
+		list = list.child(
+			View()
+				.class(
+					"flex-row items-center gap-3 p-4 rounded-2xl border border-[#2A2560] \
+					 bg-[#141134]",
+				)
+				.child(theme::icon(
+					Icon::Shield,
+					"w-[18px] h-[18px] text-[#9A93D0]",
+				))
+				.child(
+					Text(
+						"Only your passphrase unlocks Quant. Devices you enroll, such as a Mac \
+						 with Touch ID, show here.",
+					)
+					.class("flex-1 text-[13px] leading-relaxed text-[#B4AEE0]"),
+				),
+		);
+	} else {
+		let mut rows = View().class(LIST);
+		for (index, device) in devices.iter().enumerate() {
+			rows = rows.child(device_row(
+				state,
+				device,
+				device_id == Some(device.id.as_str()),
+				index == 0,
+				confirming == Some(format!("device:{}", device.id).as_str()),
+			));
+		}
+		list = list.child(rows);
+	}
+	View()
+		.class("gap-5")
 		.children(
 			touch_id.then(|| {
 				touch_id_card(state, devices, passphrase_session, device_id, availability)
 			}),
 		)
-		.child(Text("Owner devices").class("px-1 pt-2 text-sm font-semibold text-[#F4F1FF]"))
-		.children(
-			devices
-				.iter()
-				.map(|device| device_card(state, device, device_id == Some(device.id.as_str()))),
-		)
-		.children(
-			devices
-				.is_empty()
-				.then(|| Text("No owner devices enrolled.").class("px-1 text-xs text-[#A9A3D6]")),
-		)
+		.child(list)
 }
 
 fn touch_id_card(
@@ -1120,7 +1484,16 @@ fn touch_id_card(
 		.iter()
 		.find(|device| device_id == Some(device.id.as_str()))
 		.map(|device| device.label.clone());
-	let mut card = View().class(CARD).child(Text("Touch ID").class(HEADING));
+	let mut card = View().class(CARD).child(
+		View()
+			.class("flex-row items-center gap-3")
+			.child(if set_up {
+				theme::tile_ok(Icon::Key)
+			} else {
+				theme::tile(Icon::Key)
+			})
+			.child(Text("Touch ID").class(CARD_TITLE)),
+	);
 	if set_up {
 		let shown = label.unwrap_or_else(|| "this Mac".to_owned());
 		card = card
@@ -1132,7 +1505,7 @@ fn touch_id_card(
 			.child(
 				View().class("flex-row gap-2").child(
 					Button("Turn off")
-						.class(CONTROL)
+						.class(SECONDARY)
 						.test_id("touch-id-off")
 						.on_press(move || turn_off_touch_id(&state)),
 				),
@@ -1141,10 +1514,12 @@ fn touch_id_card(
 		card = card
 			.child(Text("Unlock with a fingerprint instead of the passphrase.").class(MUTED))
 			.child(
-				Button("Set up Touch ID")
-					.class(PRIMARY)
-					.test_id("touch-id-set-up")
-					.on_press(move || start_set_up_touch_id(&state)),
+				View().class("flex-row").child(
+					Button("Set up Touch ID")
+						.class(PRIMARY)
+						.test_id("touch-id-set-up")
+						.on_press(move || start_set_up_touch_id(&state)),
+				),
 			);
 	} else if let Some(reason) = &availability.reason {
 		card = card.child(Text(reason).class(MUTED).test_id("touch-id-unavailable"));
@@ -1156,182 +1531,353 @@ fn touch_id_card(
 	card
 }
 
-fn device_card(state: &State, device: &OwnerDeviceRow, this_mac: bool) -> Element {
-	let state = state.clone();
+fn device_row(
+	state: &State,
+	device: &OwnerDeviceRow,
+	this_mac: bool,
+	first: bool,
+	asked: bool,
+) -> Element {
 	let id = device.id.clone();
 	let last_used = device.last_used.as_deref().map_or_else(
-		|| "never used".to_owned(),
-		|when| format!("last used {when}"),
+		|| "Never used".to_owned(),
+		|when| format!("Last used {when}"),
 	);
-	let is_this = this_mac;
-	View()
-		.class(CARD)
+	let mut text = View()
+		.class("flex-1 gap-1")
 		.child(
 			View()
-				.class("flex-row items-center justify-between gap-2")
-				.child(Text(&device.label).class(HEADING))
-				.child(
-					Button("Revoke")
-						.class(CONTROL)
-						.test_id(format!("revoke-device-{id}"))
-						.on_press(move || revoke_device(&state, &id, is_this)),
-				),
+				.class("flex-row items-center gap-2")
+				.child(Text(&device.label).class(ROW_TITLE))
+				.children(this_mac.then(|| kit::badge(Tone::Plain, "This computer"))),
 		)
-		.child(Text(format!("fingerprint {} · {last_used}", device.fingerprint)).class(MUTED))
+		.child(Text(format!("{last_used} · key {}", device.fingerprint)).class(META));
+	if asked {
+		let state = state.clone();
+		let (keep, remove) = (state.clone(), state.clone());
+		let (gone, is_this) = (id.clone(), this_mac);
+		text = text.child(
+			View()
+				.class("gap-3 mt-2 p-3 rounded-xl border border-[#7A2E45] bg-[#2A1222]")
+				.role(Role::AlertDialog)
+				.child(
+					Text(format!(
+						"{} won't be able to unlock Quant any more. Your passphrase still will.",
+						device.label
+					))
+					.class(BODY),
+				)
+				.child(
+					View()
+						.class("flex-row justify-end gap-2")
+						.child(
+							Button("Keep")
+								.class(SECONDARY)
+								.on_press(move || keep.confirming.set(None)),
+						)
+						.child(
+							Button("Remove")
+								.class(DANGER)
+								.test_id(format!("revoke-device-confirm-{id}"))
+								.on_press(move || {
+									remove.confirming.set(None);
+									revoke_device(&remove, &gone, is_this);
+								}),
+						),
+				),
+		);
+	}
+	let ask = state.clone();
+	View()
+		.class(if first { LIST_FIRST } else { LIST_ROW })
+		.child(theme::tile(Icon::Screen))
+		.child(text)
+		.children((!asked).then(|| {
+			Button("Remove")
+				.class(QUIET_DANGER)
+				.accessibility_label(format!("Remove {}", device.label))
+				.test_id(format!("revoke-device-{id}"))
+				.on_press(move || ask.confirming.set(Some(format!("device:{id}"))))
+		}))
 }
 
 fn questions_tab(state: &State) -> Element {
 	let snapshot = state.snapshot;
+	let state = state.clone();
 	For(
 		move || vec![snapshot.with(|s| s.owner.as_ref().map(|o| o.questions.clone()))],
 		Clone::clone,
-		|questions| {
+		move |questions| {
 			match questions {
 				Some(rows) => questions_view(&rows),
-				None => locked("Unlock to read what agents asked."),
+				None => locked(&state, "Questions", "Unlock to read what agents asked."),
 			}
 		},
 	)
 }
 
 fn questions_view(rows: &[QuestionRow]) -> Element {
+	let subtitle = match rows.len() {
+		0 => "What agents asked, why they asked, and what they were told.".to_owned(),
+		1 => "The question an agent asked, why it asked, and what it was told.".to_owned(),
+		n => format!("Every question agents asked, newest first. {n} so far."),
+	};
+	let view = View()
+		.class("gap-5")
+		.child(kit::page("Questions", subtitle, None));
 	if rows.is_empty() {
-		return View().class(CARD).child(
-			Text(
-				"No agent has asked anything yet. Each question an agent opens shows here with \
-				 the purpose it gave and the answer it recorded.",
+		return view.child(
+			kit::empty(
+				Icon::Chat,
+				"No questions yet",
+				"Each question an agent asks shows here, with the reason it gave and the answer \
+				 it recorded.",
 			)
-			.class(MUTED)
 			.test_id("questions-empty"),
 		);
 	}
-	View()
-		.class("gap-3")
-		.child(
-			Text(format!(
-				"The last {} questions, newest first. `quant questions show <id>` prints every \
-				 read behind one.",
-				rows.len()
-			))
-			.class(MUTED),
-		)
-		.children(rows.iter().map(question_card))
+	view.children(rows.iter().map(question_card))
 }
 
 fn question_card(row: &QuestionRow) -> Element {
-	let status_class = match row.status.as_str() {
-		"answered" => "text-xs text-green-600",
-		"abandoned" => "text-xs text-[#8A83C4]",
-		_ => "text-xs text-[#B7791F] dark:text-[#FFC46B]",
+	let (tone, status) = match row.status.as_str() {
+		"answered" => (Tone::Good, "Answered"),
+		"abandoned" => (Tone::Plain, "Abandoned"),
+		"open" => (Tone::Warn, "Open"),
+		other => (Tone::Warn, other),
 	};
-	let model = row
-		.model
-		.as_deref()
-		.map_or_else(String::new, |model| format!(" · {model}"));
+	let cites = match row.citations {
+		0 => String::new(),
+		1 => " · used 1 in its answer".to_owned(),
+		n => format!(" · used {n} in its answer"),
+	};
 	View()
 		.class(CARD)
 		.test_id(format!("question-{}", row.id))
 		.child(
 			View()
-				.class("flex-row gap-2")
+				.class("flex-row items-center gap-2")
+				.child(theme::tile(Icon::Chat))
 				.child(
-					Text(&row.asker)
-						.class("flex-1 text-xs font-medium text-[#2C2760] dark:text-[#E4E0FA]"),
+					View()
+						.class("flex-1 gap-0.5")
+						.child(Text(&row.asker).class(ROW_TITLE))
+						.child(Text(&row.asked).class(META)),
 				)
-				.child(Text(&row.status).class(status_class)),
+				.child(kit::badge(tone, status)),
 		)
-		.child(Text(&row.question).class(HEADING))
-		.child(Text(format!("Why: {}", row.purpose)).class(BODY))
-		.children(row.answer.as_deref().map(|answer| {
-			let cites = match row.citations {
-				0 => String::new(),
-				1 => " (cites 1 record)".to_owned(),
-				n => format!(" (cites {n} records)"),
-			};
-			Text(format!("Answer{cites}: {answer}")).class(BODY)
-		}))
+		.child(Text(&row.question).class("text-base leading-6 font-semibold text-[#F4F1FF]"))
 		.child(
-			Text(format!(
-				"{}{model} · {} · {}",
-				row.asked, row.served, row.id
-			))
-			.class(MUTED),
+			View()
+				.class("gap-1")
+				.child(Text("Why it asked").class(LABEL))
+				.child(Text(sentence(&row.purpose)).class(MUTED)),
 		)
+		.children(row.answer.as_deref().map(|answer| {
+			View()
+				.class("gap-1.5")
+				.child(Text("What it was told").class(LABEL))
+				.child(
+					View()
+						.class("pl-3 border-l-2 border-[#4A4390]")
+						.child(Text(answer).class(BODY)),
+				)
+		}))
+		.child(Text(format!("Looked at {}{cites}", looked(&row.served))).class(META))
+}
+
+/// "Your profile, summaries only" inside a sentence: "your profile, …".
+fn lower_first(text: &str) -> String {
+	let mut chars = text.chars();
+	chars.next().map_or_else(String::new, |first| {
+		first.to_lowercase().chain(chars).collect()
+	})
+}
+
+/// "drafting a reflection" as a sentence: "Drafting a reflection".
+fn sentence(text: &str) -> String {
+	let mut chars = text.chars();
+	chars.next().map_or_else(String::new, |first| {
+		first.to_uppercase().chain(chars).collect()
+	})
+}
+
+/// What the service says it served, such as "18 records · 6.2 KB", as a
+/// person would count it: "18 records".
+fn looked(served: &str) -> String {
+	served.split(" · ").next().unwrap_or(served).to_owned()
 }
 
 fn audit_tab(state: &State) -> Element {
 	let snapshot = state.snapshot;
+	let state = state.clone();
 	For(
 		move || vec![snapshot.with(|s| s.owner.as_ref().map(|o| (o.chain_ok, o.audit.clone())))],
 		Clone::clone,
-		|audit| {
+		move |audit| {
 			match audit {
 				Some((chain_ok, rows)) => audit_view(chain_ok, &rows),
-				None => locked("Unlock to read the audit log."),
+				None => locked(&state, "Audit log", "Unlock to read the audit log."),
 			}
 		},
 	)
 }
 
-fn audit_view(chain_ok: Option<bool>, rows: &[AuditRow]) -> Element {
-	let (chain, class) = match chain_ok {
-		Some(true) => {
-			(
-				"✓ The audit log's hash chain verifies",
-				"text-sm text-green-600",
-			)
-		}
-		Some(false) => {
-			(
-				"✗ The audit log's hash chain is broken",
-				"text-sm text-[#C2334D] dark:text-[#FF8FA3]",
-			)
-		}
-		None => ("The audit log's hash chain wasn't checked", MUTED),
-	};
-	View()
-		.class("gap-2")
-		.child(Text(chain).class(class).test_id("chain"))
-		.child(Text(format!("The last {} entries, newest first", rows.len())).class(MUTED))
-		.children(rows.iter().map(|row| {
-			View()
-				.class("gap-1 py-1 border-b border-gray-200 dark:border-gray-700")
-				.child(
-					View()
-						.class("flex-row gap-2")
-						.child(Text(format!("#{}", row.seq)).class("w-12 text-xs text-gray-500"))
-						.child(Text(&row.at).class("w-28 text-xs text-gray-500"))
-						.child(
-							Text(&row.actor).class(
-								"flex-1 text-xs font-medium text-gray-900 dark:text-gray-100",
-							),
-						)
-						.child(
-							Text(&row.outcome).class(if row.outcome.starts_with("denied") {
-								"text-xs text-[#C2334D] dark:text-[#FF8FA3]"
-							} else {
-								"text-xs text-gray-500"
-							}),
-						),
-				)
-				.child(
-					Text(if row.target.is_empty() {
-						row.action.clone()
-					} else {
-						format!("{} {}", row.action, row.target)
-					})
-					.class(BODY),
-				)
-				.children(
-					row.purpose
-						.as_deref()
-						.map(|purpose| Text(format!("Why: {purpose}")).class(MUTED)),
-				)
-		}))
+/// What an audit entry did, in words.
+fn action_words(action: &str) -> Option<&'static str> {
+	Some(match action {
+		"moment.save" => "Saved a clip",
+		"moment.rename" => "Renamed a clip",
+		"memory.profile" => "Read your profile",
+		"grant.create" => "Approved an agent",
+		"grant.revoke" => "Removed an agent's access",
+		"pair.request" => "Asked to read your memory",
+		"pair.deny" => "Was turned away",
+		"owner.unlock" => "Unlocked Quant",
+		"owner.lock" => "Locked Quant",
+		"capture.configure" => "Changed what Quant records",
+		"capture.pause" => "Paused recording",
+		"capture.resume" => "Resumed recording",
+		"stream.register" => "Added a device",
+		"derive.config" | "derive.configure" => "Changed summaries",
+		"history.forget" | "forget" => "Deleted history",
+		_ => return None,
+	})
 }
 
-fn locked(text: &str) -> Element {
-	View().class(CARD).child(Text(text).class(MUTED))
+fn audit_view(chain_ok: Option<bool>, rows: &[AuditRow]) -> Element {
+	let chain = match chain_ok {
+		Some(true) => kit::badge(Tone::Good, "✓ Verified, nothing altered"),
+		Some(false) => kit::badge(Tone::Bad, "✗ Altered: the chain is broken"),
+		None => kit::badge(Tone::Plain, "Not checked yet"),
+	}
+	.test_id("chain");
+	let subtitle = match rows.len() {
+		0 => {
+			"Every time you or an agent reads or changes your history, it is written here."
+				.to_owned()
+		}
+		1 => "The latest entry. Every read and change is written here.".to_owned(),
+		n => format!("The last {n} entries, newest first. Every read and change is written here."),
+	};
+	let view = View()
+		.class("gap-5")
+		.child(kit::page("Audit log", subtitle, None))
+		.child(View().class("flex-row items-center gap-3").child(chain));
+	if rows.is_empty() {
+		return view.child(kit::empty(
+			Icon::Shield,
+			"Nothing yet",
+			"Approvals, reads and changes are recorded here, each sealed to the one before it.",
+		));
+	}
+	let mut list = View().class(LIST);
+	for (index, row) in rows.iter().enumerate() {
+		let what = action_words(&row.action).map_or_else(
+			|| row.action.clone(),
+			|words| {
+				if row.target.is_empty() {
+					words.to_owned()
+				} else {
+					format!("{words} · {}", row.target)
+				}
+			},
+		);
+		list = list.child(
+			View()
+				.class(if index == 0 { LIST_FIRST } else { LIST_ROW })
+				.child(
+					View().class("w-[52px] pt-px").child(
+						Text(&row.at)
+							.class("text-[13px] leading-5 tabular-nums text-[#9A93D0]")
+							.accessibility_label(format!("{}, entry {}", row.at, row.seq)),
+					),
+				)
+				.child(
+					View()
+						.class("flex-1 gap-1")
+						.child(Text(&row.actor).class(ROW_TITLE))
+						.child(Text(what).class(MUTED))
+						.children(
+							row.purpose
+								.as_deref()
+								.map(|purpose| Text(format!("Why: {purpose}")).class(MUTED)),
+						)
+						.children(row.outcome.strip_prefix("denied: ").map(|reason| {
+							Text(format!("Blocked: {}", denied_words(reason)))
+								.class("text-[13px] text-[#FF8FA3]")
+						})),
+				)
+				.child(if row.action == "pair.request" {
+					kit::badge(Tone::Warn, "Wants access")
+				} else {
+					outcome_badge(&row.outcome)
+				}),
+		);
+	}
+	view.child(list)
+}
+
+/// Why the vault said no, in words.
+fn denied_words(reason: &str) -> String {
+	match reason {
+		"no grant" => "it isn't approved".to_owned(),
+		"out of scope" => "it asked for more than it was allowed".to_owned(),
+		"expired" => "its access had ended".to_owned(),
+		other => other.to_owned(),
+	}
+}
+
+/// An audit entry's result: allowed, denied (and why), or failed.
+fn outcome_badge(outcome: &str) -> Element {
+	if outcome == "allowed" || outcome.starts_with("allowed ") {
+		kit::badge(Tone::Good, "Allowed")
+	} else if outcome.starts_with("denied") {
+		kit::badge(Tone::Bad, "Denied")
+	} else if outcome.starts_with("failed") {
+		kit::badge(Tone::Warn, "Failed")
+	} else {
+		let mut word = outcome.to_owned();
+		if let Some(first) = word.get_mut(..1) {
+			first.make_ascii_uppercase();
+		}
+		kit::badge(Tone::Plain, word)
+	}
+}
+
+/// A page that needs the vault: its title, and the passphrase asked for
+/// right here.
+fn locked(state: &State, title: &str, text: &str) -> Element {
+	View()
+		.class("gap-5")
+		.child(kit::page(title, "Private until you unlock Quant.", None))
+		.child(lock_card(state, text))
+}
+
+fn lock_card(state: &State, text: &str) -> Element {
+	View()
+		.class(
+			"items-center gap-4 px-8 pt-10 pb-9 rounded-2xl border border-[#2A2560] bg-[#141134]",
+		)
+		.child(
+			View()
+				.class("w-14 h-14 items-center justify-center rounded-2xl bg-[#251F5C]")
+				.child(theme::icon(Icon::Lock, "w-7 h-7 text-[#C9C3F0]")),
+		)
+		.child(
+			View()
+				.class("items-center gap-1.5")
+				.child(Text("Quant is locked").class("text-xl font-bold text-[#F4F1FF]"))
+				.child(
+					Text(text.to_owned())
+						.class("max-w-[380px] text-sm leading-relaxed text-center text-[#B4AEE0]"),
+				),
+		)
+		.child(
+			View()
+				.class("w-full max-w-[360px]")
+				.child(unlock_form(state)),
+		)
 }
 
 /// Touch ID flows that need the native guest's Secure Enclave key. They run
@@ -1572,32 +2118,125 @@ fn revoke_device(state: &State, id: &str, this_mac: bool) {
 	}
 }
 
-fn owner_bar(state: &State) -> Element {
+/// The foot of the sidebar: whether the vault is open, and the way to lock
+/// or unlock it.
+fn owner_box(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let (unlock, lock) = (state.clone(), state.clone());
 	View()
-		.class("gap-3 px-6 py-4 border-t border-[#221E4F] bg-[#120F2E]")
+		.class("gap-2")
 		.child(Show(
 			move || snapshot.with(|s| s.owner.is_none()),
-			move || unlock_form(&unlock),
+			move || locked_box(&unlock),
 		))
 		.child(Show(
 			move || snapshot.with(|s| s.owner.is_some()),
-			move || lock_bar(&lock),
+			move || lock_box(&lock),
 		))
+}
+
+/// Locked: Quant still records; Unlock opens the lock page.
+fn locked_box(state: &State) -> Element {
+	let unlocking = state.unlocking;
+	View()
+		.class(
+			"gap-2 p-3 rounded-xl border border-[#2A2560] bg-[#141134] max-md:items-center \
+			 max-md:p-1",
+		)
+		.child(
+			Pressable("Unlock")
+				.class(
+					"md:hidden w-10 h-10 items-center justify-center rounded-lg hover:bg-[#221E4F]",
+				)
+				.test_id("unlock-open-compact")
+				.on_press(move || unlocking.set(true))
+				.child(theme::icon(Icon::Lock, "w-[18px] h-[18px] text-[#C9C3F0]")),
+		)
+		.child(
+			View()
+				.class("flex-row items-center gap-2 max-md:hidden")
+				.child(theme::icon(Icon::Lock, "w-4 h-4 text-[#C9C3F0]"))
+				.child(Text("Locked").class("text-[13px] font-semibold text-[#F4F1FF]")),
+		)
+		.child(
+			Text("Still recording.")
+				.class("pb-1 text-[13px] leading-snug text-[#B4AEE0] max-md:hidden"),
+		)
+		.child(
+			Button("Unlock")
+				.class(format!("{SECONDARY} max-md:hidden"))
+				.test_id("unlock-open")
+				.on_press(move || unlocking.set(true)),
+		)
+}
+
+/// Unlocked: until when, and the way to lock now.
+fn lock_box(state: &State) -> Element {
+	let snapshot = state.snapshot;
+	let state = state.clone();
+	let compact = state.clone();
+	View()
+		.class(
+			"gap-2 p-3 rounded-xl border border-[#2A2560] bg-[#141134] max-md:items-center \
+			 max-md:p-1",
+		)
+		.child(
+			Pressable("Lock now")
+				.class(
+					"md:hidden w-10 h-10 items-center justify-center rounded-lg hover:bg-[#221E4F]",
+				)
+				.test_id("lock-compact")
+				.on_press(move || {
+					compact.unlocking.set(false);
+					compact.send(Command::Lock);
+				})
+				.child(theme::icon(
+					Icon::Shield,
+					"w-[18px] h-[18px] text-[#5BE0B3]",
+				)),
+		)
+		.child(
+			View()
+				.class("flex-row items-center gap-2 max-md:hidden")
+				.child(theme::icon(Icon::Shield, "w-4 h-4 text-[#5BE0B3]"))
+				.child(Text("Unlocked").class("text-[13px] font-semibold text-[#F4F1FF]")),
+		)
+		.child(
+			Text(move || {
+				snapshot.with(|s| {
+					s.owner
+						.as_ref()
+						.map(|o| format!("Locks again at {}", o.until))
+						.unwrap_or_default()
+				})
+			})
+			.class("pb-1 text-[13px] leading-snug text-[#B4AEE0] max-md:hidden")
+			.test_id("unlocked-until"),
+		)
+		.child(
+			Button("Lock now")
+				.class(format!("{SECONDARY} max-md:hidden"))
+				.test_id("lock")
+				.on_press(move || {
+					state.unlocking.set(false);
+					state.send(Command::Lock);
+				}),
+		)
 }
 
 #[cfg(feature = "ui-preview")]
 fn unlock_form(state: &State) -> Element {
 	let state = state.clone();
-	Button("Unlock preview")
-		.class(PRIMARY)
-		.test_id("unlock")
-		.on_press(move || {
-			state.send(Command::Unlock {
-				passphrase: String::new(),
-			})
-		})
+	View().class("items-center gap-2").child(
+		Button("Unlock preview")
+			.class(PRIMARY)
+			.test_id("unlock")
+			.on_press(move || {
+				state.send(Command::Unlock {
+					passphrase: String::new(),
+				});
+			}),
+	)
 }
 
 #[cfg(not(feature = "ui-preview"))]
@@ -1608,36 +2247,6 @@ fn unlock_form(state: &State) -> Element {
 	let touch = state.clone();
 	View()
 		.class("gap-3")
-		.child(
-			View()
-				.class("flex-row items-center gap-3")
-				.child(theme::icon(theme::Icon::Lock, theme::ICON))
-				.child(
-					Text(move || {
-						snapshot.with(|s| {
-							s.unlock_reason.clone().unwrap_or_else(|| {
-								"Approving agents, pausing, and the audit log need your \
-								 passphrase. It is kept for this session only, never stored."
-									.to_owned()
-							})
-						})
-					})
-					.class("flex-1 text-xs leading-relaxed text-[#A9A3D6]")
-					.test_id("unlock-reason"),
-				),
-		)
-		.child(Show(
-			move || snapshot.with(|s| s.touch_id.device_id.is_some()),
-			move || {
-				let touch = touch.clone();
-				View().class("flex-row items-center gap-2").child(
-					Button("Unlock with Touch ID")
-						.class(CONTROL)
-						.test_id("unlock-touch-id")
-						.on_press(move || start_unlock_touch_id(&touch)),
-				)
-			},
-		))
 		.child(
 			View()
 				.class("flex-row items-center gap-2")
@@ -1653,7 +2262,10 @@ fn unlock_form(state: &State) -> Element {
 				)
 				.child(
 					Button("Unlock")
-						.class(PRIMARY)
+						.class(
+							"px-4 py-2.5 rounded-lg bg-[#5B4BD6] text-white text-[13px] \
+							 font-semibold hover:bg-[#6656E0] active:bg-[#4A3BB8]",
+						)
 						.test_id("unlock")
 						.on_press(move || {
 							let typed = submit.passphrase.get_untracked();
@@ -1665,33 +2277,28 @@ fn unlock_form(state: &State) -> Element {
 						}),
 				),
 		)
-}
-
-fn lock_bar(state: &State) -> Element {
-	let snapshot = state.snapshot;
-	let state = state.clone();
-	View()
-		.class("flex-row items-center gap-3")
-		.child(theme::icon(theme::Icon::Shield, theme::ICON_OK))
+		.child(Show(
+			move || snapshot.with(|s| s.touch_id.device_id.is_some()),
+			move || {
+				let touch = touch.clone();
+				Button("Unlock with Touch ID")
+					.class(SECONDARY)
+					.test_id("unlock-touch-id")
+					.on_press(move || start_unlock_touch_id(&touch))
+			},
+		))
 		.child(
 			Text(move || {
 				snapshot.with(|s| {
-					s.owner
-						.as_ref()
-						.map(|o| format!("Unlocked until {}", o.until))
-						.unwrap_or_default()
+					s.unlock_reason.clone().unwrap_or_else(|| {
+						"Your passphrase is kept for this session only, never stored.".to_owned()
+					})
 				})
 			})
-			.class("flex-1 text-xs text-[#A9A3D6]"),
-		)
-		.child(
-			Button("Lock")
-				.class(CONTROL)
-				.test_id("lock")
-				.on_press(move || state.send(Command::Lock)),
+			.class("text-xs leading-relaxed text-center text-[#9A93D0]")
+			.test_id("unlock-reason"),
 		)
 }
-
 #[cfg(test)]
 mod tests {
 	use std::sync::Mutex;
@@ -1726,7 +2333,7 @@ mod tests {
 		let state = State::new(Arc::new(move |c| log.lock().unwrap().push(c)));
 		state.snapshot.set(snapshot);
 		let view = state.clone();
-		let tester = WidgetTester::new(move || Screen(view.clone()), 520.0, height).unwrap();
+		let tester = WidgetTester::new(move || Screen(view.clone()), 900.0, height).unwrap();
 		(tester, state, sent)
 	}
 
@@ -1828,11 +2435,12 @@ mod tests {
 	#[test]
 	fn status_shows_sources_and_offers_settings() {
 		let (mut tester, _, sent) = harness(ready());
-		tester.get_by_text("Recording · 2 of 3 sources").unwrap();
+		tester.get_by_text("2 of 3 sources").unwrap();
 		tester
 			.get_by_text("Nothing recorded in that window")
 			.unwrap();
-		tester.get_by_text("Get that bit back.").unwrap();
+		tester.get_by_test_id("page-title").unwrap();
+		tester.get_by_test_id("save-card").unwrap();
 		tester.tap(&Finder::test_id("settings-screen")).unwrap();
 		assert_eq!(
 			sent.lock().unwrap().as_slice(),
@@ -1845,7 +2453,8 @@ mod tests {
 	#[test]
 	fn now_clips_the_last_minutes_in_one_tap() {
 		let (mut tester, state, sent) = harness(ready());
-		tester.get_by_text("Get that bit back.").unwrap();
+		tester.get_by_test_id("page-title").unwrap();
+		tester.get_by_test_id("save-card").unwrap();
 		tester.tap(&Finder::test_id("save-5")).unwrap();
 		tester.tap(&Finder::test_id("save-60")).unwrap();
 		assert_eq!(
@@ -1861,7 +2470,7 @@ mod tests {
 		let mut snapshot = ready();
 		snapshot.paused = true;
 		let (mut tester, _, sent) = harness_sized(snapshot, 1600.0);
-		tester.get_by_text("NOT RECORDING").unwrap();
+		tester.get_by_text("Nothing to save right now").unwrap();
 		tester
 			.get_by_text("Capture is paused. Resume to keep recording.")
 			.unwrap();
@@ -1871,8 +2480,20 @@ mod tests {
 	}
 
 	#[test]
+	fn a_narrow_window_keeps_the_pages_and_the_lock() {
+		let (mut tester, state, _) = harness(ready());
+		tester.resize(620.0, 780.0).unwrap();
+		tester.tap(&Finder::test_id("tab-Clips")).unwrap();
+		assert_eq!(state.tab.get(), Tab::Moments);
+		tester.tap(&Finder::test_id("unlock-open-compact")).unwrap();
+		tester.get_by_text("Quant is locked").unwrap();
+	}
+
+	#[test]
 	fn the_passphrase_is_sent_once_and_cleared() {
 		let (mut tester, state, sent) = harness(ready());
+		tester.tap(&Finder::test_id("unlock-open")).unwrap();
+		tester.get_by_text("Quant is locked").unwrap();
 		tester
 			.enter_text(&Finder::test_id("passphrase"), "correct horse")
 			.unwrap();
@@ -1964,7 +2585,7 @@ mod tests {
 		answer(&state);
 		tester.pump();
 		tester.get_by_text("Call on Zoom").unwrap();
-		tester.get_by_text("14:05 · 25 min").unwrap();
+		tester.get_by_text("14:05 · 25 min · audio kept").unwrap();
 		tester.get_by_text("1,204 items").unwrap();
 		tester.get_by_text("Safari · 2 screenshots").unwrap();
 
@@ -2072,7 +2693,7 @@ mod tests {
 		tester.tap(&Finder::test_id("tab-History")).unwrap();
 		answer(&state);
 		tester.pump();
-		tester.get_by_text("Recorded").unwrap();
+		tester.get_by_text("14:05 · 25 min · audio kept").unwrap();
 		sent.lock().unwrap().clear();
 		tester
 			.tap(&Finder::test_id("history-play-rec-call"))
@@ -2151,12 +2772,8 @@ mod tests {
 		tester.get_by_text("1Password").unwrap();
 
 		sent.lock().unwrap().clear();
-		tester
-			.toggle(&Finder::test_id("capture-listener"), true)
-			.unwrap();
-		tester
-			.toggle(&Finder::test_id("capture-keep-calls"), false)
-			.unwrap();
+		tester.tap(&Finder::test_id("capture-listener")).unwrap();
+		tester.tap(&Finder::test_id("capture-keep-calls")).unwrap();
 		tester.tap(&Finder::test_id("capture-every-30")).unwrap();
 		tester
 			.tap(&Finder::test_id("capture-exclude-com.apple.Notes"))
@@ -2274,7 +2891,8 @@ mod tests {
 	fn moments_save_play_and_rename() {
 		let (mut tester, _, sent) = harness(ready());
 		tester.tap(&Finder::test_id("tab-Clips")).unwrap();
-		tester.get_by_text("“we agreed on Tuesday”").unwrap();
+		// What was said stays hidden while the vault is locked.
+		assert!(tester.get_by_text("“we agreed on Tuesday”").is_err());
 		tester.tap(&Finder::test_id("save-15")).unwrap();
 		tester.tap(&Finder::test_id("play-m1")).unwrap();
 		tester.tap(&Finder::test_id("rename-m1")).unwrap();
@@ -2299,16 +2917,22 @@ mod tests {
 	fn agents_approve_with_the_ticked_scopes() {
 		let (mut tester, _, sent) = harness(unlocked());
 		tester.tap(&Finder::test_id("tab-Agents")).unwrap();
-		tester.get_by_text("Claude Code (agent)").unwrap();
-		tester
-			.toggle(&Finder::test_id("scope-screen:read"), false)
-			.unwrap();
-		tester
-			.toggle(&Finder::test_id("deny-health"), true)
-			.unwrap();
+		tester.get_by_text("Claude Code").unwrap();
+		tester.get_by_text("Text on your screen, in full").unwrap();
+		tester.tap(&Finder::test_id("scope-screen:read")).unwrap();
+		// Health was asked for by name, so its tick above decides it; places
+		// can still be hidden from inside a summary.
+		assert!(tester.get_by_test_id("deny-health").is_err());
+		tester.tap(&Finder::test_id("deny-location")).unwrap();
 		tester.tap(&Finder::text("30 days")).unwrap();
+		// Approve waits for the owner to check the pairing code.
+		assert!(tester.tap(&Finder::test_id("approve-K7QD-M2XA")).is_err());
+		tester.tap(&Finder::test_id("match-K7QD-M2XA")).unwrap();
 		tester.tap(&Finder::test_id("approve-K7QD-M2XA")).unwrap();
 		tester.tap(&Finder::test_id("revoke-Phone")).unwrap();
+		tester
+			.tap(&Finder::test_id("revoke-confirm-Phone"))
+			.unwrap();
 		assert_eq!(
 			sent.lock().unwrap().as_slice(),
 			[
@@ -2316,7 +2940,7 @@ mod tests {
 					client: "c1".into(),
 					scopes: vec!["health:summary".into()],
 					lookback_hours: Some(720),
-					deny_classes: vec!["health".into()],
+					deny_classes: vec!["location".into()],
 				},
 				Command::Revoke { grant: "g1".into() },
 			]
@@ -2343,16 +2967,13 @@ mod tests {
 		let (mut tester, ..) = harness(unlocked());
 		tester.tap(&Finder::test_id("tab-Questions")).unwrap();
 		tester.get_by_text("When do I sleep best?").unwrap();
+		tester.get_by_text("Planning a bedtime routine").unwrap();
+		tester.get_by_text("After days with a long walk.").unwrap();
 		tester
-			.get_by_text("Why: planning a bedtime routine")
+			.get_by_text("Looked at 12 records · used 2 in its answer")
 			.unwrap();
-		tester
-			.get_by_text("Answer (cites 2 records): After days with a long walk.")
-			.unwrap();
-		tester
-			.get_by_text("Today 14:05 · claude-opus-5-5 · 12 records · 3.1 KB · ques_01")
-			.unwrap();
-		tester.get_by_text("answered").unwrap();
+		tester.get_by_text("Today 14:05").unwrap();
+		tester.get_by_text("Answered").unwrap();
 	}
 
 	#[test]
@@ -2370,18 +2991,17 @@ mod tests {
 	fn audit_shows_the_chain_and_entries() {
 		let (mut tester, ..) = harness(unlocked());
 		tester.tap(&Finder::test_id("tab-Audit")).unwrap();
-		tester
-			.get_by_text("✓ The audit log's hash chain verifies")
-			.unwrap();
-		tester.get_by_text("grant.create c1").unwrap();
-		tester.get_by_text("Unlocked until 15:42").unwrap();
+		tester.get_by_text("✓ Verified, nothing altered").unwrap();
+		tester.get_by_text("Approved an agent · c1").unwrap();
+		tester.get_by_text("Locks again at 15:42").unwrap();
 	}
 
 	#[test]
 	fn touch_id_unlock_appears_once_set_up() {
 		let mut snapshot = ready();
 		snapshot.touch_id.device_id = Some("owd-1".into());
-		let (tester, ..) = harness(snapshot);
+		let (mut tester, ..) = harness(snapshot);
+		tester.tap(&Finder::test_id("tab-Agents")).unwrap();
 		tester.get_by_test_id("unlock-touch-id").unwrap();
 	}
 
@@ -2396,7 +3016,7 @@ mod tests {
 		tester.get_by_text("Set up Touch ID").unwrap();
 		tester.get_by_text("MacBook Touch ID").unwrap();
 		tester
-			.get_by_text("fingerprint a1b2c3d4e5f6a7b8 · last used Today 13:30")
+			.get_by_text("Last used Today 13:30 · key a1b2c3d4e5f6a7b8")
 			.unwrap();
 	}
 
@@ -2412,6 +3032,9 @@ mod tests {
 		tester.tap(&Finder::test_id("tab-Devices")).unwrap();
 		tester.tap(&Finder::test_id("touch-id-off")).unwrap();
 		tester.tap(&Finder::test_id("revoke-device-owd-1")).unwrap();
+		tester
+			.tap(&Finder::test_id("revoke-device-confirm-owd-1"))
+			.unwrap();
 		assert_eq!(
 			sent.lock().unwrap().as_slice(),
 			[
@@ -2596,6 +3219,9 @@ mod tests {
 		state.phone.set(PhonePanel::Ready(phone()));
 		tester.pump();
 		tester.tap(&Finder::test_id("tab-Agents")).unwrap();
+		tester.tap(&Finder::test_id("match-K7QD-M2XA")).unwrap();
+		// The taller approval card ends below a 780-point window.
+		tester.resize(620.0, 1200.0).unwrap();
 		tester.tap(&Finder::test_id("approve-K7QD-M2XA")).unwrap();
 		assert!(matches!(
 			sent.lock().unwrap().as_slice(),

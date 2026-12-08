@@ -105,7 +105,7 @@ pub(crate) fn state() -> State {
 				}
 				Command::Resume => {
 					data.paused = false;
-					data.headline = "Recording quietly · 4 sources active".into();
+					data.headline = "Recording · 4 sources".into();
 				}
 				Command::Lock => data.owner = None,
 				Command::Unlock { .. } => data.owner.clone_from(&owner),
@@ -113,10 +113,26 @@ pub(crate) fn state() -> State {
 				_ => {}
 			}
 			data.version += 1;
-			data.notice = Some(Notice {
-				text: "Preview only · no vault data or settings were changed.".into(),
-				error: false,
-			});
+		});
+		let text = match &command {
+			Command::Save { minutes: 60 } => "Saved the last hour. It's in Clips.".to_owned(),
+			Command::Save { minutes: 1 } => "Saved the last minute. It's in Clips.".to_owned(),
+			Command::Save { minutes } => {
+				format!("Saved the last {minutes} minutes. It's in Clips.")
+			}
+			Command::Pause {
+				minutes: Some(minutes),
+			} => {
+				format!("Paused for {minutes} minutes. Nothing is recorded until then.")
+			}
+			Command::Pause { minutes: None } => "Paused until you resume.".to_owned(),
+			Command::Resume => "Recording again.".to_owned(),
+			Command::Lock => "Locked. Quant is still recording.".to_owned(),
+			Command::Unlock { .. } => "Unlocked until 14:45.".to_owned(),
+			_ => return,
+		};
+		signal.update(|data| {
+			data.notice = Some(Notice { text, error: false });
 		});
 	}));
 	state.snapshot = signal;
@@ -322,7 +338,7 @@ fn history_view(query: &HistoryQuery, rows: &[HistoryRow]) -> HistoryView {
 			1 => "Yesterday".into(),
 			n => format!("{n} days ago"),
 		},
-		total: rows.iter().map(|row| row.ids.len() as u64 * 7).sum(),
+		total: rows.iter().map(|row| row.ids.len() as u64).sum(),
 		rows: shown,
 		hours,
 		truncated: false,
@@ -332,15 +348,15 @@ fn history_view(query: &HistoryQuery, rows: &[HistoryRow]) -> HistoryView {
 fn snapshot() -> Snapshot {
 	Snapshot {
 		version: 1,
-		headline: "Recording quietly · 4 sources active".into(),
+		headline: "Recording · 4 sources".into(),
 		link: Link::Ready,
 		daemon: Some("0.1.0".into()),
 		opens_at_login: Some(false),
 		sources: [
-			("Apps", "Your working context, remembered"),
-			("Screen", "Text captured when the screen changes"),
-			("Audio", "A rolling buffer, ready when you need it"),
-			("Activity", "Active time and idle periods"),
+			("rewind", "The last 24 hours of sound"),
+			("calls", "Notices Zoom, Meet and FaceTime calls"),
+			("apps", "Which app is in front, and for how long"),
+			("screen", "Text on screen, read when it changes"),
 		]
 		.into_iter()
 		.map(|(name, detail)| {
@@ -372,8 +388,7 @@ fn snapshot() -> Snapshot {
 				"The Friday plan",
 				"Today, 09:15",
 				"15 min",
-				"Start with the smallest version. Keep the useful part, and leave room to change \
-				 your mind.",
+				"Start small, keep the useful part, and leave room to change your mind.",
 			),
 			(
 				"m3",
@@ -402,7 +417,7 @@ fn snapshot() -> Snapshot {
 				name: "Claude Code".into(),
 				kind: "agent".into(),
 				agent: Some("Claude Code (Anthropic) claude-opus-5-5 on studio".into()),
-				code: "DEMO-ONLY".into(),
+				code: "R4TX-9PLM".into(),
 				requested: vec!["health:summary".into(), "apps:summary".into()],
 				asked: "Just now".into(),
 			}],
@@ -415,6 +430,24 @@ fn snapshot() -> Snapshot {
 				agent: None,
 			}],
 			audit: vec![
+				AuditRow {
+					seq: 26,
+					at: "11:58".into(),
+					actor: "Claude Code".into(),
+					action: "pair.request".into(),
+					target: String::new(),
+					outcome: "allowed".into(),
+					purpose: None,
+				},
+				AuditRow {
+					seq: 25,
+					at: "11:02".into(),
+					actor: "Unknown script".into(),
+					action: "memory.profile".into(),
+					target: "Full profile".into(),
+					outcome: "denied: no grant".into(),
+					purpose: None,
+				},
 				AuditRow {
 					seq: 24,
 					at: "10:42".into(),
@@ -435,7 +468,12 @@ fn snapshot() -> Snapshot {
 				},
 			],
 			chain_ok: Some(true),
-			devices: vec![],
+			devices: vec![quant_model::OwnerDeviceRow {
+				id: "owd-studio".into(),
+				label: "Studio desktop".into(),
+				fingerprint: "a1b2 c3d4 e5f6 a7b8".into(),
+				last_used: Some("today, 09:12".into()),
+			}],
 			passphrase_session: true,
 			questions: vec![QuestionRow {
 				id: "ques_sample".into(),

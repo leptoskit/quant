@@ -19,7 +19,7 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var controller: LeptosKitMacViewController?
     private var terminating = false
-    private static let windowSize = NSSize(width: 620, height: 780)
+    private static let windowSize = NSSize(width: 860, height: 780)
     private static let minimumWindowSize = NSSize(width: 420, height: 360)
 
     static func main() {

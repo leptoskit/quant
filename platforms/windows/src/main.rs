@@ -49,7 +49,7 @@ mod application {
 	type Plugins = Rc<RefCell<PluginHost>>;
 	type Mounted = Rc<Cell<Option<NodeId>>>;
 	type Failure = Rc<RefCell<Option<Box<dyn std::error::Error>>>>;
-	const INITIAL_WIDTH: i32 = 720;
+	const INITIAL_WIDTH: i32 = 900;
 	const INITIAL_HEIGHT: i32 = 860;
 	/// How often a development session checks for a rebuilt guest.
 	const DEVELOPMENT_POLL: Duration = Duration::from_millis(100);

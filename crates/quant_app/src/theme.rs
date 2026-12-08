@@ -294,6 +294,22 @@ pub enum Icon {
 	Keys,
 	/// A clock face: the rolling buffer.
 	Clock,
+	/// A magnifying glass.
+	Search,
+	/// A cross: close or dismiss.
+	Close,
+	/// A right chevron.
+	Forward,
+	/// A note with lines: something written down.
+	Note,
+	/// A phone.
+	Phone,
+	/// A bin: delete.
+	Trash,
+	/// A pencil: rename.
+	Pencil,
+	/// A triangle with a mark: take care.
+	Warn,
 }
 
 impl Icon {
@@ -363,6 +379,22 @@ impl Icon {
 				 10.5h1M11 10.5h1M15 10.5h2M8 14h8"
 			}
 			Icon::Clock => "M12 21a9 9 0 1 0 0-18a9 9 0 0 0 0 18zM12 7v5l3 2",
+			Icon::Search => "M11 18a7 7 0 1 0 0-14a7 7 0 0 0 0 14zM20 20l-4-4",
+			Icon::Close => "M6 6l12 12M18 6L6 18",
+			Icon::Forward => "M9 5l7 7-7 7",
+			Icon::Phone => {
+				"M8 2.5h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zM11 \
+				 18.5h2"
+			}
+			Icon::Trash => {
+				"M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"
+			}
+			Icon::Pencil => "M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4",
+			Icon::Warn => "M12 3l9.5 17h-19L12 3zM12 10v4.5M12 17.5v.5",
+			Icon::Note => {
+				"M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM8.5 12h7M8.5 \
+				 16h7M8.5 8h3"
+			}
 		}
 	}
 }
@@ -436,6 +468,14 @@ mod tests {
 			Icon::Screen,
 			Icon::Keys,
 			Icon::Clock,
+			Icon::Search,
+			Icon::Close,
+			Icon::Forward,
+			Icon::Note,
+			Icon::Phone,
+			Icon::Trash,
+			Icon::Pencil,
+			Icon::Warn,
 		] {
 			assert!(PathData::parse(icon.path()).is_ok(), "{icon:?}");
 		}
