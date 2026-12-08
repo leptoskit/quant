@@ -133,7 +133,7 @@ assets = "assets/app"
 [targets.desktop.native]
 mode = "menu-bar"
 package_id = "dev.leptoskit.quant"
-viewport_width = 620.0
+viewport_width = 860.0
 viewport_height = 780.0
 plugins = ["quant", "device-keys"]
 missing-plugins = "error"
@@ -158,7 +158,7 @@ assets = "assets/app"
 
 [targets.linux.native]
 package_id = "dev.leptoskit.quant"
-viewport_width = 720.0
+viewport_width = 900.0
 viewport_height = 860.0
 plugins = []
 missing-plugins = "error"
@@ -178,7 +178,7 @@ assets = "assets/app"
 
 [targets.linux-preview.native]
 package_id = "dev.leptoskit.quant.preview"
-viewport_width = 720.0
+viewport_width = 900.0
 viewport_height = 860.0
 plugins = []
 missing-plugins = "error"
@@ -198,7 +198,7 @@ assets = "assets/app"
 
 [targets.windows.native]
 package_id = "dev.leptoskit.quant"
-viewport_width = 720.0
+viewport_width = 900.0
 viewport_height = 860.0
 plugins = []
 missing-plugins = "error"
@@ -218,7 +218,7 @@ assets = "assets/app"
 
 [targets.windows-preview.native]
 package_id = "dev.leptoskit.quant.preview"
-viewport_width = 720.0
+viewport_width = 900.0
 viewport_height = 860.0
 plugins = []
 missing-plugins = "error"
@@ -238,7 +238,7 @@ assets = "assets/app"
 
 [targets.desktop-preview.native]
 package_id = "dev.leptoskit.quant.preview"
-viewport_width = 620.0
+viewport_width = 860.0
 viewport_height = 780.0
 plugins = []
 missing-plugins = "error"
