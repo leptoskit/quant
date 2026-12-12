@@ -10,15 +10,23 @@ use crate::routes::Route;
 /// Anything the router does not match.
 #[component]
 pub fn Page(navigation: &Navigation) -> Element {
-	view! {
-		<View id="lost" role=Role::Region aria_label="Page not found">
-			<Text id="lost-note" aria_hidden=true>"a page torn out of the notebook"</Text>
-			<Heading aria_level=1 id="lost-title">"Nothing written here."</Heading>
-			<Para text="That address is not a page on this site. The way back is short." />
-			{navigation
+	View()
+		.id("lost")
+		.role(Role::Region)
+		.aria_label("Page not found")
+		.child(
+			Text("a page torn out of the notebook")
+				.id("lost-note")
+				.aria_hidden(true),
+		)
+		.child(Heading(1, "Nothing written here.").id("lost-title"))
+		.child(Para(
+			"That address is not a page on this site. The way back is short.",
+		))
+		.child(
+			navigation
 				.link(Route::Home, "Back to the start")
 				.id("lost-home")
-				.child(view! { <Text>"Back to the start"</Text> })}
-		</View>
-	}
+				.child(Text("Back to the start")),
+		)
 }

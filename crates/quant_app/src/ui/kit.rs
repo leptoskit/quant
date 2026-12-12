@@ -3,7 +3,7 @@
 //! Quant is always night. Every colour here was measured against the window
 //! (`#0E0C24`), the sidebar (`#0B0A1F`) and a card (`#17143A`): text is at
 //! least 4.5:1, and the edge of anything you can press is at least 3:1, so
-//! the window reads the same on GTK, AppKit and Win32 without leaning on
+//! the window reads the same on GTK, `AppKit` and Win32 without leaning on
 //! each toolkit's own switch or checkbox.
 
 use leptoskit::native::Role;

@@ -60,75 +60,83 @@ const CONNECT: [&str; 3] = [
 /// The platforms section, with a code sample for connecting an agent.
 #[component]
 pub fn Platforms() -> Element {
-	view! {
-		<Section
-			id="platforms"
-			number="05"
-			kicker="where it runs"
-			heading="On your Mac today. Your phone next."
-			seed=111
-		>
-			<View id="platform-list" role=Role::List>
-				{PLATFORMS
-					.iter()
-					.enumerate()
-					.map(|(index, platform)| platform_card(index, platform))
-					.collect::<Vec<_>>()}
-			</View>
-			<View id="connect">
-				<View id="connect-copy">
-					<Heading aria_level=3>"Connect an agent"</Heading>
-					<Para text="The agent starts with one tool, the one that tells it how to ask. You approve it with the scopes and lookback you choose; nothing is readable until you do." />
-				</View>
-				<View
-					id="connect-code"
-					role=Role::Figure
-					aria_label="Commands that connect an agent over MCP"
-				>
-					<View role=Role::Code>
-						{CONNECT
-							.iter()
-							.enumerate()
-							.map(|(index, line)| {
-								view! { <Text id=format!("code-line-{index}")>{*line}</Text> }
-							})
-							.collect::<Vec<_>>()}
-					</View>
-				</View>
-			</View>
-		</Section>
-	}
+	let platforms = PLATFORMS
+		.iter()
+		.enumerate()
+		.map(|(index, platform)| platform_card(index, platform))
+		.collect::<Vec<_>>();
+	let commands = CONNECT
+		.iter()
+		.enumerate()
+		.map(|(index, line)| Text(*line).id(format!("code-line-{index}")))
+		.collect::<Vec<_>>();
+
+	Section::builder()
+		.id("platforms")
+		.number("05")
+		.kicker("where it runs")
+		.heading("On your Mac today. Your phone next.")
+		.seed(111)
+		.children(
+			Fragment::new()
+				.with(
+					View()
+						.id("platform-list")
+						.role(Role::List)
+						.children(platforms),
+				)
+				.with(
+					View()
+						.id("connect")
+						.child(
+							View()
+								.id("connect-copy")
+								.child(Heading(3, "Connect an agent"))
+								.child(Para(
+									"The agent starts with one tool, the one that tells it how to \
+									 ask. You approve it with the scopes and lookback you choose; \
+									 nothing is readable until you do.",
+								)),
+						)
+						.child(
+							View()
+								.id("connect-code")
+								.role(Role::Figure)
+								.aria_label("Commands that connect an agent over MCP")
+								.child(View().role(Role::Code).children(commands)),
+						),
+				),
+		)
+		.build()
 }
 
 /// One platform: its name, its status badge, and what it does.
 fn platform_card(index: usize, platform: &Platform) -> Element {
 	let ink = theme::ink();
 
-	view! {
-		<View id=format!("platform-{index}") role=Role::ListItem>
-			<View id=format!("platform-{index}-head")>
-				<Heading aria_level=3>{platform.name}</Heading>
-				<WiredBadge
-					seed=121 + i64::try_from(index).expect("small fixed list")
-					theme=ink.skribble
-					fill_style=if platform.available {
-						FillStyle::Solid
-					} else {
-						FillStyle::None
-					}
-				>
-					<Text>
-						{if platform.available {
+	View()
+		.id(format!("platform-{index}"))
+		.role(Role::ListItem)
+		.child(
+			View()
+				.id(format!("platform-{index}-head"))
+				.child(Heading(3, platform.name))
+				.child(
+					WiredBadge::builder()
+						.seed(121 + i64::try_from(index).expect("small fixed list"))
+						.theme(ink.skribble)
+						.fill_style(if platform.available {
+							FillStyle::Solid
+						} else {
+							FillStyle::None
+						})
+						.children(Fragment::new().with(Text(if platform.available {
 							"available"
 						} else {
 							"coming"
-						}}
-					</Text>
-				</WiredBadge>
-			</View>
-			<View role=Role::Paragraph>
-				<Text>{platform.body}</Text>
-			</View>
-		</View>
-	}
+						})))
+						.build(),
+				),
+		)
+		.child(View().role(Role::Paragraph).child(Text(platform.body)))
 }
