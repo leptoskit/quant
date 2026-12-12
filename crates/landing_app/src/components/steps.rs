@@ -52,20 +52,25 @@ const STEPS: [Step; 3] = [
 /// hand-drawn arrows that follow the data.
 #[component]
 pub fn HowItWorks() -> Element {
-	view! {
-		<Section
-			id="how-it-works"
-			number="01"
-			kicker="the shape of it"
-			heading="A day goes in. Only what you allow comes out."
-			seed=41
-		>
-			<View id="steps" role=Role::List>
-				{step(0, 31)} <StepArrow index=1 seed=34 /> {step(1, 32)}
-				<StepArrow index=2 seed=35 /> {step(2, 33)}
-			</View>
-		</Section>
-	}
+	Section::builder()
+		.id("how-it-works")
+		.number("01")
+		.kicker("the shape of it")
+		.heading("A day goes in. Only what you allow comes out.")
+		.seed(41)
+		.children(
+			Fragment::new().with(
+				View()
+					.id("steps")
+					.role(Role::List)
+					.child(step(0, 31))
+					.child(StepArrow(1, 34))
+					.child(step(1, 32))
+					.child(StepArrow(2, 35))
+					.child(step(2, 33)),
+			),
+		)
+		.build()
 }
 
 /// One step: its number in a drawn circle, its name, and what happens.
@@ -73,19 +78,20 @@ fn step(index: usize, seed: i64) -> Element {
 	let ink = theme::ink();
 	let one = &STEPS[index];
 
-	view! {
-		<View id=format!("step-{}", index + 1) role=Role::ListItem>
-			<View id=format!("step-{}-mark", index + 1)>
-				<WiredCircle seed=seed theme=ink.skribble>
-					<Text>{one.number}</Text>
-				</WiredCircle>
-			</View>
-			<Heading aria_level=3>{one.title}</Heading>
-			<View role=Role::Paragraph>
-				<Text>{one.body}</Text>
-			</View>
-		</View>
-	}
+	View()
+		.id(format!("step-{}", index + 1))
+		.role(Role::ListItem)
+		.child(
+			View().id(format!("step-{}-mark", index + 1)).child(
+				WiredCircle::builder()
+					.seed(seed)
+					.theme(ink.skribble)
+					.children(Fragment::new().with(Text(one.number)))
+					.build(),
+			),
+		)
+		.child(Heading(3, one.title))
+		.child(View().role(Role::Paragraph).child(Text(one.body)))
 }
 
 /// The arrow between two steps: across on wide screens, down on narrow ones.
@@ -93,36 +99,39 @@ fn step(index: usize, seed: i64) -> Element {
 fn StepArrow(index: usize, seed: i64) -> Element {
 	let ink = theme::ink();
 
-	view! {
-		<View id=format!("step-arrow-{index}") aria_hidden=true>
-			<View id=format!("step-arrow-{index}-across")>
-				<Sketch
-					width=88.0
-					height=40.0
-					seed=seed
-					pen=RoughPen::UNIFORM
-					theme=ink.skribble
-					stroke=ink.violet
-					shapes=vec![
+	View()
+		.id(format!("step-arrow-{index}"))
+		.aria_hidden(true)
+		.child(
+			View().id(format!("step-arrow-{index}-across")).child(
+				Sketch::builder()
+					.width(88.0)
+					.height(40.0)
+					.seed(seed)
+					.pen(RoughPen::UNIFORM)
+					.theme(ink.skribble)
+					.stroke(ink.violet)
+					.shapes(vec![
 						Shape::curve([(6.0, 26.0), (30.0, 12.0), (56.0, 28.0), (80.0, 18.0)])
 							.with_arrowhead(),
-					]
-				/>
-			</View>
-			<View id=format!("step-arrow-{index}-down")>
-				<Sketch
-					width=40.0
-					height=64.0
-					seed=seed + 50
-					pen=RoughPen::UNIFORM
-					theme=ink.skribble
-					stroke=ink.violet
-					shapes=vec![
+					])
+					.build(),
+			),
+		)
+		.child(
+			View().id(format!("step-arrow-{index}-down")).child(
+				Sketch::builder()
+					.width(40.0)
+					.height(64.0)
+					.seed(seed + 50)
+					.pen(RoughPen::UNIFORM)
+					.theme(ink.skribble)
+					.stroke(ink.violet)
+					.shapes(vec![
 						Shape::curve([(18.0, 6.0), (28.0, 22.0), (12.0, 40.0), (20.0, 56.0)])
 							.with_arrowhead(),
-					]
-				/>
-			</View>
-		</View>
-	}
+					])
+					.build(),
+			),
+		)
 }

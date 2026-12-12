@@ -109,7 +109,7 @@ public = "public/landing"
 dir = "crates/landing_app/src/routes"
 
 [frontends.landing.lint]
-markup = "view"
+markup = "builder"
 exclude = ["crates/quant_app/**"]
 
 [frontends.landing.lint.rules]

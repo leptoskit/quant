@@ -10,7 +10,12 @@ publish.workspace = true
 
 [features]
 default = ["ssr"]
-ssr = ["landing_app/web", "landing_app/ssr", "leptoskit/ssr"]
+ssr = [
+	"landing_app/web",
+	"landing_app/ssr",
+	"leptoskit/ssr",
+	"leptoskit_router/ssr",
+]
 
 [dependencies]
 blake3 = { workspace = true }
@@ -18,6 +23,7 @@ flate2 = { workspace = true }
 landing_app = { path = "../landing_app", default-features = false }
 landing_backend = { path = "../landing_backend" }
 leptoskit = { workspace = true, features = ["server", "rpc-ssr"] }
+leptoskit_router = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

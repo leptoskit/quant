@@ -11,8 +11,8 @@ publish.workspace = true
 
 [dependencies]
 landing_shared = { workspace = true }
-leptos = { version = "0.9.0-rc0", default-features = false }
 leptoskit = { workspace = true, features = ["server", "rpc-ssr"] }
+leptoskit_rpc = { workspace = true, features = ["ssr"] }
 
 [lints]
 workspace = true

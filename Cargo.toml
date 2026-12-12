@@ -61,6 +61,9 @@ landing_shared = { path = "crates/landing_shared" }
 # Test harnesses own a reactive Owner; Leptoskit does not re-export it.
 reactive_graph = "0.3.0-rc1"
 leptoskit_router = { git = "https://github.com/leptoskit/leptoskit", rev = "75cde340519efa3d461d0c9ae8882663bcaa7028", default-features = false }
+# `#[server]` expands to absolute `::leptoskit_rpc` paths, so the backend
+# names it directly instead of relying on `leptoskit`'s re-export.
+leptoskit_rpc = { git = "https://github.com/leptoskit/leptoskit", rev = "75cde340519efa3d461d0c9ae8882663bcaa7028", default-features = false }
 quant_core = { path = "crates/quant_core" }
 quant_access = { path = "crates/quant_access" }
 quant_store = { path = "crates/quant_store" }
