@@ -18,25 +18,28 @@ use axum::response::Response;
 use axum::routing::get;
 
 mod assets;
+mod snippets;
 
 use assets::Build;
+use snippets::Import;
+
+const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
+const WASM: &str = "pkg/quant_app_bg.wasm";
 
 const FILES: &[(&str, &str, &str)] = &[
 	("/", "index.html", "text/html; charset=utf-8"),
 	("/owner.css", "owner.css", "text/css; charset=utf-8"),
-	("/owner.js", "owner.js", "text/javascript; charset=utf-8"),
+	("/owner.js", "owner.js", JAVASCRIPT),
 	("/assets/splash.svg", "assets/splash.svg", "image/svg+xml"),
-	(
-		"/pkg/quant_app.js",
-		"pkg/quant_app.js",
-		"text/javascript; charset=utf-8",
-	),
-	(
-		"/pkg/quant_app_bg.wasm",
-		"pkg/quant_app_bg.wasm",
-		"application/wasm",
-	),
+	("/pkg/quant_app.js", "pkg/quant_app.js", JAVASCRIPT),
+	("/pkg/quant_app_bg.wasm", WASM, "application/wasm"),
 ];
+
+struct Asset {
+	route: String,
+	body: Bytes,
+	mime: &'static str,
+}
 
 const POLICY: &str = concat!(
 	"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; ",
@@ -49,13 +52,51 @@ pub(super) fn router(assets: &Path, vault: &Path, address: SocketAddr) -> io::Re
 	build.require_disjoint_vault(vault)?;
 
 	// Read the complete allowlist before opening the listener to requests.
-	// URL parameters never reach the file system.
-	let mut router = Router::new();
+	// URL parameters never reach the file system. The generated wasm names
+	// the local JavaScript modules its glue imports; those exact files join
+	// the allowlist, and nothing else under pkg/snippets is opened.
+	let wasm = Bytes::from(build.read(Path::new(WASM))?);
+	let mut served = Vec::with_capacity(FILES.len());
+
 	for &(route, file, mime) in FILES {
-		let body = Bytes::from(build.read(Path::new(file))?);
-		router = router.route(
+		let body = if file == WASM {
+			wasm.clone()
+		} else {
+			Bytes::from(build.read(Path::new(file))?)
+		};
+
+		served.push(Asset {
+			route: route.to_owned(),
+			body,
+			mime,
+		});
+	}
+
+	for Import { file, route } in snippets::required(&wasm)? {
+		let body = Bytes::from(build.read(&file).map_err(|error| {
+			io::Error::new(
+				error.kind(),
+				format!("{}: imported by {WASM}: {error}", file.display()),
+			)
+		})?);
+
+		served.push(Asset {
 			route,
-			get(move || async move { ([(header::CONTENT_TYPE, mime)], body) }),
+			body,
+			mime: JAVASCRIPT,
+		});
+	}
+
+	let mut router = Router::new();
+
+	for Asset { route, body, mime } in served {
+		router = router.route(
+			&route,
+			get(move || {
+				let body = body.clone();
+
+				async move { ([(header::CONTENT_TYPE, mime)], body) }
+			}),
 		);
 	}
 
@@ -107,7 +148,79 @@ mod tests {
 	use std::fs;
 	use std::os::unix::fs::symlink;
 
+	use tokio::io::AsyncReadExt;
+	use tokio::io::AsyncWriteExt;
+
+	use super::snippets::fixture::wasm as fixture_wasm;
 	use super::*;
+
+	const SNIPPET: &str = "pkg/snippets/leptoskit_web-0c938b5ee1188aa1/inline0.js";
+	const SNIPPET_ROUTE: &str = "/pkg/snippets/leptoskit_web-0c938b5ee1188aa1/inline0.js";
+	const ADJACENT: &str = "pkg/snippets/leptoskit_web-0c938b5ee1188aa1/inline1.js";
+	const ADJACENT_ROUTE: &str = "/pkg/snippets/leptoskit_web-0c938b5ee1188aa1/inline1.js";
+
+	struct Response {
+		status: u16,
+		content_type: Option<String>,
+		body: Vec<u8>,
+	}
+
+	fn write_build(build: &Path, wasm: &[u8]) {
+		for &(_, file, _) in FILES {
+			let path = build.join(file);
+			fs::create_dir_all(path.parent().unwrap()).unwrap();
+			fs::write(path, b"fixture").unwrap();
+		}
+
+		fs::write(build.join(WASM), wasm).unwrap();
+	}
+
+	fn write_file(build: &Path, file: &str, body: &[u8]) {
+		let path = build.join(file);
+		fs::create_dir_all(path.parent().unwrap()).unwrap();
+		fs::write(path, body).unwrap();
+	}
+
+	async fn get(build: &Path, vault: &Path, route: &str) -> Response {
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let address = listener.local_addr().unwrap();
+		let app = router(build, vault, address).unwrap();
+		let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+		let serving = tokio::spawn(async move {
+			axum::serve(listener, app)
+				.with_graceful_shutdown(async {
+					let _ = stopped.await;
+				})
+				.await
+				.unwrap();
+		});
+		let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+		let request =
+			format!("GET {route} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
+		stream.write_all(request.as_bytes()).await.unwrap();
+		let mut raw = Vec::new();
+		stream.read_to_end(&mut raw).await.unwrap();
+		let _ = stop.send(());
+		serving.await.unwrap();
+
+		let split = raw
+			.windows(4)
+			.position(|window| window == b"\r\n\r\n")
+			.unwrap();
+		let head = String::from_utf8_lossy(&raw[..split]);
+		let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+		let content_type = head.lines().find_map(|line| {
+			let (name, value) = line.split_once(':')?;
+			name.eq_ignore_ascii_case("content-type")
+				.then(|| value.trim().to_owned())
+		});
+
+		Response {
+			status,
+			content_type,
+			body: raw[split + 4..].to_vec(),
+		}
+	}
 
 	fn assert_overlapping(build: &Path, vault: &Path) {
 		let error = router(build, vault, "127.0.0.1:7718".parse().unwrap()).unwrap_err();
@@ -140,14 +253,111 @@ mod tests {
 		let build = fixture.path().join("build");
 		let vault = fixture.path().join("vault");
 		fs::create_dir(&vault).unwrap();
-
-		for &(_, file, _) in FILES {
-			let path = build.join(file);
-			fs::create_dir_all(path.parent().unwrap()).unwrap();
-			fs::write(path, b"fixture").unwrap();
-		}
+		write_build(&build, &fixture_wasm(&[]));
 
 		assert!(router(&build, &vault, "127.0.0.1:7718".parse().unwrap()).is_ok());
+	}
+
+	#[tokio::test]
+	async fn serves_only_the_generated_modules_the_wasm_imports() {
+		let fixture = tempfile::tempdir().unwrap();
+		let build = fixture.path().join("build");
+		let vault = fixture.path().join("vault");
+		fs::create_dir(&vault).unwrap();
+		write_build(
+			&build,
+			&fixture_wasm(&[
+				"./quant_app_bg.js",
+				"./snippets/leptoskit_web-0c938b5ee1188aa1/inline0.js",
+			]),
+		);
+		write_file(&build, SNIPPET, b"export const reveal = () => {};");
+		write_file(&build, ADJACENT, b"export const other = () => {};");
+		write_file(&build, "index.html", b"<html></html>");
+
+		let allowed = get(&build, &vault, SNIPPET_ROUTE).await;
+		assert_eq!(allowed.status, 200);
+		assert_eq!(
+			allowed.content_type.as_deref(),
+			Some("text/javascript; charset=utf-8")
+		);
+		assert_eq!(allowed.body, b"export const reveal = () => {};");
+
+		for route in [ADJACENT_ROUTE, "/pkg/snippets/missing/inline0.js"] {
+			assert_eq!(get(&build, &vault, route).await.status, 404, "{route}");
+		}
+
+		assert_eq!(get(&build, &vault, "/pkg/quant_app.js").await.status, 200);
+		assert_eq!(
+			get(&build, &vault, "/pkg/quant_app_bg.wasm").await.status,
+			200
+		);
+	}
+
+	#[tokio::test]
+	async fn a_build_without_snippets_serves_the_fixed_assets_only() {
+		let fixture = tempfile::tempdir().unwrap();
+		let build = fixture.path().join("build");
+		let vault = fixture.path().join("vault");
+		fs::create_dir(&vault).unwrap();
+		write_build(&build, &fixture_wasm(&["./quant_app_bg.js"]));
+
+		assert_eq!(get(&build, &vault, "/").await.status, 200);
+		assert_eq!(get(&build, &vault, SNIPPET_ROUTE).await.status, 404);
+	}
+
+	#[test]
+	fn fails_startup_when_a_generated_module_is_missing() {
+		let fixture = tempfile::tempdir().unwrap();
+		let build = fixture.path().join("build");
+		let vault = fixture.path().join("vault");
+		fs::create_dir(&vault).unwrap();
+		write_build(
+			&build,
+			&fixture_wasm(&["./snippets/leptoskit_web-0c938b5ee1188aa1/inline0.js"]),
+		);
+
+		let error = router(&build, &vault, "127.0.0.1:7718".parse().unwrap()).unwrap_err();
+		assert_eq!(error.kind(), io::ErrorKind::NotFound);
+		assert!(error.to_string().contains(SNIPPET), "{error}");
+	}
+
+	#[test]
+	fn fails_startup_on_a_malformed_or_escaped_module() {
+		let fixture = tempfile::tempdir().unwrap();
+		let vault = fixture.path().join("vault");
+		fs::create_dir(&vault).unwrap();
+
+		let malformed = fixture.path().join("malformed");
+		write_build(&malformed, b"not wasm");
+		let error = router(&malformed, &vault, "127.0.0.1:7718".parse().unwrap()).unwrap_err();
+		assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+
+		let escaped = fixture.path().join("escaped");
+		write_build(&escaped, &fixture_wasm(&["./snippets/../../quant.db"]));
+		let error = router(&escaped, &vault, "127.0.0.1:7718".parse().unwrap()).unwrap_err();
+		assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+	}
+
+	#[test]
+	fn a_generated_module_still_follows_the_build_file_rules() {
+		let fixture = tempfile::tempdir().unwrap();
+		let build = fixture.path().join("build");
+		let vault = fixture.path().join("vault");
+		fs::create_dir(&vault).unwrap();
+		write_build(
+			&build,
+			&fixture_wasm(&["./snippets/leptoskit_web-0c938b5ee1188aa1/inline0.js"]),
+		);
+		let outside = fixture.path().join("outside.js");
+		fs::write(&outside, b"export const outside = true;").unwrap();
+		let snippet = build.join(SNIPPET);
+		fs::create_dir_all(snippet.parent().unwrap()).unwrap();
+		symlink(&outside, snippet).unwrap();
+
+		let error = router(&build, &vault, "127.0.0.1:7718".parse().unwrap()).unwrap_err();
+		assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+		assert!(error.to_string().contains(SNIPPET), "{error}");
 	}
 
 	#[test]

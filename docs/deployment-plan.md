@@ -780,14 +780,18 @@ again. If status becomes unavailable, restore the local connection and use
 before trying again.
 
 The gateway serves only the entry document, its stylesheet and bootstrap,
-the Quant mark, and the JS/Wasm package files. Keep the build directory and
-vault directory separate. The build files and their directories must be owned
-by the gateway user or root, with no group or other write access. Root-owned
-sticky directories such as `/tmp` can be ancestors of a private build. A
-configured path can follow a trusted directory symlink, including macOS system
-aliases. Inside the build, the served paths use real directories and regular
-files with a single link. On macOS, ACL grants may allow read and search
-access. Restart the gateway to load a new build.
+the Quant mark, the JS/Wasm package files, and the generated JavaScript modules
+the wasm module imports from `pkg/snippets`. It reads that short list from the
+wasm import section before listening and serves exactly those files; other
+files in `pkg/snippets` are not routes. A missing or unsupported generated
+module stops startup instead of serving a partial console. Keep the build
+directory and vault directory separate. The build files and their directories
+must be owned by the gateway user or root, with no group or other write access.
+Root-owned sticky directories such as `/tmp` can be ancestors of a private
+build. A configured path can follow a trusted directory symlink, including
+macOS system aliases. Inside the build, the served paths use real directories
+and regular files with a single link. On macOS, ACL grants may allow read and
+search access. Restart the gateway to load a new build.
 
 To verify web and landing isolation, build both targets and start the landing
 server on a separate loopback port.
