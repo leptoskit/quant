@@ -30,9 +30,9 @@ pub(super) const BODY: &str = "text-sm leading-[22px] text-[#E4E0FA]";
 /// Secondary explanation.
 pub(super) const MUTED: &str = "text-[13px] leading-5 text-[#B4AEE0]";
 /// A time, a count, an id: the smallest text, still 6:1 on a card.
-pub(super) const META: &str = "text-xs leading-4 text-[#9A93D0]";
+pub(super) const META: &str = "text-xs leading-4 text-[#B0A9E0]";
 /// The small heading over a group of settings or rows.
-pub(super) const EYEBROW: &str = "text-xs leading-4 font-semibold tracking-wider text-[#A7A0DA]";
+pub(super) const EYEBROW: &str = "text-xs leading-4 font-semibold tracking-wider text-[#C0B9EF]";
 /// A label inside a card, over a group of controls.
 pub(super) const LABEL: &str = "text-[13px] leading-5 font-semibold text-[#CFCBF2]";
 /// Why something failed.
@@ -249,17 +249,20 @@ fn segment(
 	act: impl Fn() + Send + Sync + 'static,
 ) -> Element {
 	let grow = if fill { "grow justify-center" } else { "" };
+	// A full-width choice packs several segments on a line; the tighter
+	// edge below md keeps seven filters on two rows in the narrow window.
+	let pad = if fill { "px-2.5 md:px-3" } else { "px-3" };
 	Pressable(label.to_owned())
 		.role(Role::Radio)
 		.aria_checked(chosen)
 		.class(if chosen {
 			format!(
-				"{grow} flex-row items-center min-h-[28px] px-3 rounded-lg bg-[#5B4BD6] \
+				"{grow} flex-row items-center min-h-[28px] {pad} rounded-lg bg-[#5B4BD6] \
 				 hover:bg-[#6656E0] active:bg-[#4A3BB8]"
 			)
 		} else {
 			format!(
-				"{grow} flex-row items-center min-h-[28px] px-3 rounded-lg bg-transparent \
+				"{grow} flex-row items-center min-h-[28px] {pad} rounded-lg bg-transparent \
 				 hover:bg-[#252059] active:bg-[#2C266B]"
 			)
 		})

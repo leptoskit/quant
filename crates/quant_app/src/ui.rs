@@ -41,6 +41,7 @@ use quant_model::Command;
 use quant_model::GrantRow;
 use quant_model::Link;
 use quant_model::Moment;
+use quant_model::Notice;
 use quant_model::OwnerDeviceRow;
 use quant_model::PendingClient;
 use quant_model::PhoneLink;
@@ -165,8 +166,8 @@ pub struct State {
 	pub capture: RwSignal<CapturePanel>,
 	/// Whether the owner asked to unlock from the sidebar.
 	pub unlocking: RwSignal<bool>,
-	/// The notice the owner closed, so it stays closed.
-	pub dismissed: RwSignal<Option<String>>,
+	/// The service notice the owner closed, while it is still the one showing.
+	dismissed: RwSignal<Option<Notice>>,
 	/// The grant or device whose "Remove access" is waiting to be confirmed.
 	pub confirming: RwSignal<Option<String>>,
 	phone_generation: Arc<AtomicU64>,
@@ -207,11 +208,64 @@ impl State {
 	}
 
 	fn send(&self, command: Command) {
+		// Sending a command is not news on its own: the notice the owner
+		// closed stays closed until the service replies with something else.
 		self.problem.set(None);
-		// The owner closed the notice or error they saw. A later command may
-		// produce the same words again, and that one is new information.
-		self.dismissed.set(None);
 		(self.send)(command);
+	}
+
+	/// Show the service's latest snapshot.
+	///
+	/// The owner closed the notice they saw. The same words in a later
+	/// refresh are not news, unless the notice now reads differently or the
+	/// service confirms a newly saved clip; a notice that cleared or changed
+	/// has replaced it, so if those words come back they are a new notice.
+	pub fn apply_snapshot(&self, snapshot: Snapshot) {
+		let dismissed = self.dismissed;
+		// Saving another minute repeats the same confirmation. A leading
+		// clip whose id was not in the list before is the fresh one; the
+		// titles and times it shows are no help, since two minutes saved at
+		// the same moment read alike.
+		let fresh_clip = snapshot.moments.first().is_some_and(|latest| {
+			!self
+				.snapshot
+				.with_untracked(|shown| shown.moments.iter().any(|moment| moment.id == latest.id))
+		});
+		let unchanged = snapshot.notice.as_ref().is_some_and(|notice| {
+			dismissed.with_untracked(|closed| {
+				closed
+					.as_ref()
+					.is_some_and(|closed| closed == notice && (notice.error || !fresh_clip))
+			})
+		});
+		if !unchanged {
+			dismissed.set(None);
+		}
+		self.snapshot.set(snapshot);
+	}
+
+	/// The owner closed the banner showing `closed`.
+	///
+	/// A failed command is forgotten, so its next report is news again.
+	/// When the service's own notice uses the same words, closing it at the
+	/// same time keeps it from taking the failure's place; an unrelated
+	/// notice the owner closed earlier stays closed.
+	fn dismiss(&self, closed: Notice, from_failure: bool) {
+		if from_failure {
+			let matching = self.snapshot.with_untracked(|snapshot| {
+				snapshot
+					.notice
+					.as_ref()
+					.filter(|notice| notice.text == closed.text)
+					.cloned()
+			});
+			if let Some(matching) = matching {
+				self.dismissed.set(Some(matching));
+			}
+			self.problem.set(None);
+		} else {
+			self.dismissed.set(Some(closed));
+		}
 	}
 
 	/// Leave the sidebar's unlock prompt: back to the page that was open,
@@ -379,15 +433,27 @@ fn activity(snapshot: &Snapshot) -> (&'static str, bool) {
 fn state_card(snapshot: RwSignal<Snapshot>, label: &'static str, live: bool) -> Element {
 	let frame = "gap-1 px-3 py-2.5 rounded-xl border border-[#2A2560] bg-[#120F2E] \
 	             max-md:items-center max-md:px-0";
-	let (dot, ink) = if live {
+	// One word for the icon-sized sidebar, where the full label has no room.
+	// The card keeps the full word as its accessible label.
+	let compact = match label {
+		"Recording" => "Rec",
+		"Paused" => "Paused",
+		"Connecting" => "Conn",
+		"Waiting" => "Wait",
+		"Revoked" => "Revoked",
+		_ => "Off",
+	};
+	let (dot, ink, short) = if live {
 		(
 			"w-2.5 h-2.5 rounded-full bg-[#FF7A59] animate-pulse",
 			"text-[13px] font-semibold text-[#F4F1FF] max-md:hidden",
+			"md:hidden text-[10px] leading-3 font-semibold text-[#F4F1FF]",
 		)
 	} else {
 		(
 			"w-2.5 h-2.5 rounded-full border border-[#8E86D8]",
 			"text-[13px] font-semibold text-[#E4E0FA] max-md:hidden",
+			"md:hidden text-[10px] leading-3 font-semibold text-[#E4E0FA]",
 		)
 	};
 	View()
@@ -395,9 +461,10 @@ fn state_card(snapshot: RwSignal<Snapshot>, label: &'static str, live: bool) -> 
 		.accessibility_label(label)
 		.child(
 			View()
-				.class("flex-row items-center gap-2")
+				.class("flex-row items-center gap-2 max-md:flex-col max-md:gap-0.5")
 				.child(View().class(dot))
-				.child(Text(label).class(ink).test_id("state")),
+				.child(Text(label).class(ink).test_id("state"))
+				.child(Text(compact).class(short).aria_hidden(true)),
 		)
 		.child(
 			Text(move || snapshot.with(|s| detail(label, &s.headline)))
@@ -547,7 +614,7 @@ fn nav_item(
 					.child(Text(count.to_string()).class("text-xs font-bold text-white")),
 			)
 			.child(View().class(
-				"md:hidden absolute top-1.5 right-3 w-2.5 h-2.5 rounded-full border \
+				"md:hidden absolute top-0.5 right-0.5 w-2.5 h-2.5 rounded-full border \
 				 border-[#0B0A1F] bg-[#8B7CFF]",
 			));
 	}
@@ -562,24 +629,41 @@ fn notice(state: &State) -> Element {
 	let message = move || {
 		let err = problem.with(Clone::clone);
 		snapshot.with(|snapshot| {
-			let notice = snapshot.notice.as_ref();
-			// A failure from a command and a failure the service reports are
-			// both alerts, whichever is showing.
-			let failed = err.is_some() || notice.is_some_and(|notice| notice.error);
-			err.or_else(|| notice.map(|notice| notice.text.clone()))
-				.filter(|text| !text.is_empty() && *text != snapshot.headline)
-				.filter(|text| dismissed.with(|gone| gone.as_deref() != Some(text.as_str())))
-				.map(|text| (text, failed))
+			// A command failure is new information even when it repeats words
+			// the owner closed; only the service's own notice stays closed.
+			let (notice, from_failure) = match (err, snapshot.notice.as_ref()) {
+				(Some(text), _) => (Notice { text, error: true }, true),
+				(None, Some(notice)) => (notice.clone(), false),
+				(None, None) => return None,
+			};
+			if notice.text.is_empty() || notice.text == snapshot.headline {
+				return None;
+			}
+			if !from_failure && dismissed.with(|closed| closed.as_ref() == Some(&notice)) {
+				return None;
+			}
+			Some((notice, from_failure))
 		})
 	};
+	let state = state.clone();
 	For(
 		move || message().into_iter().collect::<Vec<_>>(),
 		Clone::clone,
-		move |(text, failed)| notice_banner(dismissed, &text, failed),
+		move |(notice, from_failure)| {
+			let close = state.clone();
+			let text = notice.text.clone();
+			notice_banner(&text, notice.error, move || {
+				close.dismiss(notice.clone(), from_failure);
+			})
+		},
 	)
 }
 
-fn notice_banner(dismissed: RwSignal<Option<String>>, text: &str, failed: bool) -> Element {
+fn notice_banner(
+	text: &str,
+	failed: bool,
+	dismiss: impl Fn() + std::marker::Send + Sync + 'static,
+) -> Element {
 	let locked = text.starts_with("Locked");
 	let (frame, ink, icon) = if failed {
 		(
@@ -600,7 +684,6 @@ fn notice_banner(dismissed: RwSignal<Option<String>>, text: &str, failed: bool) 
 			},
 		)
 	};
-	let gone = text.to_owned();
 	// The role belongs to the words, not the row. AppKit gives an `Alert` or
 	// `Status` element no accessibility children, so a role on the row would
 	// take the Dismiss button with it.
@@ -621,7 +704,7 @@ fn notice_banner(dismissed: RwSignal<Option<String>>, text: &str, failed: bool) 
 					 hover:bg-[#3A3380]",
 				)
 				.test_id("notice-dismiss")
-				.on_press(move || dismissed.set(Some(gone.clone())))
+				.on_press(dismiss)
 				.child(theme::icon(Icon::Close, "w-4 h-4 text-[#B4AEE0]")),
 		)
 }
@@ -658,7 +741,7 @@ fn body(state: &State) -> Element {
 				.class("gap-5")
 				.child(lock_card(
 					&ask,
-					"Unlock to approve agents, see your history and change what Quant records.",
+					"Unlock to approve agents, see your history and change capture controls.",
 				))
 				.child(
 					View().class("flex-row justify-center").child(
@@ -917,39 +1000,64 @@ fn moments_tab(state: &State) -> Element {
 	let state = state.clone();
 	For(
 		move || {
-			let (recording, open, moments) = snapshot.with(|s| {
+			let (live, note, open, moments) = snapshot.with(|s| {
+				// Clips saves whatever the daemon already buffered, so only a
+				// ready link gates its keys; paused or stopped Rewind still
+				// leaves earlier audio to save.
+				let live = s.link == Link::Ready;
+				let stalled = s.paused
+					|| s.sources
+						.iter()
+						.any(|source| source.name == "rewind" && !source.running);
 				(
-					now::save_availability(&s.link, &s.sources, s.paused),
+					live,
+					if !live {
+						Some("Quant isn't connected right now.")
+					} else if stalled {
+						Some("Only audio already recorded can be saved.")
+					} else {
+						None
+					},
 					s.owner.is_some(),
 					s.moments.clone(),
 				)
 			});
-			vec![(recording, open, moments, renaming.get())]
+			vec![(live, note, open, moments, renaming.get())]
 		},
 		Clone::clone,
-		move |(recording, open, moments, renaming)| {
-			moments_view(&state, &recording, open, &moments, renaming.as_deref())
+		move |(live, note, open, moments, renaming)| {
+			moments_view(&state, live, note, open, &moments, renaming.as_deref())
 		},
 	)
 }
 
-/// Compact "Save the last" toolbar on Clips, sharing Now's enabled state
-/// without competing with the clips list.
-fn save_row(state: &State, recording: &Result<(), String>) -> Element {
+/// Compact "Save the last" toolbar on Clips. Only the link gates its keys:
+/// the daemon saves any audio it already has, so a paused or stopped Rewind
+/// still leaves earlier audio to save.
+fn save_row(state: &State, live: bool, note: Option<&'static str>) -> Element {
 	let bar = View()
 		.class("flex-row flex-wrap items-center justify-between gap-2.5")
 		.child(Text("SAVE THE LAST").class(EYEBROW))
-		.child(now::save_compact_tiles(state, recording.is_ok()));
+		.child(now::save_compact_tiles(state, live));
 	let mut strip = View()
 		.class("gap-2 px-4 py-3 rounded-xl border border-[#2A2560] bg-[#141134]")
 		.test_id("clips-save-row")
 		.child(bar);
-	if let Err(reason) = recording {
+	if let Some(note) = note {
+		let (icon, ink) = if live {
+			(Icon::Clock, "w-3.5 h-3.5 text-[#B4AEE0]")
+		} else {
+			(Icon::Warn, "w-3.5 h-3.5 text-[#FFC46B]")
+		};
 		strip = strip.child(
 			View()
 				.class("flex-row items-center gap-1.5")
-				.child(theme::icon(Icon::Warn, "w-3.5 h-3.5 text-[#FFC46B]"))
-				.child(Text(reason.clone()).class("text-xs leading-4 text-[#FFC46B]")),
+				.child(theme::icon(icon, ink))
+				.child(Text(note.to_owned()).class(if live {
+					"text-xs leading-4 text-[#B4AEE0]"
+				} else {
+					"text-xs leading-4 text-[#FFC46B]"
+				})),
 		);
 	}
 	strip
@@ -957,7 +1065,8 @@ fn save_row(state: &State, recording: &Result<(), String>) -> Element {
 
 fn moments_view(
 	state: &State,
-	recording: &Result<(), String>,
+	live: bool,
+	note: Option<&'static str>,
 	open: bool,
 	moments: &[Moment],
 	renaming: Option<&str>,
@@ -976,7 +1085,7 @@ fn moments_view(
 	let mut view = View()
 		.class("gap-4")
 		.child(kit::page("Clips", summary, None))
-		.child(save_row(state, recording));
+		.child(save_row(state, live, note));
 	if moments.is_empty() {
 		return view.child(kit::empty(
 			Icon::Clip,
@@ -1020,7 +1129,9 @@ fn moment_row(state: &State, moment: &Moment, first: bool, open: bool, renaming:
 				View().class(FIELD_GROW).child(
 					TextInput()
 						.class(INPUT)
-						.value(moment.title.clone())
+						// The native field shows the committed value, so the
+						// draft is bound: a redraw keeps what was typed.
+						.value(state.title.get())
 						.accessibility_label("Title")
 						.test_id("rename-title")
 						.on_change(move |text: &str| title.set(text.to_owned()))
@@ -2331,9 +2442,7 @@ fn locked_box(state: &State) -> Element {
 /// source is actually running; paused, stopped and offline each say so.
 fn locked_detail(snapshot: &Snapshot) -> String {
 	match &snapshot.link {
-		Link::Ready if snapshot.paused => {
-			"Paused. Nothing is captured until you resume.".to_owned()
-		}
+		Link::Ready if snapshot.paused => "Capture is paused.".to_owned(),
 		Link::Ready if !snapshot.sources.iter().any(|source| source.running) => {
 			"Not recording. No source is running.".to_owned()
 		}
@@ -2448,6 +2557,11 @@ fn unlock_form(state: &State) -> Element {
 							.placeholder("Vault passphrase")
 							.accessibility_label("Vault passphrase")
 							.test_id("passphrase")
+							// The native field shows the committed value, so
+							// the edit is bound here: a redraw restores what
+							// was typed, and clearing it visibly empties the
+							// field the moment it is sent.
+							.value(passphrase.get())
 							.on_change(move |text: &str| passphrase.set(text.to_owned()))
 							.on(NativeEventSlot::Submit, move |event| {
 								if let NativeEvent::Submit { value } = event {
@@ -2529,9 +2643,23 @@ mod tests {
 		(tester, state, sent)
 	}
 
+	/// The text the field with `test` shows, which is the value a backend
+	/// sends with the next Submit after the person typed.
+	fn shown(tester: &WidgetTester, test: &str) -> String {
+		tester
+			.get_by_test_id(test)
+			.unwrap()
+			.props
+			.value
+			.clone()
+			.unwrap_or_default()
+	}
+
 	/// Sends the submit event a backend sends when Enter is pressed in the
-	/// field with `test`, then renders the result.
-	fn press_enter(tester: &mut WidgetTester, test: &str, value: &str) {
+	/// field with `test`, carrying what the field shows, then renders the
+	/// result.
+	fn press_enter(tester: &mut WidgetTester, test: &str) {
+		let value = shown(tester, test);
 		let mut pending = tester.surface().root().into_iter().collect::<Vec<_>>();
 		let field = loop {
 			let id = pending.pop().expect("the submitted field");
@@ -2541,12 +2669,9 @@ mod tests {
 			pending.extend(tester.surface().children(id).iter().rev().copied());
 		};
 		assert_eq!(
-			tester.surface().dispatch_event(
-				field,
-				&NativeEvent::Submit {
-					value: value.into()
-				}
-			),
+			tester
+				.surface()
+				.dispatch_event(field, &NativeEvent::Submit { value }),
 			EventOutcome::Handled,
 		);
 		tester.pump();
@@ -2727,7 +2852,7 @@ mod tests {
 				.props
 				.text
 				.as_deref(),
-			Some("Paused. Nothing is captured until you resume.")
+			Some("Capture is paused.")
 		);
 
 		let mut offline = ready();
@@ -2767,13 +2892,19 @@ mod tests {
 		let mut snapshot = ready();
 		snapshot.paused = true;
 		let (mut tester, _, sent) = harness_sized(snapshot, 1600.0);
-		tester.get_by_text("Nothing to save right now").unwrap();
+		tester.get_by_text("Rewind is inactive").unwrap();
 		tester
 			.get_by_text("Capture is paused. Resume to keep recording.")
 			.unwrap();
 		assert!(tester.tap(&Finder::test_id("save-5")).is_err());
+		// Changing capture needs the vault open: the tap opens the sidebar's
+		// unlock prompt instead of queuing a command for a later unlock.
 		tester.tap(&Finder::test_id("resume")).unwrap();
-		assert_eq!(sent.lock().unwrap().as_slice(), [Command::Resume]);
+		tester.get_by_text("Quant is locked").unwrap();
+		assert!(sent.lock().unwrap().is_empty());
+		tester.tap(&Finder::test_id("unlock-cancel")).unwrap();
+		assert!(tester.query_by_text("Quant is locked").unwrap().is_none());
+		assert!(sent.lock().unwrap().is_empty());
 	}
 
 	#[test]
@@ -2794,7 +2925,14 @@ mod tests {
 		tester
 			.enter_text(&Finder::test_id("passphrase"), "correct horse")
 			.unwrap();
+		assert_eq!(shown(&tester, "passphrase"), "correct horse");
 		tester.tap(&Finder::test_id("unlock")).unwrap();
+		assert_eq!(shown(&tester, "passphrase"), "", "the button clears it too");
+		// A refusal leaves the page up with an empty field, so pressing the
+		// button again cannot send the old passphrase or an empty one.
+		state.problem.set(Some("Wrong passphrase.".into()));
+		tester.pump();
+		assert_eq!(shown(&tester, "passphrase"), "");
 		tester.tap(&Finder::test_id("unlock")).unwrap();
 		assert_eq!(
 			sent.lock().unwrap().as_slice(),
@@ -2859,7 +2997,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_failed_notice_is_an_alert_and_comes_back_after_a_command() {
+	fn a_closed_notice_stays_closed_until_the_service_reports_another() {
 		let (mut tester, state, _) = harness(ready());
 		let notice = tester.get_by_test_id("notice").unwrap();
 		assert_eq!(notice.props.aria().role, Some(Role::Alert));
@@ -2874,7 +3012,7 @@ mod tests {
 		// An unrelated snapshot refresh does not bring a closed notice back.
 		let mut next = ready();
 		next.version += 1;
-		state.snapshot.set(next);
+		state.apply_snapshot(next);
 		tester.pump();
 		assert!(
 			tester
@@ -2883,8 +3021,72 @@ mod tests {
 				.is_none()
 		);
 
-		// Another command may report the same words, and that is new.
+		// A command is not news on its own, so the notice stays closed until
+		// the service answers: every History search sends one.
 		state.send(Command::Pause { minutes: None });
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+		state.send(Command::History(quant_model::HistoryQuery::default()));
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+	}
+
+	#[test]
+	fn a_notice_that_cleared_or_changed_makes_the_same_words_new_again() {
+		let (mut tester, state, _) = harness(ready());
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+
+		// A different notice replaces the closed one.
+		state.apply_snapshot(Snapshot {
+			version: 4,
+			notice: Some(Notice {
+				text: "Saved the last minute.".into(),
+				error: false,
+			}),
+			..ready()
+		});
+		tester.pump();
+		tester.get_by_text("Saved the last minute.").unwrap();
+
+		// The old words coming back are a new notice, not the closed one.
+		state.apply_snapshot(Snapshot {
+			version: 5,
+			..ready()
+		});
+		tester.pump();
+		tester
+			.get_by_text("Nothing recorded in that window")
+			.unwrap();
+
+		// A notice that clears is replaced too, so it can report the same
+		// words again later.
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		state.apply_snapshot(Snapshot {
+			version: 6,
+			notice: None,
+			..ready()
+		});
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+		state.apply_snapshot(Snapshot {
+			version: 7,
+			..ready()
+		});
 		tester.pump();
 		tester
 			.get_by_text("Nothing recorded in that window")
@@ -2933,6 +3135,181 @@ mod tests {
 		state.problem.set(Some("Wrong passphrase.".into()));
 		tester.pump();
 		tester.get_by_text("Wrong passphrase.").unwrap();
+	}
+
+	#[test]
+	fn a_command_failure_shows_even_when_the_same_service_notice_was_closed() {
+		let (mut tester, state, _) = harness(ready());
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+
+		// The command itself does not bring the closed notice back.
+		state.send(Command::Pause { minutes: None });
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+
+		// The failure it reports is new information, even though the closed
+		// service notice used the same words.
+		state
+			.problem
+			.set(Some("Nothing recorded in that window".into()));
+		tester.pump();
+		assert_eq!(
+			tester.get_by_test_id("notice").unwrap().props.aria().role,
+			Some(Role::Alert)
+		);
+		tester
+			.get_by_text("Nothing recorded in that window")
+			.unwrap();
+
+		// Closing the failure leaves the service's notice closed.
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+	}
+
+	#[test]
+	fn closing_a_failure_closes_the_service_notice_with_the_same_words() {
+		let (mut tester, state, _) = harness(ready());
+		state
+			.problem
+			.set(Some("Nothing recorded in that window".into()));
+		tester.pump();
+
+		// The failure and the service's notice say the same words, so one
+		// Dismiss closes both and the notice does not take the failure's
+		// place.
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+
+		// An unrelated refresh keeps both closed.
+		state.apply_snapshot(Snapshot {
+			version: 8,
+			..ready()
+		});
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+	}
+
+	#[test]
+	fn closing_a_failure_leaves_a_different_closed_notice_closed() {
+		let (mut tester, state, _) = harness(ready());
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		state.problem.set(Some("Wrong passphrase.".into()));
+		tester.pump();
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		tester.pump();
+
+		// The failure said something else, so closing it must not reopen the
+		// service notice the owner closed before it.
+		state.apply_snapshot(Snapshot {
+			version: 8,
+			..ready()
+		});
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+	}
+
+	#[test]
+	fn the_same_words_reporting_differently_are_a_new_notice() {
+		let (mut tester, state, _) = harness(ready());
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+
+		// The words repeat, but a notice that now reads as a success is not
+		// the failure the owner closed.
+		state.apply_snapshot(Snapshot {
+			version: 4,
+			notice: Some(Notice {
+				text: "Nothing recorded in that window".into(),
+				error: false,
+			}),
+			..ready()
+		});
+		tester.pump();
+		assert_eq!(
+			tester.get_by_test_id("notice").unwrap().props.aria().role,
+			Some(Role::Status)
+		);
+	}
+
+	#[test]
+	fn a_new_clip_makes_a_repeated_success_confirmation_new_again() {
+		let (mut tester, state, _) = harness(ready());
+		let saved = Snapshot {
+			version: 4,
+			notice: Some(Notice {
+				text: "Saved the last minute.".into(),
+				error: false,
+			}),
+			..ready()
+		};
+		state.apply_snapshot(saved.clone());
+		tester.pump();
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		assert!(
+			tester
+				.query_by_text("Saved the last minute.")
+				.unwrap()
+				.is_none()
+		);
+
+		// A refresh with nothing new keeps the confirmation closed.
+		let mut refresh = saved.clone();
+		refresh.version = 5;
+		state.apply_snapshot(refresh);
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Saved the last minute.")
+				.unwrap()
+				.is_none()
+		);
+
+		// A clip saved just now leads the list with a new id, even though it
+		// reads exactly like the one before, so the confirmation is news.
+		let mut fresh = saved;
+		fresh.version = 6;
+		let earlier = fresh.moments[0].clone();
+		fresh.moments.insert(
+			0,
+			Moment {
+				id: "m2".into(),
+				..earlier
+			},
+		);
+		state.apply_snapshot(fresh);
+		tester.pump();
+		tester.get_by_text("Saved the last minute.").unwrap();
 	}
 
 	fn history_view(query: quant_model::HistoryQuery) -> quant_model::HistoryView {
@@ -3028,6 +3405,31 @@ mod tests {
 			[Command::Forget {
 				ids: vec!["rec-s1".into(), "rec-s2".into()]
 			}]
+		);
+	}
+
+	#[test]
+	fn history_search_keeps_the_typed_words_when_a_reply_rebuilds() {
+		let (mut tester, state, _) = harness(unlocked());
+		tester.tap(&Finder::test_id("tab-History")).unwrap();
+		answer(&state);
+		tester.pump();
+		tester
+			.enter_text(&Finder::test_id("history-search"), "budget")
+			.unwrap();
+		let typed = state.history.get_untracked().query.search;
+		assert_eq!(typed, "budget", "typing asks for the words");
+		answer(&state);
+		tester.pump();
+		assert_eq!(
+			tester
+				.get_by_test_id("history-search")
+				.unwrap()
+				.props
+				.value
+				.as_deref(),
+			Some(typed.as_str()),
+			"the field still shows the words that were typed"
 		);
 	}
 
@@ -3285,7 +3687,7 @@ mod tests {
 	}
 
 	#[test]
-	fn capture_adds_an_app_by_id_and_clears_the_field() {
+	fn capture_adds_an_app_by_enter_and_clears_the_field() {
 		use quant_model::CaptureChange;
 		let (mut tester, state, sent) = harness_sized(unlocked(), 2400.0);
 		tester.tap(&Finder::test_id("tab-Capture")).unwrap();
@@ -3300,13 +3702,32 @@ mod tests {
 		tester
 			.enter_text(&Finder::test_id("capture-add-app"), "com.apple.MobileSMS")
 			.unwrap();
-		tester.tap(&Finder::test_id("capture-add-app-go")).unwrap();
+		assert_eq!(
+			shown(&tester, "capture-add-app"),
+			"com.apple.MobileSMS",
+			"the field commits the draft so a redraw restores it"
+		);
+		// A reply that redraws the settings above keeps the draft on screen.
+		let mut panel = state.capture.get_untracked();
+		panel.busy = true;
+		state.capture.set(panel);
+		tester.pump();
+		assert_eq!(shown(&tester, "capture-add-app"), "com.apple.MobileSMS");
+		press_enter(&mut tester, "capture-add-app");
 		assert_eq!(
 			sent.lock().unwrap().as_slice(),
 			[Command::ChangeCapture(CaptureChange::Exclude {
 				app: "com.apple.MobileSMS".into()
 			})]
 		);
+		assert_eq!(
+			shown(&tester, "capture-add-app"),
+			"",
+			"the submitted field is visibly empty"
+		);
+		// Enter again with the field empty sends no second exclusion.
+		press_enter(&mut tester, "capture-add-app");
+		assert_eq!(sent.lock().unwrap().len(), 1);
 		assert_eq!(state.capture.get_untracked().typed, "");
 		// Locking forgets the settings and what was typed.
 		state.snapshot.set(ready());
@@ -3326,6 +3747,7 @@ mod tests {
 		tester
 			.enter_text(&Finder::test_id("rename-title"), "Budget agreed")
 			.unwrap();
+		assert_eq!(shown(&tester, "rename-title"), "Budget agreed");
 		tester.tap(&Finder::test_id("rename-save")).unwrap();
 		assert_eq!(
 			sent.lock().unwrap().as_slice(),
@@ -3672,13 +4094,29 @@ mod tests {
 
 	#[test]
 	fn enter_saves_a_rename_once_and_leaves_the_editor() {
-		let (mut tester, _, sent) = harness(ready());
+		let (mut tester, state, sent) = harness(ready());
 		tester.tap(&Finder::test_id("tab-Clips")).unwrap();
 		tester.tap(&Finder::test_id("rename-m1")).unwrap();
+		assert_eq!(
+			shown(&tester, "rename-title"),
+			"Budget call",
+			"the editor starts from the title it is changing"
+		);
 		tester
 			.enter_text(&Finder::test_id("rename-title"), "Budget agreed")
 			.unwrap();
-		press_enter(&mut tester, "rename-title", "Budget agreed");
+		assert_eq!(
+			shown(&tester, "rename-title"),
+			"Budget agreed",
+			"the field commits the edit rather than keeping the old title"
+		);
+		// An unrelated snapshot refresh keeps the edit on screen.
+		let mut refreshed = ready();
+		refreshed.version += 1;
+		state.snapshot.set(refreshed);
+		tester.pump();
+		assert_eq!(shown(&tester, "rename-title"), "Budget agreed");
+		press_enter(&mut tester, "rename-title");
 		assert_eq!(
 			sent.lock().unwrap().as_slice(),
 			[Command::Rename {
@@ -3694,16 +4132,47 @@ mod tests {
 		let (mut tester, state, sent) = harness(ready());
 		tester.tap(&Finder::test_id("unlock-open")).unwrap();
 		// An empty submission keeps the button's guard: nothing is sent.
-		press_enter(&mut tester, "passphrase", "");
+		press_enter(&mut tester, "passphrase");
 		assert!(sent.lock().unwrap().is_empty());
-		press_enter(&mut tester, "passphrase", "correct horse");
+		tester
+			.enter_text(&Finder::test_id("passphrase"), "correct horse")
+			.unwrap();
+		assert_eq!(
+			shown(&tester, "passphrase"),
+			"correct horse",
+			"the field commits what was typed, so a redraw restores it"
+		);
+		// An unrelated refresh while typing keeps the passphrase on screen.
+		state.snapshot.set(Snapshot {
+			version: 9,
+			..ready()
+		});
+		tester.pump();
+		assert_eq!(shown(&tester, "passphrase"), "correct horse");
+		press_enter(&mut tester, "passphrase");
 		assert_eq!(
 			sent.lock().unwrap().as_slice(),
 			[Command::Unlock {
 				passphrase: "correct horse".into()
 			}]
 		);
+		// Submission empties the field at once, before any reply.
+		assert_eq!(shown(&tester, "passphrase"), "");
 		assert_eq!(state.passphrase.get(), "");
+
+		// A refused passphrase leaves the page asking, with nothing to send
+		// again: no old passphrase and no empty unlock on the next Enter. A
+		// refresh that redraws the page keeps the field empty too.
+		state.problem.set(Some("Wrong passphrase.".into()));
+		tester.pump();
+		state.snapshot.set(Snapshot {
+			version: 10,
+			..ready()
+		});
+		tester.pump();
+		assert_eq!(shown(&tester, "passphrase"), "");
+		press_enter(&mut tester, "passphrase");
+		assert_eq!(sent.lock().unwrap().len(), 1);
 	}
 
 	#[test]

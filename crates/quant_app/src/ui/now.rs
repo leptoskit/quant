@@ -23,6 +23,7 @@ use leptoskit::prelude::Text;
 use leptoskit::prelude::Vector;
 use leptoskit::prelude::View;
 use leptoskit::prelude::With;
+use leptoskit::prelude::WithUntracked;
 use quant_model::Command;
 use quant_model::Link;
 use quant_model::Moment;
@@ -58,6 +59,10 @@ pub(super) const PAUSES: [(Option<u32>, &str); 3] = [
 	(Some(60), "Pause 1 hour"),
 	(None, "Until I resume"),
 ];
+
+/// Where Now points when Rewind is paused or off: the daemon can still save
+/// the audio it already recorded, from Clips.
+const CLIPS_SAVE: &str = "Audio already recorded can still be saved from Clips.";
 
 /// The focal instrument surface on Now.
 const INSTRUMENT: &str = "gap-3 p-4 rounded-2xl border border-[#3E3785] bg-[#1D1947]";
@@ -158,8 +163,9 @@ fn view(state: &State, part: &NowPart) -> Element {
 		)
 }
 
-/// Whether saving from Rewind is currently available, and if not, why.
-/// Shared by Now and Clips so both tabs enable and block saving identically.
+/// Whether Now can save live audio from Rewind, and if not, why.
+/// Clips does not use this: it saves whatever the daemon already buffered,
+/// even while Rewind is paused or off.
 pub(super) fn save_availability(
 	link: &Link,
 	sources: &[SourceRow],
@@ -235,7 +241,7 @@ fn rewind_dial(minutes: u8, live: bool, size: &'static str) -> Element {
 	const CY: f32 = 24.0;
 	const R: f32 = 16.5;
 
-	let track = Color::rgba(0x3A, 0x33, 0x80, 0xFF);
+	let track = Color::rgba(0x81, 0x77, 0xC9, 0xFF);
 	let dim = Color::rgba(0x5B, 0x53, 0xA8, 0xFF);
 	let arc = theme::VIOLET;
 	let wedge = Color::rgba(0x9D, 0x90, 0xFF, 0x2A);
@@ -253,6 +259,9 @@ fn rewind_dial(minutes: u8, live: bool, size: &'static str) -> Element {
 			.class(size)
 			.aria_hidden(true)
 			.path(stroked(bezel.clone(), track, 1.4));
+	// Where a partial sweep ends. It sits right beside the coral tip at 12
+	// o'clock, so it is drawn after the tip to stay visible.
+	let mut endpoint = None;
 
 	if minutes >= 60 {
 		drawing = drawing
@@ -270,6 +279,7 @@ fn rewind_dial(minutes: u8, live: bool, size: &'static str) -> Element {
 		}
 	} else {
 		let (arc_path, wedge_path, end_x, end_y) = sweep(minutes);
+		endpoint = Some((end_x, end_y));
 		drawing = drawing
 			.path(
 				VectorPath::new(PathData::parse(&wedge_path).expect("a valid wedge path"))
@@ -279,8 +289,7 @@ fn rewind_dial(minutes: u8, live: bool, size: &'static str) -> Element {
 				PathData::parse(&arc_path).expect("a valid arc path"),
 				arc,
 				3.2,
-			))
-			.path(dot(end_x, end_y, 1.9, lit));
+			));
 	}
 
 	// Twelve 5-minute graduation dots around the dial (skipping 12 o'clock).
@@ -296,11 +305,17 @@ fn rewind_dial(minutes: u8, live: bool, size: &'static str) -> Element {
 
 	// Center pivot, and the coral live tip leaving the circle like Quant's
 	// tail.
-	drawing.path(dot(CX, CY, 1.5, dim)).path(stroked(
+	drawing = drawing.path(dot(CX, CY, 1.5, dim)).path(stroked(
 		PathData::parse("M24 2.6L24 8.2").expect("a valid index tip"),
 		tip,
 		2.8,
-	))
+	));
+	// The lit end of a short sweep sits beside the coral tip, so it is the
+	// last mark drawn and a little larger than a graduation dot.
+	if let Some((end_x, end_y)) = endpoint {
+		drawing = drawing.path(dot(end_x, end_y, 2.2, lit));
+	}
+	drawing
 }
 
 /// Quiet directional time-mark in the instrument header: continuous violet
@@ -455,11 +470,10 @@ fn instrument_card(
 		card = if paused {
 			card.child(paused_banner(state, &reason))
 		} else {
-			card.child(
-				View()
-					.test_id("save-blocked")
-					.child(kit::note("Nothing to save right now", &reason)),
-			)
+			card.child(View().test_id("save-blocked").child(kit::note(
+				"Rewind is inactive",
+				&format!("{reason} {CLIPS_SAVE}"),
+			)))
 		};
 	} else {
 		card = card.child(Text(subtitle).class(META));
@@ -483,10 +497,11 @@ fn paused_banner(state: &State, reason: &str) -> Element {
 			View()
 				.class("flex-1 min-w-[180px] gap-0.5")
 				.child(
-					Text("Nothing to save right now")
+					Text("Rewind is inactive")
 						.class("text-[13px] leading-5 font-semibold text-[#FFC46B]"),
 				)
-				.child(Text(reason).class("text-xs leading-4 text-[#E4E0FA]")),
+				.child(Text(reason).class("text-xs leading-4 text-[#E4E0FA]"))
+				.child(Text(CLIPS_SAVE).class(META)),
 		)
 		.child(resume_button(state, RESUME_CTA, "resume"))
 }
@@ -501,20 +516,37 @@ fn instrument_pause_bar(state: &State) -> Element {
 		.child(pause_actions(state, "", PAUSE_KEY))
 }
 
+/// A press that changes recording. A locked vault cannot pause or resume
+/// capture, so the press opens the sidebar's unlock prompt and sends nothing:
+/// the person chooses the action again once unlocked, and cancelling the
+/// prompt never leaves a command waiting for a later unlock.
+fn recording_action(state: &State, command: Command) -> impl Fn() + Send + Sync + 'static {
+	let state = state.clone();
+	move || {
+		if state
+			.snapshot
+			.with_untracked(|snapshot| snapshot.owner.is_some())
+		{
+			state.send(command.clone());
+		} else {
+			state.unlocking.set(true);
+		}
+	}
+}
+
 /// The three pause lengths as buttons. `prefix` keeps each surface's test ids
 /// apart, and `class` lets the instrument and Capture tune the same control.
 fn pause_actions(state: &State, prefix: &str, class: &'static str) -> Element {
 	View()
 		.class("flex-row flex-wrap items-center gap-2")
 		.children(PAUSES.into_iter().map(|(minutes, label)| {
-			let state = state.clone();
 			let action = Button(label)
 				.class(class)
 				.test_id(match minutes {
 					Some(minutes) => format!("{prefix}pause-{minutes}"),
 					None => format!("{prefix}pause-off"),
 				})
-				.on_press(move || state.send(Command::Pause { minutes }));
+				.on_press(recording_action(state, Command::Pause { minutes }));
 			if minutes.is_none() {
 				action.accessibility_label("Pause until I resume")
 			} else {
@@ -525,11 +557,10 @@ fn pause_actions(state: &State, prefix: &str, class: &'static str) -> Element {
 
 /// Resume, the same action wherever capture is paused.
 fn resume_button(state: &State, class: &'static str, test: impl Into<String>) -> Element {
-	let state = state.clone();
 	Button("Resume recording")
 		.class(class)
 		.test_id(test.into())
-		.on_press(move || state.send(Command::Resume))
+		.on_press(recording_action(state, Command::Resume))
 }
 
 fn recent(state: &State, moments: &[Moment], open: bool) -> Element {
@@ -647,6 +678,17 @@ fn source_tile(state: &State, source: &SourceRow, paused: bool) -> Element {
 	let needs_permission = source.settings.is_some();
 	let running = source.running && !paused;
 	let state = state.clone();
+	// One word for what this source is doing, shared by the status pill and
+	// the tile's accessible name.
+	let status = if needs_permission {
+		"Permission"
+	} else if paused {
+		"Paused"
+	} else if running {
+		"On"
+	} else {
+		"Off"
+	};
 	let detail = source.detail.clone().unwrap_or_else(|| {
 		if paused {
 			"Paused".to_owned()
@@ -669,7 +711,7 @@ fn source_tile(state: &State, source: &SourceRow, paused: bool) -> Element {
 		View().class(frame)
 	} else {
 		let open = state.clone();
-		Pressable(format!("{name} settings"))
+		Pressable(format!("{name} settings, {status}"))
 			.class(format!("{frame} hover:border-[#756BC2]"))
 			.test_id(format!("source-open-{}", source.name))
 			.on_press(move || open.tab.set(Tab::Capture))
@@ -693,16 +735,7 @@ fn source_tile(state: &State, source: &SourceRow, paused: bool) -> Element {
 				.child(theme::icon(Icon::Warn, "w-3.5 h-3.5 text-[#FFC46B]"))
 				.child(Text("Permission").class("text-xs font-semibold text-[#FFC46B]"))
 		} else {
-			kit::status(
-				running,
-				if paused {
-					"Paused"
-				} else if running {
-					"On"
-				} else {
-					"Off"
-				},
-			)
+			kit::status(running, status)
 		})
 		.children(
 			(!needs_permission).then(|| theme::icon(Icon::Forward, "w-3.5 h-3.5 text-[#9A93D0]")),
@@ -778,7 +811,7 @@ pub(super) fn pause_row(state: &State, paused: bool, prefix: &str) -> Element {
 				View()
 					.class("flex-1 gap-0.5")
 					.child(Text("Recording is paused").class(ROW_TITLE))
-					.child(Text("Nothing is captured until you resume.").class(MUTED)),
+					.child(Text("Nothing is captured while paused.").class(MUTED)),
 			)
 			.child(resume_button(state, PRIMARY, format!("{prefix}resume")));
 	}
@@ -810,6 +843,7 @@ mod tests {
 	use quant_model::Command;
 	use quant_model::Link;
 	use quant_model::Moment;
+	use quant_model::OwnerView;
 	use quant_model::Settings;
 	use quant_model::Snapshot;
 	use quant_model::SourceRow;
@@ -871,6 +905,24 @@ mod tests {
 				playable: true,
 			}],
 			..Snapshot::default()
+		}
+	}
+
+	/// A ready snapshot with the vault open, so capture controls act instead
+	/// of opening the unlock prompt.
+	fn unlocked() -> Snapshot {
+		Snapshot {
+			owner: Some(OwnerView {
+				until: "15:42".into(),
+				pending: Vec::new(),
+				grants: Vec::new(),
+				audit: Vec::new(),
+				chain_ok: None,
+				devices: Vec::new(),
+				passphrase_session: false,
+				questions: Vec::new(),
+			}),
+			..ready()
 		}
 	}
 
@@ -940,30 +992,51 @@ mod tests {
 	}
 
 	#[test]
-	fn unavailable_capture_disables_saving_without_false_live_states() {
+	fn paused_or_off_disables_now_but_clips_saves_recorded_audio() {
 		let mut paused = ready();
 		paused.paused = true;
 		let (mut tester, _, sent) = harness(paused, 900.0, 1200.0);
 		assert_keys_disabled(&tester, "paused");
-		tester.tap(&Finder::test_id("tab-Clips")).unwrap();
 		tester
 			.get_by_text("Capture is paused. Resume to keep recording.")
 			.unwrap();
-		assert_keys_disabled(&tester, "clips paused");
-		assert!(sent.lock().unwrap().is_empty());
+		tester.tap(&Finder::test_id("tab-Clips")).unwrap();
+		tester
+			.get_by_text("Only audio already recorded can be saved.")
+			.unwrap();
+		for (minutes, ..) in CLIPS {
+			let key = tester.get_by_test_id(&format!("save-{minutes}")).unwrap();
+			assert_eq!(key.props.enabled, Some(true), "clips paused save-{minutes}");
+			tester
+				.tap(&Finder::test_id(format!("save-{minutes}")))
+				.unwrap();
+		}
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[
+				Command::Save { minutes: 1 },
+				Command::Save { minutes: 5 },
+				Command::Save { minutes: 15 },
+				Command::Save { minutes: 60 },
+			]
+		);
 
 		let mut off = ready();
 		off.sources[0].running = false;
 		off.sources[0].detail = Some("Rewind is paused in Capture.".into());
 		let (mut tester, _, sent) = harness(off, 900.0, 1200.0);
 		tester.get_by_test_id("save-blocked").unwrap();
+		tester.get_by_text("Rewind is inactive").unwrap();
 		assert_keys_disabled(&tester, "off");
 		tester.tap(&Finder::test_id("tab-Clips")).unwrap();
-		// The same words show on Now's source tile, so only Clips can name
-		// them.
-		tester.get_by_text("Rewind is paused in Capture.").unwrap();
-		assert_keys_disabled(&tester, "clips off");
-		assert!(sent.lock().unwrap().is_empty());
+		tester
+			.get_by_text("Only audio already recorded can be saved.")
+			.unwrap();
+		tester.tap(&Finder::test_id("save-5")).unwrap();
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[Command::Save { minutes: 5 }]
+		);
 
 		let mut unreachable = ready();
 		unreachable.link = Link::Unreachable {
@@ -973,6 +1046,7 @@ mod tests {
 		assert!(tester.query_by_test_id("save-5").unwrap().is_none());
 		tester.tap(&Finder::test_id("tab-Clips")).unwrap();
 		assert_keys_disabled(&tester, "clips unreachable");
+		assert!(tester.tap(&Finder::test_id("save-5")).is_err());
 		assert!(sent.lock().unwrap().is_empty());
 
 		// Missing Rewind must not claim Live, but saving still reaches the
@@ -993,7 +1067,7 @@ mod tests {
 
 	#[test]
 	fn pause_resume_and_source_actions_send_commands() {
-		let (mut tester, state, sent) = harness(ready(), 860.0, 900.0);
+		let (mut tester, state, sent) = harness(unlocked(), 860.0, 900.0);
 		for id in ["pause-15", "pause-60", "pause-off"] {
 			tester.tap(&Finder::test_id(id)).unwrap();
 		}
@@ -1018,7 +1092,7 @@ mod tests {
 		tester.tap(&Finder::test_id("source-open-rewind")).unwrap();
 		assert_eq!(state.tab.get(), Tab::Capture);
 
-		let mut paused = ready();
+		let mut paused = unlocked();
 		paused.paused = true;
 		let (mut tester, state, sent) = harness(paused, 860.0, 900.0);
 		tester.tap(&Finder::test_id("resume")).unwrap();
@@ -1031,6 +1105,43 @@ mod tests {
 		assert_eq!(
 			sent.lock().unwrap().as_slice(),
 			[Command::Resume, Command::Resume]
+		);
+	}
+
+	#[test]
+	fn a_locked_pause_or_resume_opens_unlock_and_sends_nothing() {
+		let (mut tester, state, sent) = harness(ready(), 860.0, 900.0);
+		for id in ["pause-15", "pause-60", "pause-off"] {
+			tester.tap(&Finder::test_id(id)).unwrap();
+			tester.get_by_text("Quant is locked").unwrap();
+			assert!(state.unlocking.get(), "{id} opens the unlock prompt");
+			assert!(sent.lock().unwrap().is_empty(), "{id} sends nothing");
+			// Cancelling the prompt must not leave a command waiting for a
+			// later unlock.
+			tester.tap(&Finder::test_id("unlock-cancel")).unwrap();
+			assert!(!state.unlocking.get(), "{id} prompt cancels");
+			assert!(
+				tester.query_by_text("Quant is locked").unwrap().is_none(),
+				"{id} prompt closes"
+			);
+			assert!(
+				sent.lock().unwrap().is_empty(),
+				"{id} stays silent after cancel"
+			);
+		}
+
+		let mut paused = ready();
+		paused.paused = true;
+		let (mut tester, state, sent) = harness(paused, 860.0, 900.0);
+		tester.tap(&Finder::test_id("resume")).unwrap();
+		tester.get_by_text("Quant is locked").unwrap();
+		assert!(state.unlocking.get(), "resume opens the unlock prompt");
+		assert!(sent.lock().unwrap().is_empty(), "resume sends nothing");
+		tester.tap(&Finder::test_id("unlock-cancel")).unwrap();
+		assert!(!state.unlocking.get(), "resume prompt cancels");
+		assert!(
+			sent.lock().unwrap().is_empty(),
+			"resume stays silent after cancel"
 		);
 	}
 

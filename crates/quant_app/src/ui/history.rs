@@ -149,7 +149,7 @@ fn unlocked_view(state: &State) -> Element {
 	let panel = state.history;
 	let (top, spans, list) = (state.clone(), state.clone(), state.clone());
 	View()
-		.class("gap-5")
+		.class("gap-5 max-md:gap-3")
 		.child(kit::page(
 			"History",
 			"Everything Quant captured, kept only on this computer. Find any moment, or delete it \
@@ -157,7 +157,7 @@ fn unlocked_view(state: &State) -> Element {
 			None,
 		))
 		.child(search(state))
-		.child(View().class(CARD).child(For(
+		.child(View().class(format!("{CARD} max-md:p-4")).child(For(
 			move || vec![panel.with(Top::of)],
 			Clone::clone,
 			move |part| controls(&top, &part),
@@ -178,7 +178,7 @@ fn unlocked_view(state: &State) -> Element {
 /// reply rebuilds, so typing keeps its focus.
 fn search(state: &State) -> Element {
 	let state = state.clone();
-	let typed = state.history.get_untracked().query.search;
+	let typed = state.history.with(|panel| panel.query.search.clone());
 	let input = TextInput()
 		.class("flex-1 h-11 bg-transparent border-0 text-sm text-[#F4F1FF]")
 		.value(typed)
@@ -346,7 +346,7 @@ fn controls(state: &State, top: &Top) -> Element {
 			)
 		}));
 	View()
-		.class("gap-4")
+		.class("gap-4 max-md:gap-3")
 		.child(day)
 		.children(
 			(top.hours.iter().any(|count| *count > 0) || query.hour.is_some())
@@ -357,7 +357,7 @@ fn controls(state: &State, top: &Top) -> Element {
 
 /// One bar per hour of the day: pressing one narrows the list to that hour,
 /// and pressing the chosen one shows the whole day again. The chosen hour
-/// keeps its outline and tint even when it holds nothing, so the selection
+/// keeps its outline and tint even when it holds nothing, so the shown hour
 /// never rests on a bar's height or its colour alone.
 fn hours(state: &State, query: &HistoryQuery, counts: &[u32]) -> Element {
 	let busiest = counts.iter().copied().max().unwrap_or(1).max(1);
@@ -375,7 +375,7 @@ fn hours(state: &State, query: &HistoryQuery, counts: &[u32]) -> Element {
 				.child(
 					View()
 						.class("flex-row items-end gap-[3px]")
-						.role(Role::TabList)
+						.role(Role::Group)
 						.aria_label("Captures by hour")
 						.children(bars),
 				)
@@ -384,7 +384,7 @@ fn hours(state: &State, query: &HistoryQuery, counts: &[u32]) -> Element {
 		.child(labels)
 }
 
-/// An hour's bar: its height is the count, and its frame, fill and selected
+/// An hour's bar: its height is the count, and its frame, fill and pressed
 /// state say whether it is the hour being shown.
 fn hour_bar(
 	state: &State,
@@ -398,8 +398,7 @@ fn hour_bar(
 	let state = state.clone();
 	let query = query.clone();
 	Pressable(format!("{hour:02}:00, {}", items(u64::from(count))))
-		.role(Role::Tab)
-		.aria_selected(selected)
+		.aria_pressed(selected)
 		.class(if selected {
 			"flex-1 items-center justify-end rounded-[3px] border border-[#FF7A59] bg-[#221E4F]"
 		} else {
@@ -443,16 +442,14 @@ fn bar_height(count: u32, busiest: u32) -> f32 {
 	height.max(4.0)
 }
 
-/// Quick deletes, and the selected hour's banner.
+/// The selected hour's banner, or the day's quick deletes. A chosen hour
+/// replaces the recent-delete card; its banner still offers the way back to
+/// the whole day, and each row keeps its own delete button.
 fn spans_view(state: &State, query: &HistoryQuery, confirm: Option<&Pending>) -> Element {
-	View()
-		.class("gap-3")
-		.children(
-			query
-				.hour
-				.map(|hour| hour_banner(state, query, confirm, hour)),
-		)
-		.child(forget_recent(state, confirm))
+	query.hour.map_or_else(
+		|| forget_recent(state, confirm),
+		|hour| hour_banner(state, query, confirm, hour),
+	)
 }
 
 /// Quick deletes for the moments people most often regret.
@@ -600,7 +597,7 @@ fn rows(state: &State, panel: &HistoryPanel) -> Element {
 		return kit::empty(Icon::Clock, "Nothing here", &empty(&view.query))
 			.test_id("history-empty");
 	}
-	let mut list = View().class("gap-5");
+	let mut list = View().class("gap-5 max-md:gap-3");
 	let mut group: Option<(u8, Element)> = None;
 	for row in &view.rows {
 		let asked = matches!(&panel.confirm, Some(Pending::Row(id)) if row.ids.first() == Some(id));
@@ -836,6 +833,7 @@ mod tests {
 	use std::sync::Mutex;
 
 	use leptoskit::native::NativeKind;
+	use leptoskit::native::Tristate;
 	use leptoskit_testing::Finder;
 	use leptoskit_testing::Queries;
 	use leptoskit_testing::WidgetTester;
@@ -884,26 +882,31 @@ mod tests {
 	}
 
 	#[test]
-	fn hour_bars_are_labelled_controls_that_say_which_hour_is_shown() {
+	fn hour_bars_are_labelled_toggles_that_say_which_hour_is_shown() {
 		let (state, sent) = state();
 		let (shown, log) = (state.clone(), Arc::clone(&sent));
 		let query = HistoryQuery::default();
 		let counts = afternoon();
 		let mut tester =
 			WidgetTester::new(move || hours(&shown, &query, &counts), 520.0, 240.0).unwrap();
-		// The strip is one named set, and every bar is a real control, not a
-		// view that happens to answer clicks.
-		tester
-			.get_by_role(Role::TabList, "Captures by hour")
-			.unwrap();
+		// The strip is one named group of toggle buttons, not a tab list.
+		tester.get_by_role(Role::Group, "Captures by hour").unwrap();
 		let busy = tester.get_by_test_id("history-hour-13").unwrap();
 		assert_eq!(busy.kind, NativeKind::Pressable);
 		assert_eq!(
 			busy.props.accessibility_label.as_deref(),
 			Some("13:00, 4 items")
 		);
-		assert_eq!(busy.props.aria().role, Some(Role::Tab));
-		assert_eq!(busy.props.aria().selected, Some(false));
+		assert_eq!(
+			busy.props.aria().role,
+			None,
+			"the bar is a plain button, not a tab"
+		);
+		assert_eq!(
+			busy.props.aria().effective_role(busy.kind),
+			Some(Role::Button)
+		);
+		assert_eq!(busy.props.aria().pressed, Some(Tristate::False));
 		let quiet = tester.get_by_test_id("history-hour-2").unwrap();
 		assert_eq!(quiet.kind, NativeKind::Pressable);
 		assert_eq!(
@@ -922,6 +925,33 @@ mod tests {
 	}
 
 	#[test]
+	fn pressing_the_shown_hour_shows_the_whole_day_again() {
+		let (state, sent) = state();
+		let (shown, log) = (state.clone(), Arc::clone(&sent));
+		let query = HistoryQuery {
+			hour: Some(13),
+			..HistoryQuery::default()
+		};
+		let counts = afternoon();
+		let mut tester =
+			WidgetTester::new(move || hours(&shown, &query, &counts), 520.0, 240.0).unwrap();
+		let chosen = tester.get_by_test_id("history-hour-13").unwrap();
+		assert_eq!(chosen.props.aria().pressed, Some(Tristate::True));
+		let other = tester.get_by_test_id("history-hour-14").unwrap();
+		assert_eq!(other.props.aria().pressed, Some(Tristate::False));
+
+		tester.tap(&Finder::test_id("history-hour-13")).unwrap();
+		assert_eq!(
+			log.lock().unwrap().as_slice(),
+			[Command::History(HistoryQuery {
+				hour: None,
+				..HistoryQuery::default()
+			})],
+			"pressing the shown hour clears the filter"
+		);
+	}
+
+	#[test]
 	fn the_shown_hour_stays_on_screen_when_it_holds_nothing() {
 		let (narrowed, _) = state();
 		let query = HistoryQuery {
@@ -933,7 +963,7 @@ mod tests {
 		assert!(top.hours.iter().all(|count| *count == 0));
 		let tester = controls_tester(&narrowed, &top, 312.0);
 		let chosen = tester.get_by_test_id("history-hour-3").unwrap();
-		assert_eq!(chosen.props.aria().selected, Some(true));
+		assert_eq!(chosen.props.aria().pressed, Some(Tristate::True));
 		assert!(
 			chosen.frame.height > 0.0,
 			"the chosen hour keeps an outlined column even with an empty bar"
@@ -986,6 +1016,83 @@ mod tests {
 				);
 			}
 		}
+	}
+
+	#[test]
+	fn a_chosen_hour_replaces_the_quick_deletes_with_its_banner() {
+		let (state, sent) = state();
+		let (shown, day) = (state.clone(), HistoryQuery::default());
+		let tester =
+			WidgetTester::new(move || spans_view(&shown, &day, None), 312.0, 320.0).unwrap();
+		assert!(
+			tester
+				.query_by_test_id("history-whole-day")
+				.unwrap()
+				.is_none(),
+			"a whole day has no hour banner"
+		);
+		tester.get_by_test_id("forget-recent-15").unwrap();
+
+		// The chosen hour owns the space: its banner, and nothing else.
+		let (shown, chosen) = (
+			state.clone(),
+			HistoryQuery {
+				hour: Some(13),
+				..HistoryQuery::default()
+			},
+		);
+		let mut narrow =
+			WidgetTester::new(move || spans_view(&shown, &chosen, None), 312.0, 320.0).unwrap();
+		assert!(
+			narrow
+				.query_by_test_id("forget-recent-15")
+				.unwrap()
+				.is_none(),
+			"the recent-delete card stays out of the way while an hour is shown"
+		);
+		narrow.get_by_test_id("history-whole-day").unwrap();
+		narrow.get_by_test_id("history-delete-hour").unwrap();
+		narrow.tap(&Finder::test_id("history-whole-day")).unwrap();
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[Command::History(HistoryQuery {
+				hour: None,
+				..HistoryQuery::default()
+			})],
+			"Whole day goes back to the day without losing the hour's place"
+		);
+
+		// A delete asked for while the hour is shown still asks, and the
+		// recent span still asks on the whole day.
+		let pending = Pending::Span(Span::Day {
+			day: 0,
+			hour: Some(13),
+		});
+		let (shown, chosen) = (state.clone(), pending.clone());
+		let asking = WidgetTester::new(
+			move || {
+				spans_view(
+					&shown,
+					&HistoryQuery {
+						hour: Some(13),
+						..HistoryQuery::default()
+					},
+					Some(&chosen),
+				)
+			},
+			312.0,
+			320.0,
+		)
+		.unwrap();
+		asking.get_by_test_id("history-hour-confirm").unwrap();
+		let recent = Pending::Span(Span::Recent { minutes: 15 });
+		let asking = WidgetTester::new(
+			move || spans_view(&state, &HistoryQuery::default(), Some(&recent)),
+			312.0,
+			320.0,
+		)
+		.unwrap();
+		asking.get_by_test_id("history-recent-confirm").unwrap();
 	}
 
 	#[test]

@@ -590,10 +590,14 @@ const ADD_BUTTON: &str = "h-[42px] px-4 rounded-lg border border-[#756BC2] bg-[#
                           text-[#F4F1FF] text-[13px] font-medium hover:bg-[#2A2466] \
                           active:bg-[#2A2466]";
 
-/// Exclude an app by its id. Built once per add, so typing keeps its focus
-/// while replies redraw the cards above.
+/// Exclude an app by its id. The field keeps its native view across the
+/// redraws above, so typing keeps its focus while replies arrive.
 fn add_app(state: &State) -> Element {
 	let (typing, adding, submitting) = (state.clone(), state.clone(), state.clone());
+	// The native field shows the committed value, so the field binds the
+	// draft: a reply that redraws the cards keeps what was typed, and
+	// clearing the draft empties the field on screen.
+	let typed = state.capture.with(|panel| panel.typed.clone());
 	View()
 		.class(CARD)
 		.child(
@@ -615,6 +619,7 @@ fn add_app(state: &State) -> Element {
 								.placeholder(APP_HINT)
 								.accessibility_label("App to exclude")
 								.test_id("capture-add-app")
+								.value(typed)
 								.on_change(move |text: &str| {
 									let mut panel = typing.capture.get_untracked();
 									text.clone_into(&mut panel.typed);
@@ -685,6 +690,39 @@ mod tests {
 		(state, sent)
 	}
 
+	/// The text the app field shows, which is the value a backend sends with
+	/// the next Submit after the person typed.
+	fn shown(tester: &WidgetTester) -> String {
+		tester
+			.get_by_test_id("capture-add-app")
+			.unwrap()
+			.props
+			.value
+			.clone()
+			.unwrap_or_default()
+	}
+
+	/// Sends the submit event a backend sends when Enter is pressed, carrying
+	/// what the field shows, then renders the result.
+	fn press_enter(tester: &mut WidgetTester) {
+		let value = shown(tester);
+		let mut pending = tester.surface().root().into_iter().collect::<Vec<_>>();
+		let field = loop {
+			let id = pending.pop().expect("the submitted field");
+			if tester.surface().props(id).test_id() == Some("capture-add-app") {
+				break id;
+			}
+			pending.extend(tester.surface().children(id).iter().rev().copied());
+		};
+		assert_eq!(
+			tester
+				.surface()
+				.dispatch_event(field, &NativeEvent::Submit { value }),
+			EventOutcome::Handled,
+		);
+		tester.pump();
+	}
+
 	#[test]
 	fn time_steps_say_which_end_and_which_way_they_move() {
 		let (state, _) = state();
@@ -725,12 +763,31 @@ mod tests {
 	#[test]
 	fn excluding_an_app_sends_once_and_never_an_empty_id() {
 		let (state, sent) = state();
-		state.capture.set(CapturePanel {
-			typed: "  org.gnome.TextEditor  ".into(),
-			..CapturePanel::default()
-		});
-		let (shown, keeper) = (state.clone(), Arc::clone(&sent));
-		let mut tester = WidgetTester::new(move || add_app(&shown), 640.0, 260.0).unwrap();
+		let (view, keeper) = (state.clone(), Arc::clone(&sent));
+		let mut tester = WidgetTester::new(move || add_app(&view), 640.0, 260.0).unwrap();
+		// An empty field never sends, from the button or from Enter.
+		tester.tap(&Finder::test_id("capture-add-app-go")).unwrap();
+		press_enter(&mut tester);
+		assert!(keeper.lock().unwrap().is_empty());
+
+		tester
+			.enter_text(
+				&Finder::test_id("capture-add-app"),
+				"  org.gnome.TextEditor  ",
+			)
+			.unwrap();
+		assert_eq!(
+			shown(&tester),
+			"  org.gnome.TextEditor  ",
+			"the field commits the draft so a redraw restores it"
+		);
+		// A reply that redraws the settings keeps the draft on screen.
+		let mut panel = state.capture.get_untracked();
+		panel.busy = true;
+		state.capture.set(panel);
+		tester.pump();
+		assert_eq!(shown(&tester), "  org.gnome.TextEditor  ");
+
 		tester.tap(&Finder::test_id("capture-add-app-go")).unwrap();
 		assert_eq!(
 			keeper.lock().unwrap().as_slice(),
@@ -740,8 +797,26 @@ mod tests {
 		);
 		assert_eq!(state.capture.get_untracked().typed, "");
 		assert_eq!(state.capture.get_untracked().added, 1);
-		// The same path with nothing typed sends nothing.
-		tester.tap(&Finder::test_id("capture-add-app-go")).unwrap();
-		assert_eq!(keeper.lock().unwrap().len(), 1, "an empty field is safe");
+		assert_eq!(shown(&tester), "", "the submitted field is visibly empty");
+
+		// The same path with Return, then a second Enter with nothing shown.
+		tester
+			.enter_text(&Finder::test_id("capture-add-app"), "com.apple.Notes")
+			.unwrap();
+		press_enter(&mut tester);
+		assert_eq!(
+			keeper.lock().unwrap().as_slice(),
+			[
+				Command::ChangeCapture(CaptureChange::Exclude {
+					app: "org.gnome.TextEditor".into()
+				}),
+				Command::ChangeCapture(CaptureChange::Exclude {
+					app: "com.apple.Notes".into()
+				}),
+			]
+		);
+		assert_eq!(shown(&tester), "");
+		press_enter(&mut tester);
+		assert_eq!(keeper.lock().unwrap().len(), 2, "an empty field is safe");
 	}
 }
