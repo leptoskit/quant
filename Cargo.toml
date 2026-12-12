@@ -61,8 +61,6 @@ relay_db = { path = "crates/relay_db" }
 leptoskit_axum = { version = "=0.5.0" }
 leptoskit_db = { version = "=0.5.0" }
 landing_shared = { path = "crates/landing_shared" }
-# Test harnesses own a reactive Owner; Leptoskit does not re-export it.
-reactive_graph = "0.3.0-rc1"
 leptoskit_router = { version = "=0.5.0", default-features = false }
 # `#[server]` expands to absolute `::leptoskit_rpc` paths, so the backend
 # names it directly instead of relying on `leptoskit`'s re-export.

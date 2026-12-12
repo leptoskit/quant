@@ -55,13 +55,12 @@ web = [
 	"leptoskit/web",
 	"dep:gloo-net",
 	"dep:jiff",
-	"dep:leptos",
 	"dep:serde",
 	"dep:wasm-bindgen",
 	"dep:web-sys",
 	"dep:zeroize",
 ]
-csr = ["web", "leptos/csr"]
+csr = ["web", "leptoskit/csr"]
 
 [dependencies]
 leptoskit = { workspace = true }
@@ -75,7 +74,6 @@ leptoskit_watch = { workspace = true }
 base64 = { workspace = true, optional = true }
 gloo-net = { version = "0.7", default-features = false, features = ["http", "json"], optional = true }
 jiff = { workspace = true, features = ["js"], optional = true }
-leptos = { version = "0.9.0-rc0", default-features = false, optional = true }
 leptoskit_bridge = { workspace = true, optional = true }
 leptoskit_plugin_app_usage = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_background = { workspace = true, features = ["guest"], optional = true }
@@ -94,12 +92,11 @@ leptoskit_watch = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 # Match the CLI's embedded wasm-bindgen.
 wasm-bindgen = { version = "=0.2.129", optional = true }
-web-sys = { version = "0.3", optional = true }
+web-sys = { version = "0.3", features = ["Document", "Element", "HtmlInputElement", "Window"], optional = true }
 zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
 leptoskit_testing = { workspace = true }
-reactive_graph = { workspace = true }
 
 [build-dependencies]
 leptoskit_build = { workspace = true }

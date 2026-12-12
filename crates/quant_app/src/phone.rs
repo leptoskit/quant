@@ -2511,10 +2511,6 @@ mod tests {
 	use super::*;
 
 	fn harness(snapshot: Snapshot) -> (WidgetTester, State, Arc<Mutex<Vec<Action>>>) {
-		// See the desktop window's harness: signals need a reactive owner.
-		let owner = reactive_graph::owner::Owner::new();
-		owner.set();
-		std::mem::forget(owner);
 		let done = Arc::new(Mutex::new(Vec::new()));
 		let log = Arc::clone(&done);
 		let state = State::new(Arc::new(move |action| log.lock().unwrap().push(action)));
@@ -2909,9 +2905,6 @@ mod tests {
 	}
 
 	fn phone_viewport(snapshot: Snapshot) -> (WidgetTester, State, Arc<Mutex<Vec<Action>>>) {
-		let owner = reactive_graph::owner::Owner::new();
-		owner.set();
-		std::mem::forget(owner);
 		let done = Arc::new(Mutex::new(Vec::new()));
 		let log = Arc::clone(&done);
 		let state = State::new(Arc::new(move |action| log.lock().unwrap().push(action)));

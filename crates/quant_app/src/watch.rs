@@ -372,9 +372,6 @@ mod tests {
 
 	#[test]
 	fn watch_screen_shows_vitals_and_dispatches_actions() {
-		let owner = reactive_graph::owner::Owner::new();
-		owner.set();
-		std::mem::forget(owner);
 		let log: Arc<Mutex<Vec<Action>>> = Arc::new(Mutex::new(Vec::new()));
 		let captured = Arc::clone(&log);
 		let state = State::new(Arc::new(move |action| {
