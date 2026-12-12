@@ -178,6 +178,13 @@ class ManifestEditing(unittest.TestCase):
 
 
 class StagedFiles(unittest.TestCase):
+    LOCKFILE = b"""version = 4
+
+[[package]]
+name = "quant"
+version = "0.1.0"
+"""
+
     def project(self) -> Path:
         root = Path(tempfile.mkdtemp())
         (root / "Cargo.toml").write_text(MANIFEST)
@@ -186,6 +193,48 @@ class StagedFiles(unittest.TestCase):
             (root / directory / "Dockerfile").write_text(DOCKERFILE)
         (root / "Dockerfile").write_text(DOCKERFILE)
         return root
+
+    def run_update(
+        self, root: Path, index: Index, cargo: str, *extra: str
+    ) -> subprocess.CompletedProcess[str]:
+        """Run the updater with a stub cargo instead of resolving for real."""
+        binary = Path(tempfile.mkdtemp()) / "cargo"
+        binary.write_text(cargo)
+        binary.chmod(0o755)
+        environment = {**os.environ, "PATH": f"{binary.parent}{os.pathsep}{os.environ['PATH']}"}
+        return subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS / "update-leptoskit.py"),
+                "--root",
+                str(root),
+                "--index",
+                str(index.directory),
+                *extra,
+            ],
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+
+    def stub_cargo(self, fail: str) -> str:
+        """A cargo that resolves and rewrites the lock, then fails on `fail`."""
+        return (
+            "#!/bin/sh\n"
+            'if [ "$1" = update ]; then\n'
+            "  printf 'rewritten by cargo\\n' > Cargo.lock\n"
+            "  exit 0\n"
+            "fi\n"
+            f'if [ "$1" = {fail} ]; then\n'
+            "  exit 1\n"
+            "fi\n"
+            "exit 0\n"
+        )
+
+    def assert_pinned_files_restored(self, root: Path) -> None:
+        for path in leptoskit_sdk.PINNED_FILES:
+            expected = MANIFEST if path == "Cargo.toml" else DOCKERFILE
+            self.assertEqual((root / path).read_text(), expected, path)
 
     def test_bump_touches_exactly_the_pinned_files(self):
         root = self.project()
@@ -236,6 +285,37 @@ class StagedFiles(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual((root / "Cargo.toml").read_text(), MANIFEST)
         self.assertEqual((root / "Dockerfile").read_text(), DOCKERFILE)
+
+    def test_a_failed_metadata_restores_the_lockfile_cargo_rewrote(self):
+        """Cargo writes the lock before a later check can fail, so it is a managed input."""
+        root = self.project()
+        lockfile = root / "Cargo.lock"
+        lockfile.write_bytes(self.LOCKFILE)
+        index = Index(**complete("0.5.0", "0.5.1"))
+        result = self.run_update(root, index, self.stub_cargo("metadata"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("rolled back", result.stderr)
+        self.assertEqual(lockfile.read_bytes(), self.LOCKFILE)
+        self.assert_pinned_files_restored(root)
+
+    def test_a_failed_compile_restores_the_lockfile_cargo_rewrote(self):
+        root = self.project()
+        lockfile = root / "Cargo.lock"
+        lockfile.write_bytes(self.LOCKFILE)
+        index = Index(**complete("0.5.0", "0.5.1"))
+        result = self.run_update(root, index, self.stub_cargo("check"))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(lockfile.read_bytes(), self.LOCKFILE)
+        self.assert_pinned_files_restored(root)
+
+    def test_a_lockfile_cargo_created_is_removed_again(self):
+        root = self.project()
+        self.assertFalse((root / "Cargo.lock").exists())
+        index = Index(**complete("0.5.0", "0.5.1"))
+        result = self.run_update(root, index, self.stub_cargo("metadata"))
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((root / "Cargo.lock").exists())
+        self.assert_pinned_files_restored(root)
 
     def test_an_already_current_checkout_is_a_no_op(self):
         root = self.project()

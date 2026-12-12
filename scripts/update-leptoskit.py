@@ -7,8 +7,9 @@ no-op. `--version` names one release explicitly, which is how a human moves to
 a new compatibility line. `--index` reads a fixture directory instead of the
 crates.io sparse index; `--root` points at another checkout.
 
-Nothing is fetched from Git, and a run that cannot resolve the registry
-restores the files it touched: a half-migrated checkout is never left behind.
+Nothing is fetched from Git. A run that cannot resolve the release restores
+every managed file it touched, lockfile included, so a half-migrated checkout
+is never left behind.
 """
 
 import argparse
@@ -89,6 +90,21 @@ def restore(writes: dict[Path, tuple[str, str]]) -> None:
         path.write_text(contents)
 
 
+def read_lockfile(root: Path) -> bytes | None:
+    """The lockfile's exact bytes, or `None` when this checkout has none yet."""
+    path = root / "Cargo.lock"
+    return path.read_bytes() if path.is_file() else None
+
+
+def restore_lockfile(root: Path, contents: bytes | None) -> None:
+    """Put the lockfile back byte for byte, or remove the one Cargo created."""
+    path = root / "Cargo.lock"
+    if contents is None:
+        path.unlink(missing_ok=True)
+    else:
+        path.write_bytes(contents)
+
+
 def resolve(root: Path, check: bool) -> None:
     """Resolve the single lockfile, then compile what `check` asks for."""
     subprocess.run(["cargo", "update", "--workspace"], cwd=root, check=True)
@@ -151,11 +167,16 @@ def main() -> None:
             print(f"  {path.relative_to(root)}: {changed} line(s)", flush=True)
         return
     write(writes)
+    lockfile = read_lockfile(root)
     try:
         resolve(root, check=not arguments.no_check)
     except subprocess.CalledProcessError:
         restore(writes)
-        print("Cargo could not resolve the release; the pin was rolled back.", file=sys.stderr)
+        restore_lockfile(root, lockfile)
+        print(
+            "Cargo could not resolve the release; the pin and the lockfile were rolled back.",
+            file=sys.stderr,
+        )
         raise SystemExit(1) from None
     print(
         "Updated the application's single lockfile. Native host generation uses the matching CLI.",
