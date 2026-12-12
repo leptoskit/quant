@@ -8,7 +8,10 @@
 use leptoskit::native::reactive::For;
 use leptoskit::prelude::Button;
 use leptoskit::prelude::Element;
+use leptoskit::prelude::EventOutcome;
 use leptoskit::prelude::GetUntracked;
+use leptoskit::prelude::NativeEvent;
+use leptoskit::prelude::NativeEventSlot;
 use leptoskit::prelude::RwSignal;
 use leptoskit::prelude::Set;
 use leptoskit::prelude::Text;
@@ -31,7 +34,6 @@ use super::kit::META;
 use super::kit::MUTED;
 use super::kit::PROBLEM;
 use super::kit::ROW_TITLE;
-use super::kit::SECONDARY;
 use super::kit::SEGMENTS;
 use super::kit::Tone;
 use super::locked;
@@ -408,15 +410,15 @@ fn screenshots(state: &State, settings: &CaptureSettings) -> Element {
 
 /// From and until, an hour at a time, and weekdays only.
 fn hours_picker(state: &State, hours: ScreenHours) -> Element {
-	let step = |label: &'static str, test: String, next: ScreenHours| {
+	let step = |glyph: &'static str, name: &'static str, test: &'static str, next: ScreenHours| {
 		let state = state.clone();
-		Button(label)
+		Button(glyph)
 			.class(
-				"w-9 h-9 items-center justify-center rounded-lg border border-[#8E86D8] \
+				"w-9 h-9 items-center justify-center rounded-lg border border-[#756BC2] \
 				 bg-[#1E1A4A] text-base font-semibold text-[#F4F1FF] hover:bg-[#2A2466] \
 				 active:bg-[#2A2466]",
 			)
-			.accessibility_label(test.replace('-', " "))
+			.accessibility_label(name)
 			.test_id(test)
 			.on_press(move || {
 				change(&state, CaptureChange::ScreenHours { hours: Some(next) });
@@ -443,7 +445,8 @@ fn hours_picker(state: &State, hours: ScreenHours) -> Element {
 			"From",
 			step(
 				"−",
-				"capture-from-earlier".to_owned(),
+				"Start hour earlier",
+				"capture-from-earlier",
 				ScreenHours {
 					from: earlier(hours.from),
 					..hours
@@ -452,7 +455,8 @@ fn hours_picker(state: &State, hours: ScreenHours) -> Element {
 			hours.from,
 			step(
 				"+",
-				"capture-from-later".to_owned(),
+				"Start hour later",
+				"capture-from-later",
 				ScreenHours {
 					from: later(hours.from),
 					..hours
@@ -463,7 +467,8 @@ fn hours_picker(state: &State, hours: ScreenHours) -> Element {
 			"Until",
 			step(
 				"−",
-				"capture-to-earlier".to_owned(),
+				"End hour earlier",
+				"capture-to-earlier",
 				ScreenHours {
 					to: to(earlier(hours.to % 24)),
 					..hours
@@ -472,7 +477,8 @@ fn hours_picker(state: &State, hours: ScreenHours) -> Element {
 			hours.to % 24,
 			step(
 				"+",
-				"capture-to-later".to_owned(),
+				"End hour later",
+				"capture-to-later",
 				ScreenHours {
 					to: to(later(hours.to % 24)),
 					..hours
@@ -576,10 +582,18 @@ fn excluded_row(state: &State, app: &AppChoice, first: bool) -> Element {
 		))
 }
 
+/// The field and its button are one 42 pt row, so they line up exactly.
+const ADD_FIELD: &str =
+	"flex-1 flex-row items-center px-3 h-[42px] rounded-lg border border-[#756BC2] bg-[#0E0C24]";
+/// The action beside the field, at the same height and edge weight.
+const ADD_BUTTON: &str = "h-[42px] px-4 rounded-lg border border-[#756BC2] bg-[#1E1A4A] \
+                          text-[#F4F1FF] text-[13px] font-medium hover:bg-[#2A2466] \
+                          active:bg-[#2A2466]";
+
 /// Exclude an app by its id. Built once per add, so typing keeps its focus
 /// while replies redraw the cards above.
 fn add_app(state: &State) -> Element {
-	let (typing, adding) = (state.clone(), state.clone());
+	let (typing, adding, submitting) = (state.clone(), state.clone(), state.clone());
 	View()
 		.class(CARD)
 		.child(
@@ -592,36 +606,52 @@ fn add_app(state: &State) -> Element {
 			View()
 				.class("flex-row items-center gap-2")
 				.child(
-					View().class(kit::FIELD_GROW).child(
-						TextInput()
-							.class(kit::INPUT)
-							.placeholder(APP_HINT)
-							.accessibility_label("App to exclude")
-							.test_id("capture-add-app")
-							.on_change(move |text: &str| {
-								let mut panel = typing.capture.get_untracked();
-								text.clone_into(&mut panel.typed);
-								typing.capture.set(panel);
-							}),
-					),
+					View()
+						.class(ADD_FIELD)
+						.test_id("capture-add-app-field")
+						.child(
+							TextInput()
+								.class(kit::INPUT)
+								.placeholder(APP_HINT)
+								.accessibility_label("App to exclude")
+								.test_id("capture-add-app")
+								.on_change(move |text: &str| {
+									let mut panel = typing.capture.get_untracked();
+									text.clone_into(&mut panel.typed);
+									typing.capture.set(panel);
+								})
+								.on(NativeEventSlot::Submit, move |event| {
+									if let NativeEvent::Submit { value } = event {
+										exclude(&submitting, value);
+									}
+									EventOutcome::Handled
+								}),
+						),
 				)
 				.child(
 					Button("Exclude")
-						.class(SECONDARY.replace("min-h-[32px]", "min-h-[42px]"))
+						.class(ADD_BUTTON)
 						.test_id("capture-add-app-go")
 						.on_press(move || {
-							let mut panel = adding.capture.get_untracked();
-							let app = panel.typed.trim().to_owned();
-							if app.is_empty() {
-								return;
-							}
-							panel.typed.clear();
-							panel.added += 1;
-							adding.capture.set(panel);
-							change(&adding, CaptureChange::Exclude { app });
+							let typed = adding.capture.get_untracked().typed;
+							exclude(&adding, &typed);
 						}),
 				),
 		)
+}
+
+/// Exclude what was typed, once: the button and the field's Return key both
+/// come here, and an empty field sends nothing.
+fn exclude(state: &State, typed: &str) {
+	let app = typed.trim().to_owned();
+	if app.is_empty() {
+		return;
+	}
+	let mut panel = state.capture.get_untracked();
+	panel.typed.clear();
+	panel.added += 1;
+	state.capture.set(panel);
+	change(state, CaptureChange::Exclude { app });
 }
 
 /// An example app id, in this platform's own form.
@@ -631,3 +661,87 @@ const APP_HINT: &str = "App id, like org.gnome.TextEditor";
 const APP_HINT: &str = "App name, like notepad.exe";
 #[cfg(not(any(feature = "linux", feature = "windows")))]
 const APP_HINT: &str = "Bundle id, like com.apple.Notes";
+
+#[cfg(test)]
+mod tests {
+	use std::sync::Arc;
+	use std::sync::Mutex;
+
+	use leptoskit_testing::Finder;
+	use leptoskit_testing::Queries;
+	use leptoskit_testing::WidgetTester;
+
+	use super::*;
+
+	/// The window's state, with the reactive owner its signals need, and the
+	/// commands it sends.
+	fn state() -> (State, Arc<Mutex<Vec<Command>>>) {
+		let owner = reactive_graph::owner::Owner::new();
+		owner.set();
+		std::mem::forget(owner);
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let log = Arc::clone(&sent);
+		let state = State::new(Arc::new(move |command| log.lock().unwrap().push(command)));
+		(state, sent)
+	}
+
+	#[test]
+	fn time_steps_say_which_end_and_which_way_they_move() {
+		let (state, _) = state();
+		let tester = WidgetTester::new(
+			move || hours_picker(&state, ScreenHours::default()),
+			520.0,
+			260.0,
+		)
+		.unwrap();
+		for (id, label) in [
+			("capture-from-earlier", "Start hour earlier"),
+			("capture-from-later", "Start hour later"),
+			("capture-to-earlier", "End hour earlier"),
+			("capture-to-later", "End hour later"),
+		] {
+			let step = tester.get_by_test_id(id).unwrap();
+			assert_eq!(
+				step.props.accessibility_label.as_deref(),
+				Some(label),
+				"{id} is named for what it does, not for its test id"
+			);
+		}
+	}
+
+	#[test]
+	fn the_app_field_and_its_button_line_up() {
+		let (state, _) = state();
+		let tester = WidgetTester::new(move || add_app(&state), 640.0, 260.0).unwrap();
+		let field = tester.get_by_test_id("capture-add-app-field").unwrap();
+		let button = tester.get_by_test_id("capture-add-app-go").unwrap();
+		assert!(
+			(field.frame.height - button.frame.height).abs() < 0.01,
+			"the field and its button share one height"
+		);
+		assert!((field.frame.height - 42.0).abs() < 0.01);
+	}
+
+	#[test]
+	fn excluding_an_app_sends_once_and_never_an_empty_id() {
+		let (state, sent) = state();
+		state.capture.set(CapturePanel {
+			typed: "  org.gnome.TextEditor  ".into(),
+			..CapturePanel::default()
+		});
+		let (shown, keeper) = (state.clone(), Arc::clone(&sent));
+		let mut tester = WidgetTester::new(move || add_app(&shown), 640.0, 260.0).unwrap();
+		tester.tap(&Finder::test_id("capture-add-app-go")).unwrap();
+		assert_eq!(
+			keeper.lock().unwrap().as_slice(),
+			[Command::ChangeCapture(CaptureChange::Exclude {
+				app: "org.gnome.TextEditor".into()
+			})]
+		);
+		assert_eq!(state.capture.get_untracked().typed, "");
+		assert_eq!(state.capture.get_untracked().added, 1);
+		// The same path with nothing typed sends nothing.
+		tester.tap(&Finder::test_id("capture-add-app-go")).unwrap();
+		assert_eq!(keeper.lock().unwrap().len(), 1, "an empty field is safe");
+	}
+}

@@ -201,7 +201,7 @@ fn search(state: &State) -> Element {
 		});
 	View()
 		.class(
-			"flex-row items-center gap-2 pl-3.5 pr-3 rounded-xl border border-[#8E86D8] \
+			"flex-row items-center gap-2 pl-3.5 pr-3 rounded-xl border border-[#756BC2] \
 			 bg-[#0B0A1F]",
 		)
 		.child(theme::icon(
@@ -251,7 +251,7 @@ fn day_name(day: u32) -> String {
 fn day_step(icon: Icon, label: &str, enabled: bool, test: &str) -> Element {
 	Pressable(label.to_owned())
 		.class(if enabled {
-			"w-8 h-8 items-center justify-center rounded-lg border border-[#8E86D8] bg-[#1E1A4A] \
+			"w-8 h-8 items-center justify-center rounded-lg border border-[#756BC2] bg-[#1E1A4A] \
 			 hover:bg-[#2A2466] active:bg-[#2A2466]"
 		} else {
 			"w-8 h-8 items-center justify-center rounded-lg border border-[#3A3380] opacity-40"
@@ -321,7 +321,11 @@ fn controls(state: &State, top: &Top) -> Element {
 			.class(META)
 			.test_id("history-total"),
 		);
+	// The shared segmented frame wraps, so every filter stays inside the
+	// card at the window's narrowest width.
 	let filters = View()
+		.role(Role::RadioGroup)
+		.aria_label("Filter what History shows")
 		.class(SEGMENTS_FULL)
 		.children(HistoryFilter::ALL.into_iter().map(|filter| {
 			let state = state.clone();
@@ -345,49 +349,19 @@ fn controls(state: &State, top: &Top) -> Element {
 		.class("gap-4")
 		.child(day)
 		.children(
-			top.hours
-				.iter()
-				.any(|count| *count > 0)
+			(top.hours.iter().any(|count| *count > 0) || query.hour.is_some())
 				.then(|| hours(state, query, &top.hours)),
 		)
 		.child(filters)
 }
 
-/// One bar per hour; tapping one narrows the list to that hour.
+/// One bar per hour of the day: pressing one narrows the list to that hour,
+/// and pressing the chosen one shows the whole day again. The chosen hour
+/// keeps its outline and tint even when it holds nothing, so the selection
+/// never rests on a bar's height or its colour alone.
 fn hours(state: &State, query: &HistoryQuery, counts: &[u32]) -> Element {
 	let busiest = counts.iter().copied().max().unwrap_or(1).max(1);
-	let bars = (0..24u8).map(|hour| {
-		let count = counts.get(usize::from(hour)).copied().unwrap_or(0);
-		let height = bar_height(count, busiest);
-		let selected = query.hour == Some(hour);
-		let state = state.clone();
-		let query = query.clone();
-		View()
-			.class("flex-1 items-center justify-end")
-			.with_style(|style| style.height = Dimension::Points(BAR))
-			.accessibility_label(format!("{hour:02}:00, {}", items(u64::from(count))))
-			.test_id(format!("history-hour-{hour}"))
-			.on_press(move || {
-				load(
-					&state,
-					HistoryQuery {
-						hour: (!selected).then_some(hour),
-						..query.clone()
-					},
-				);
-			})
-			.child(
-				View()
-					.class(if selected {
-						"w-full rounded-sm bg-[#FFFFFF]"
-					} else if count == 0 {
-						"w-full"
-					} else {
-						"w-full rounded-sm bg-[#8B7CFF]"
-					})
-					.with_style(move |style| style.height = Dimension::Points(height)),
-			)
-	});
+	let bars = (0..24u8).map(|hour| hour_bar(state, query, counts, hour, busiest));
 	let labels = View().class("flex-row justify-between").children(
 		["00:00", "06:00", "12:00", "18:00", "24:00"]
 			.into_iter()
@@ -398,10 +372,63 @@ fn hours(state: &State, query: &HistoryQuery, counts: &[u32]) -> Element {
 		.child(
 			View()
 				.class("gap-0")
-				.child(View().class("flex-row items-end gap-[3px]").children(bars))
+				.child(
+					View()
+						.class("flex-row items-end gap-[3px]")
+						.role(Role::TabList)
+						.aria_label("Captures by hour")
+						.children(bars),
+				)
 				.child(View().class("h-px bg-[#6E6AA8]")),
 		)
 		.child(labels)
+}
+
+/// An hour's bar: its height is the count, and its frame, fill and selected
+/// state say whether it is the hour being shown.
+fn hour_bar(
+	state: &State,
+	query: &HistoryQuery,
+	counts: &[u32],
+	hour: u8,
+	busiest: u32,
+) -> Element {
+	let count = counts.get(usize::from(hour)).copied().unwrap_or(0);
+	let selected = query.hour == Some(hour);
+	let state = state.clone();
+	let query = query.clone();
+	Pressable(format!("{hour:02}:00, {}", items(u64::from(count))))
+		.role(Role::Tab)
+		.aria_selected(selected)
+		.class(if selected {
+			"flex-1 items-center justify-end rounded-[3px] border border-[#FF7A59] bg-[#221E4F]"
+		} else {
+			"flex-1 items-center justify-end rounded-[3px]"
+		})
+		.with_style(|style| style.height = Dimension::Points(BAR))
+		.test_id(format!("history-hour-{hour}"))
+		.on_press(move || {
+			load(
+				&state,
+				HistoryQuery {
+					hour: (!selected).then_some(hour),
+					..query.clone()
+				},
+			);
+		})
+		.child(
+			View()
+				.class(if selected {
+					"w-full rounded-sm bg-[#FF7A59]"
+				} else if count == 0 {
+					"w-full"
+				} else {
+					"w-full rounded-sm bg-[#8B7CFF]"
+				})
+				.with_style(move |style| {
+					style.height = Dimension::Points(bar_height(count, busiest));
+				}),
+		)
 }
 
 /// A bar's height: a square-root scale keeps a quiet hour visible next to a
@@ -533,9 +560,8 @@ fn confirm_span(state: &State, span: Span, id: &str) -> Element {
 	let (yes, no) = (state.clone(), state.clone());
 	View()
 		.class("gap-3 p-4 rounded-xl border border-[#7A2E45] bg-[#2A1220]")
-		.role(Role::AlertDialog)
 		.test_id(format!("{id}-question"))
-		.child(Text(question).class(ROW_TITLE))
+		.child(Text(question).class(ROW_TITLE).role(Role::Alert))
 		.child(
 			Text(
 				"Recordings, transcripts, screenshots and readings from then go for good, along \
@@ -545,18 +571,18 @@ fn confirm_span(state: &State, span: Span, id: &str) -> Element {
 		)
 		.child(
 			View()
-				.class("flex-row gap-2")
-				.child(
-					Button("Delete for good")
-						.class(DANGER)
-						.test_id(format!("{id}-confirm"))
-						.on_press(move || forget(&yes, Command::ForgetSpan(span))),
-				)
+				.class("flex-row flex-wrap justify-end gap-2")
 				.child(
 					Button("Keep")
 						.class(SECONDARY)
 						.test_id(format!("{id}-keep"))
 						.on_press(move || cancel(&no)),
+				)
+				.child(
+					Button("Delete for good")
+						.class(DANGER)
+						.test_id(format!("{id}-confirm"))
+						.on_press(move || forget(&yes, Command::ForgetSpan(span))),
 				),
 		)
 }
@@ -654,7 +680,7 @@ fn row_card(state: &State, row: &HistoryRow, asked: bool, first: bool) -> Elemen
 				Pressable(format!("Play {}", row.title))
 					.class(
 						"flex-row items-center gap-1.5 min-h-[32px] px-3 rounded-lg border \
-						 border-[#8E86D8] bg-[#1E1A4A] hover:bg-[#2A2466] active:bg-[#2A2466]",
+						 border-[#756BC2] bg-[#1E1A4A] hover:bg-[#2A2466] active:bg-[#2A2466]",
 					)
 					.test_id(format!("history-play-{id_first}"))
 					.on_press(move || state.send(Command::Play { id: clip.clone() }))
@@ -695,19 +721,29 @@ fn row_card(state: &State, row: &HistoryRow, asked: bool, first: bool) -> Elemen
 		};
 		body = body.child(
 			View()
-				.class("flex-row flex-wrap items-center gap-2 pt-2")
-				.child(Text(what).class("pr-2 text-[13px] font-semibold text-[#FF8FA3]"))
+				.class("gap-2 pt-2")
 				.child(
-					Button("Delete")
-						.class(DANGER)
-						.test_id(format!("forget-confirm-{id_first}"))
-						.on_press(move || forget(&yes, Command::Forget { ids: ids.clone() })),
+					Text(what)
+						.class("text-[13px] font-semibold text-[#FF8FA3]")
+						.role(Role::Alert),
 				)
 				.child(
-					Button("Keep")
-						.class(SECONDARY)
-						.test_id(format!("forget-keep-{id_first}"))
-						.on_press(move || cancel(&no)),
+					View()
+						.class("flex-row flex-wrap justify-end gap-2")
+						.child(
+							Button("Keep")
+								.class(SECONDARY)
+								.test_id(format!("forget-keep-{id_first}"))
+								.on_press(move || cancel(&no)),
+						)
+						.child(
+							Button("Delete")
+								.class(DANGER)
+								.test_id(format!("forget-confirm-{id_first}"))
+								.on_press(move || {
+									forget(&yes, Command::Forget { ids: ids.clone() });
+								}),
+						),
 				),
 		);
 	}
@@ -796,7 +832,218 @@ fn thousands(n: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+	use std::sync::Arc;
+	use std::sync::Mutex;
+
+	use leptoskit::native::NativeKind;
+	use leptoskit_testing::Finder;
+	use leptoskit_testing::Queries;
+	use leptoskit_testing::WidgetTester;
+
 	use super::*;
+
+	/// The window's state, with the reactive owner its signals need, and the
+	/// commands it sends.
+	fn state() -> (State, Arc<Mutex<Vec<Command>>>) {
+		let owner = reactive_graph::owner::Owner::new();
+		owner.set();
+		std::mem::forget(owner);
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let log = Arc::clone(&sent);
+		let state = State::new(Arc::new(move |command| log.lock().unwrap().push(command)));
+		(state, sent)
+	}
+
+	/// A day where only the afternoon holds anything.
+	fn afternoon() -> [u32; 24] {
+		let mut counts = [0; 24];
+		counts[13] = 4;
+		counts[14] = 2;
+		counts
+	}
+
+	fn captured(query: HistoryQuery, hours: Vec<u32>) -> HistoryPanel {
+		HistoryPanel {
+			view: Some(HistoryView {
+				query: query.clone(),
+				day_label: "Today".into(),
+				rows: Vec::new(),
+				hours,
+				truncated: false,
+				total: 6,
+			}),
+			query,
+			..HistoryPanel::default()
+		}
+	}
+
+	/// The controls as they lay out at `width`, driven by `state`.
+	fn controls_tester(state: &State, part: &Top, width: f32) -> WidgetTester {
+		let (shown, part) = (state.clone(), part.clone());
+		WidgetTester::new(move || controls(&shown, &part), width, 900.0).unwrap()
+	}
+
+	#[test]
+	fn hour_bars_are_labelled_controls_that_say_which_hour_is_shown() {
+		let (state, sent) = state();
+		let (shown, log) = (state.clone(), Arc::clone(&sent));
+		let query = HistoryQuery::default();
+		let counts = afternoon();
+		let mut tester =
+			WidgetTester::new(move || hours(&shown, &query, &counts), 520.0, 240.0).unwrap();
+		// The strip is one named set, and every bar is a real control, not a
+		// view that happens to answer clicks.
+		tester
+			.get_by_role(Role::TabList, "Captures by hour")
+			.unwrap();
+		let busy = tester.get_by_test_id("history-hour-13").unwrap();
+		assert_eq!(busy.kind, NativeKind::Pressable);
+		assert_eq!(
+			busy.props.accessibility_label.as_deref(),
+			Some("13:00, 4 items")
+		);
+		assert_eq!(busy.props.aria().role, Some(Role::Tab));
+		assert_eq!(busy.props.aria().selected, Some(false));
+		let quiet = tester.get_by_test_id("history-hour-2").unwrap();
+		assert_eq!(quiet.kind, NativeKind::Pressable);
+		assert_eq!(
+			quiet.props.accessibility_label.as_deref(),
+			Some("02:00, No items")
+		);
+
+		tester.tap(&Finder::test_id("history-hour-13")).unwrap();
+		assert_eq!(
+			log.lock().unwrap().as_slice(),
+			[Command::History(HistoryQuery {
+				hour: Some(13),
+				..HistoryQuery::default()
+			})]
+		);
+	}
+
+	#[test]
+	fn the_shown_hour_stays_on_screen_when_it_holds_nothing() {
+		let (narrowed, _) = state();
+		let query = HistoryQuery {
+			hour: Some(3),
+			..HistoryQuery::default()
+		};
+		narrowed.history.set(captured(query.clone(), vec![0; 24]));
+		let top = Top::of(&narrowed.history.get_untracked());
+		assert!(top.hours.iter().all(|count| *count == 0));
+		let tester = controls_tester(&narrowed, &top, 312.0);
+		let chosen = tester.get_by_test_id("history-hour-3").unwrap();
+		assert_eq!(chosen.props.aria().selected, Some(true));
+		assert!(
+			chosen.frame.height > 0.0,
+			"the chosen hour keeps an outlined column even with an empty bar"
+		);
+
+		// A quiet day nobody has narrowed keeps the strip out of the way.
+		let (quiet, _) = state();
+		quiet
+			.history
+			.set(captured(HistoryQuery::default(), vec![0; 24]));
+		let top = Top::of(&quiet.history.get_untracked());
+		let tester = controls_tester(&quiet, &top, 312.0);
+		assert!(
+			tester.query_by_test_id("history-hour-3").unwrap().is_none(),
+			"an untouched empty day has no chart"
+		);
+	}
+
+	#[test]
+	fn the_chart_and_filters_fit_a_narrow_window() {
+		let (state, _) = state();
+		let query = HistoryQuery::default();
+		let top = Top {
+			query: query.clone(),
+			label: "Today".into(),
+			total: Some(6),
+			loading: false,
+			hours: afternoon().to_vec(),
+		};
+		// 312 points is the card at a 420 point window; 512 at 620.
+		for width in [312.0_f32, 512.0] {
+			let tester = controls_tester(&state, &top, width);
+			let last = tester.get_by_test_id("history-hour-23").unwrap();
+			assert!(
+				last.frame.x + last.frame.width <= width + 0.5,
+				"every hour bar stays inside the card"
+			);
+			assert!(
+				last.frame.width > 2.0,
+				"every hour keeps a bar worth pressing"
+			);
+			for filter in HistoryFilter::ALL {
+				let label = filter.label();
+				let widget = tester
+					.get_by_test_id(&format!("history-filter-{label}"))
+					.unwrap();
+				assert!(
+					widget.frame.x + widget.frame.width <= width + 0.5,
+					"{label} wraps instead of leaving the card"
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn a_span_confirmation_keeps_before_it_deletes() {
+		let (state, sent) = state();
+		let keeper = state.clone();
+		let mut tester = WidgetTester::new(
+			move || confirm_span(&keeper, Span::Recent { minutes: 15 }, "history-recent"),
+			520.0,
+			320.0,
+		)
+		.unwrap();
+		let question = tester.get_by_test_id("history-recent-question").unwrap();
+		assert_eq!(
+			question.props.aria().role,
+			None,
+			"the box does not claim a dialog around its buttons"
+		);
+		tester
+			.get_by_role(
+				Role::Alert,
+				"Delete everything from the last 15 minutes, on every device?",
+			)
+			.unwrap();
+		let keep = tester.get_by_test_id("history-recent-keep").unwrap();
+		let delete = tester.get_by_test_id("history-recent-confirm").unwrap();
+		assert!(
+			keep.frame.x < delete.frame.x,
+			"Keep sits to the left of Delete"
+		);
+		tester.tap(&Finder::test_id("history-recent-keep")).unwrap();
+		assert!(sent.lock().unwrap().is_empty(), "Keep deletes nothing");
+	}
+
+	#[test]
+	fn a_row_confirmation_keeps_before_it_deletes() {
+		let (state, _) = state();
+		let row = HistoryRow {
+			ids: vec!["rec-1".into()],
+			kind: HistoryKind::Call,
+			title: "Call on Zoom".into(),
+			time: "14:05".into(),
+			duration: None,
+			text: None,
+			source: None,
+			hour: 14,
+			play: None,
+			badge: None,
+		};
+		let tester =
+			WidgetTester::new(move || row_card(&state, &row, true, true), 700.0, 320.0).unwrap();
+		let keep = tester.get_by_test_id("forget-keep-rec-1").unwrap();
+		let delete = tester.get_by_test_id("forget-confirm-rec-1").unwrap();
+		assert!(
+			keep.frame.x < delete.frame.x,
+			"Keep sits to the left of Delete"
+		);
+	}
 
 	#[test]
 	fn counts_read_naturally() {

@@ -3,11 +3,12 @@
 //! Quant is always night. Every colour here was measured against the window
 //! (`#0E0C24`), the sidebar (`#0B0A1F`) and a card (`#17143A`): text is at
 //! least 4.5:1, and the edge of anything you can press is at least 3:1, so
-//! the window reads the same on GTK, AppKit and Win32 without leaning on
+//! the window reads the same on GTK, `AppKit` and Win32 without leaning on
 //! each toolkit's own switch or checkbox.
 
 use leptoskit::native::Role;
 use leptoskit::prelude::Element;
+use leptoskit::prelude::Heading;
 use leptoskit::prelude::Pressable;
 use leptoskit::prelude::Text;
 use leptoskit::prelude::View;
@@ -18,7 +19,8 @@ use crate::theme::Icon;
 // Text, loudest to quietest.
 
 /// A page's title.
-pub(super) const PAGE_TITLE: &str = "text-[22px] leading-[28px] font-bold text-[#F4F1FF]";
+pub(super) const PAGE_TITLE: &str =
+	"text-[22px] leading-[28px] font-bold tracking-tight text-[#F4F1FF]";
 /// A card's title.
 pub(super) const CARD_TITLE: &str = "text-[15px] leading-6 font-semibold text-[#F4F1FF]";
 /// A row's name.
@@ -30,7 +32,7 @@ pub(super) const MUTED: &str = "text-[13px] leading-5 text-[#B4AEE0]";
 /// A time, a count, an id: the smallest text, still 6:1 on a card.
 pub(super) const META: &str = "text-xs leading-4 text-[#9A93D0]";
 /// The small heading over a group of settings or rows.
-pub(super) const EYEBROW: &str = "text-xs leading-4 font-semibold tracking-wider text-[#9A93D0]";
+pub(super) const EYEBROW: &str = "text-xs leading-4 font-semibold tracking-wider text-[#A7A0DA]";
 /// A label inside a card, over a group of controls.
 pub(super) const LABEL: &str = "text-[13px] leading-5 font-semibold text-[#CFCBF2]";
 /// Why something failed.
@@ -41,7 +43,7 @@ pub(super) const PROBLEM: &str = "text-sm leading-[22px] text-[#FF8FA3]";
 /// A card on the window.
 pub(super) const CARD: &str = "gap-4 p-5 rounded-2xl border border-[#2A2560] bg-[#17143A]";
 /// The one raised card on a page.
-pub(super) const HERO: &str = "gap-4 p-5 rounded-2xl border border-[#3A3380] bg-[#1E1A4A]";
+pub(super) const HERO: &str = "gap-4 p-5 rounded-2xl border border-[#3E3785] bg-[#1D1947]";
 /// A card that holds a list: rows draw their own padding and dividers.
 pub(super) const LIST: &str = "rounded-2xl border border-[#2A2560] bg-[#17143A]";
 /// One row of a [`LIST`], below the first.
@@ -49,54 +51,59 @@ pub(super) const LIST_ROW: &str = "flex-row items-start gap-3 px-5 py-4 border-t
 /// The first row of a [`LIST`].
 pub(super) const LIST_FIRST: &str = "flex-row items-start gap-3 px-5 py-4";
 /// A field's frame. The field inside stays transparent so every toolkit
-/// draws the same rounded box.
+/// draws the same rounded box, at the same 36 pt height as the main buttons.
 pub(super) const FIELD: &str =
-	"flex-row items-center px-3 rounded-lg border border-[#8E86D8] bg-[#0E0C24]";
+	"flex-row items-center h-9 px-3 rounded-lg border border-[#756BC2] bg-[#0E0C24]";
 /// A field's frame that fills the rest of its row.
 pub(super) const FIELD_GROW: &str =
-	"flex-1 flex-row items-center px-3 rounded-lg border border-[#8E86D8] bg-[#0E0C24]";
+	"flex-1 min-w-0 flex-row items-center h-9 px-3 rounded-lg border border-[#756BC2] bg-[#0E0C24]";
 /// A text field inside [`FIELD`].
-pub(super) const INPUT: &str = "flex-1 h-10 bg-transparent border-0 text-sm text-[#F4F1FF]";
+pub(super) const INPUT: &str =
+	"flex-1 min-h-8 h-full bg-transparent border-0 text-sm text-[#F4F1FF]";
 
 /// The frame around a one-of-many choice: its [`option`]s sit inside it as
 /// segments, the way a native segmented control draws.
 pub(super) const SEGMENTS_FULL: &str =
-	"flex-row gap-1 p-1 rounded-xl border border-[#8E86D8] bg-[#0E0C24]";
+	"flex-row flex-wrap gap-1 p-1 rounded-xl border border-[#756BC2] bg-[#0E0C24]";
 /// The frame of a one-of-many choice that sizes to its options.
-pub(super) const SEGMENTS: &str =
-	"flex-row flex-wrap self-start gap-1 p-1 rounded-xl border border-[#8E86D8] bg-[#0E0C24]";
+pub(super) const SEGMENTS: &str = "flex-row flex-wrap self-start max-w-full gap-1 p-1 rounded-xl \
+                                   border border-[#756BC2] bg-[#0E0C24]";
 
-// Buttons, all 32 pt tall. White on the accent is 6.1:1.
+// Buttons: 36 pt for card actions (aligned with fields), 32 pt for row actions.
+// White on the accent is 6.1:1.
 
 /// The one main action in a card.
-pub(super) const PRIMARY: &str = "min-h-[32px] px-4 py-1.5 rounded-lg bg-[#5B4BD6] text-white \
+pub(super) const PRIMARY: &str = "min-h-[36px] px-4 py-1.5 rounded-lg bg-[#5B4BD6] text-white \
                                   text-[13px] font-semibold hover:bg-[#6656E0] active:bg-[#4A3BB8]";
-/// An ordinary action, with an edge you can see.
-pub(super) const SECONDARY: &str = "min-h-[32px] px-4 py-1.5 rounded-lg border border-[#8E86D8] \
+/// An ordinary action, with a calm edge that stays above 3:1.
+pub(super) const SECONDARY: &str = "min-h-[36px] px-4 py-1.5 rounded-lg border border-[#756BC2] \
                                     bg-[#1E1A4A] text-[#F4F1FF] text-[13px] font-medium \
-                                    hover:bg-[#2A2466] active:bg-[#2A2466]";
+                                    hover:bg-[#252059] hover:border-[#9D90FF] active:bg-[#2C266B] \
+                                    active:border-[#9D90FF]";
 /// The main action while it can't be taken yet: the same button, faded.
-pub(super) const PRIMARY_OFF: &str = "min-h-[32px] px-4 py-1.5 rounded-lg bg-[#5B4BD6] text-white \
+pub(super) const PRIMARY_OFF: &str = "min-h-[36px] px-4 py-1.5 rounded-lg bg-[#5B4BD6] text-white \
                                       text-[13px] font-semibold opacity-40";
 /// A link-weight action at the end of a heading, flush with the card edge.
 pub(super) const LINK: &str = "min-h-[32px] px-0 py-1.5 bg-transparent text-[#B7AEFF] text-[13px] \
-                               font-medium hover:text-white";
+                               font-medium hover:text-white active:text-[#CFCBF2]";
 /// A text-weight action that stays out of the way.
-pub(super) const QUIET: &str = "min-h-[32px] px-3 py-1.5 rounded-lg bg-transparent text-[#B7AEFF] \
-                                text-[13px] font-medium hover:bg-[#221E4F] active:bg-[#221E4F]";
+pub(super) const QUIET: &str = "min-h-[36px] px-3 py-1.5 rounded-lg bg-transparent text-[#B7AEFF] \
+                                text-[13px] font-medium hover:bg-[#252059] active:bg-[#2C266B]";
 /// A row's own action, such as Play or Rename: small, outlined, the same on
 /// every page.
-pub(super) const ROW_ACTION: &str = "min-h-[32px] px-3 py-1.5 rounded-lg border border-[#8E86D8] \
+pub(super) const ROW_ACTION: &str = "min-h-[32px] px-3 py-1.5 rounded-lg border border-[#756BC2] \
                                      bg-[#1E1A4A] text-[#F4F1FF] text-[13px] font-medium \
-                                     hover:bg-[#2A2466] active:bg-[#2A2466]";
+                                     hover:bg-[#252059] hover:border-[#9D90FF] \
+                                     active:bg-[#2C266B] active:border-[#9D90FF]";
 /// The first step of deleting or taking something back: red text on an
 /// outline, so it never reads as an ordinary action. The step that confirms
 /// it is filled red.
 pub(super) const QUIET_DANGER: &str = "min-h-[32px] px-3 py-1.5 rounded-lg border \
-                                       border-[#C2647F] bg-transparent text-[#FF8FA3] text-[13px] \
-                                       font-medium hover:bg-[#3D1626] active:bg-[#3D1626]";
+                                       border-[#B85C76] bg-transparent text-[#FF8FA3] text-[13px] \
+                                       font-medium hover:bg-[#3D1626] hover:border-[#E07A96] \
+                                       active:bg-[#4F1D32] active:border-[#E07A96]";
 /// The action that deletes or stops something for good. White is 5.4:1.
-pub(super) const DANGER: &str = "min-h-[32px] px-4 py-1.5 rounded-lg bg-[#C42F52] text-white \
+pub(super) const DANGER: &str = "min-h-[36px] px-4 py-1.5 rounded-lg bg-[#C42F52] text-white \
                                  text-[13px] font-semibold hover:bg-[#D2385C] active:bg-[#A82545]";
 
 /// How a [`badge`] reads.
@@ -136,7 +143,7 @@ pub(super) fn page(title: &str, subtitle: impl Into<String>, action: Option<Elem
 			View()
 				.class("flex-1 gap-1")
 				.child(
-					Text(title.to_owned())
+					Heading(1, title.to_owned())
 						.class(PAGE_TITLE)
 						.test_id("page-title"),
 				)
@@ -170,10 +177,11 @@ pub(super) fn toggle(
 		.aria_checked(on)
 		.class(if on {
 			"flex-row items-center justify-end w-12 h-7 px-[3px] rounded-full border \
-			 border-[#8E86D8] bg-[#5B4BD6] hover:bg-[#6656E0]"
+			 border-[#9D90FF] bg-[#5B4BD6] hover:bg-[#6656E0] active:bg-[#4A3BB8]"
 		} else {
 			"flex-row items-center justify-start w-12 h-7 px-[3px] rounded-full border \
-			 border-[#8E86D8] bg-[#1E1A4A] hover:bg-[#2A2466]"
+			 border-[#756BC2] bg-[#1E1A4A] hover:bg-[#252059] hover:border-[#9D90FF] \
+			 active:bg-[#2C266B]"
 		})
 		.test_id(test.into())
 		.on_press(move || act(!on))
@@ -192,10 +200,10 @@ pub(super) fn check(
 	act: impl Fn(bool) + Send + Sync + 'static,
 ) -> Element {
 	let mut boxed = View().class(if on {
-		"w-[18px] h-[18px] items-center justify-center rounded-[5px] border border-[#8E86D8] \
+		"w-[18px] h-[18px] items-center justify-center rounded-[5px] border border-[#9D90FF] \
 		 bg-[#5B4BD6]"
 	} else {
-		"w-[18px] h-[18px] items-center justify-center rounded-[5px] border border-[#8E86D8] \
+		"w-[18px] h-[18px] items-center justify-center rounded-[5px] border border-[#756BC2] \
 		 bg-[#0E0C24]"
 	});
 	if on {
@@ -204,7 +212,7 @@ pub(super) fn check(
 	Pressable(label.to_owned())
 		.role(Role::Checkbox)
 		.aria_checked(on)
-		.class("flex-row items-center gap-3 py-2 rounded-md")
+		.class("flex-row items-center gap-3 py-2 rounded-md hover:bg-[#221E4F] active:bg-[#2C266B]")
 		.test_id(test.into())
 		.on_press(move || act(!on))
 		.child(boxed)
@@ -245,11 +253,14 @@ fn segment(
 		.role(Role::Radio)
 		.aria_checked(chosen)
 		.class(if chosen {
-			format!("{grow} flex-row items-center min-h-[28px] px-3 rounded-lg bg-[#5B4BD6]")
+			format!(
+				"{grow} flex-row items-center min-h-[28px] px-3 rounded-lg bg-[#5B4BD6] \
+				 hover:bg-[#6656E0] active:bg-[#4A3BB8]"
+			)
 		} else {
 			format!(
 				"{grow} flex-row items-center min-h-[28px] px-3 rounded-lg bg-transparent \
-				 hover:bg-[#2A2466]"
+				 hover:bg-[#252059] active:bg-[#2C266B]"
 			)
 		})
 		.test_id(test.into())
@@ -273,11 +284,11 @@ pub(super) fn icon_action(
 ) -> Element {
 	Pressable(label)
 		.class(if danger {
-			"w-8 h-8 items-center justify-center rounded-lg border border-[#C2647F] bg-transparent \
-			 hover:bg-[#3D1626] active:bg-[#3D1626]"
+			"w-8 h-8 items-center justify-center rounded-lg border border-[#B85C76] bg-transparent \
+			 hover:bg-[#3D1626] hover:border-[#E07A96] active:bg-[#4F1D32] active:border-[#E07A96]"
 		} else {
-			"w-8 h-8 items-center justify-center rounded-lg border border-[#8E86D8] bg-[#1E1A4A] \
-			 hover:bg-[#2A2466] active:bg-[#2A2466]"
+			"w-8 h-8 items-center justify-center rounded-lg border border-[#756BC2] bg-[#1E1A4A] \
+			 hover:bg-[#252059] hover:border-[#9D90FF] active:bg-[#2C266B] active:border-[#9D90FF]"
 		})
 		.test_id(test.into())
 		.on_press(act)
@@ -316,7 +327,7 @@ pub(super) fn section(icon: Option<Icon>, title: &str, action: Option<Element>) 
 	View()
 		.class("flex-row items-center gap-2 min-h-[28px]")
 		.children(icon.map(|icon| theme::icon(icon, "w-4 h-4 text-[#B7AEFF]")))
-		.child(Text(title.to_owned()).class(format!("flex-1 {EYEBROW}")))
+		.child(Heading(2, title.to_owned()).class(format!("flex-1 {EYEBROW}")))
 		.children(action)
 }
 
@@ -350,7 +361,7 @@ pub(super) fn status(on: bool, word: &str) -> Element {
 		.child(View().class(if on {
 			"w-2 h-2 rounded-full bg-[#5BE0B3]"
 		} else {
-			"w-2 h-2 rounded-full border border-[#8E86D8]"
+			"w-2 h-2 rounded-full border border-[#756BC2]"
 		}))
 		.child(Text(word.to_owned()).class(if on {
 			"text-xs font-medium text-[#5BE0B3]"
