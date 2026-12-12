@@ -25,6 +25,7 @@ quant_core = { workspace = true }
 rustix = { version = "1.1.6", features = ["fs", "process"] }
 serde = { workspace = true }
 tokio = { workspace = true }
+wasmparser = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
@@ -37,6 +38,7 @@ quant_daemon = { workspace = true }
 quant_store = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
+wasm-encoder = { version = "0.263", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

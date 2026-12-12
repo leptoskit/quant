@@ -138,6 +138,9 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v7", "serde"] }
+# The gateway reads import module names and nothing else, so it leaves out
+# validation, component-model, SIMD and serde support.
+wasmparser = { version = "0.263", default-features = false, features = ["std"] }
 webpki-roots = "0.26"
 whisper-rs = "0.16"
 # Windows: app focus and idle time from Win32, and the registry for the
