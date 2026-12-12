@@ -72,33 +72,35 @@ pub fn Mark(
 			)
 		})
 		.collect::<Vec<_>>();
-	view! {
-		<View class="relative">
-			<Sketch
-				width=size
-				height=size
-				seed=seed
-				pen=RoughPen::UNIFORM
-				shapes=vec![Shape::polygon(half)]
-				fill_style=FillStyle::Solid
-				fill=palette.violet
-				stroke=palette.skribble.ink()
-				theme=palette.skribble
-			/>
-			<Sketch
-				class="absolute top-0 left-0"
-				width=size
-				height=size
-				seed=seed + 7
-				pen=RoughPen::UNIFORM
-				shapes=bars
-				fill_style=FillStyle::Solid
-				fill=palette.coral
-				stroke=palette.skribble.ink()
-				theme=palette.skribble
-			/>
-		</View>
-	}
+	View()
+		.class("relative")
+		.child(
+			Sketch::builder()
+				.width(size)
+				.height(size)
+				.seed(seed)
+				.pen(RoughPen::UNIFORM)
+				.shapes(vec![Shape::polygon(half)])
+				.fill_style(FillStyle::Solid)
+				.fill(palette.violet)
+				.stroke(palette.skribble.ink())
+				.theme(palette.skribble)
+				.build(),
+		)
+		.child(
+			Sketch::builder()
+				.class("absolute top-0 left-0")
+				.width(size)
+				.height(size)
+				.seed(seed + 7)
+				.pen(RoughPen::UNIFORM)
+				.shapes(bars)
+				.fill_style(FillStyle::Solid)
+				.fill(palette.coral)
+				.stroke(palette.skribble.ink())
+				.theme(palette.skribble)
+				.build(),
+		)
 }
 
 /// The lockup: the mark and the wordmark, side by side.
@@ -112,10 +114,9 @@ pub fn Lockup(
 	#[prop(into)]
 	id: String,
 ) -> Element {
-	view! {
-		<View id=id.clone() class="flex-row items-center gap-2">
-			<Mark size=size seed=seed />
-			<Text id=format!("{id}-word")>"quant"</Text>
-		</View>
-	}
+	View()
+		.id(id.clone())
+		.class("flex-row items-center gap-2")
+		.child(Mark(size, seed))
+		.child(Text("quant").id(format!("{id}-word")))
 }

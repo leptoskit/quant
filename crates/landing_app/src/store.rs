@@ -1,4 +1,4 @@
-//! The landing page's state, in a Leptos store.
+//! The landing page's state, in a Leptoskit store.
 //!
 //! [`Store::current`] hands any screen a cheap clone of the same handle.
 //! Each field has its own signal. The app also reads the appearance so the
@@ -6,9 +6,12 @@
 
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 use leptoskit::prelude::Get;
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+use leptoskit::prelude::GetUntracked;
 use leptoskit::prelude::Set;
 use leptoskit::prelude::Update;
 use leptoskit::prelude::With;
+use leptoskit::prelude::WithUntracked;
 use leptoskit::store::ArcField;
 use leptoskit::store::ArcStore;
 
@@ -29,7 +32,8 @@ pub enum Appearance {
 pub const FAQ_COUNT: usize = 5;
 
 /// Everything the screens show beyond their static copy.
-#[derive(Clone, Debug, PartialEq, reactive_stores::Store)]
+#[derive(Clone, Debug, PartialEq, leptoskit::store::Store)]
+#[store(crate = "leptoskit::store")]
 pub struct State {
 	/// The palette the page wears.
 	pub appearance: Appearance,
@@ -66,13 +70,20 @@ impl Default for State {
 #[derive(Clone, Default)]
 pub struct Store {
 	state: ArcStore<State>,
+	/// Whether the browser-only state has been restored and its listeners
+	/// installed. The app renders many times; this happens once.
+	#[cfg_attr(
+		not(all(target_arch = "wasm32", feature = "web")),
+		allow(dead_code, reason = "only the browser restores its state")
+	)]
+	initialized: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Store {
 	/// The app's store.
 	#[must_use]
 	pub fn current() -> Self {
-		reactive_graph::owner::use_context::<Self>()
+		leptoskit::reactive::use_context::<Self>()
 			.expect("the landing App provides a store for this render")
 	}
 
@@ -126,6 +137,17 @@ impl Store {
 		self.state.clone().claim_draft().with(Clone::clone)
 	}
 
+	/// The correction field's text, read without subscribing the page: while
+	/// the visitor types, the field in the browser is the one that changes,
+	/// so a redraw for each key would only cost focus and caret.
+	#[must_use]
+	pub fn claim_draft_untracked(&self) -> String {
+		self.state
+			.clone()
+			.claim_draft()
+			.with_untracked(Clone::clone)
+	}
+
 	/// The visitor's saved correction to the held claim, if there is one.
 	#[must_use]
 	pub fn claim_correction(&self) -> Option<String> {
@@ -167,15 +189,33 @@ const STORAGE_KEY: &str = "quant-landing-appearance";
 
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 impl Store {
+	/// Restores the visitor's palette, applies it, and closes the menu when
+	/// the route changes. Runs once per page, after hydration, and leaves the
+	/// signals alone afterwards.
+	pub fn install_browser_state(&self, navigation: &crate::routes::Navigation) {
+		if self
+			.initialized
+			.swap(true, std::sync::atomic::Ordering::AcqRel)
+		{
+			return;
+		}
+		self.restore_appearance();
+		self.apply_to_document();
+		let store = self.clone();
+		let current = navigation.clone();
+		leptoskit::reactive::Effect::new(move |_previous: Option<()>| {
+			current.current();
+			if store.nav_open().get_untracked() {
+				store.nav_open().set(false);
+			}
+		});
+	}
+
 	/// Reads the palette the visitor chose last time, once, after the page
 	/// has hydrated so the first paint always matches the server's.
 	pub fn restore_appearance(&self) {
-		use leptos::prelude::window;
-
-		let saved = window()
-			.local_storage()
-			.ok()
-			.flatten()
+		let saved = web_sys::window()
+			.and_then(|window| window.local_storage().ok().flatten())
 			.and_then(|storage| storage.get_item(STORAGE_KEY).ok().flatten());
 		match saved.as_deref() {
 			Some("light") => self.appearance().set(Appearance::Light),
@@ -188,16 +228,16 @@ impl Store {
 	/// reads it, and remembers it. Reads the appearance, so an effect that
 	/// calls this runs again whenever the palette changes.
 	pub fn apply_to_document(&self) {
-		use leptos::prelude::document;
-		use leptos::prelude::window;
-
 		let appearance = self.appearance().get();
 		let value = match appearance {
 			Appearance::System => None,
 			Appearance::Light => Some("light"),
 			Appearance::Dark => Some("dark"),
 		};
-		if let Some(root) = document().document_element() {
+		if let Some(root) = web_sys::window()
+			.and_then(|window| window.document())
+			.and_then(|document| document.document_element())
+		{
 			match value {
 				Some(value) => {
 					let _ = root.set_attribute("data-theme", value);
@@ -207,7 +247,9 @@ impl Store {
 				}
 			}
 		}
-		if let Some(storage) = window().local_storage().ok().flatten() {
+		if let Some(storage) =
+			web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+		{
 			let _ = match value {
 				Some(value) => storage.set_item(STORAGE_KEY, value),
 				None => storage.remove_item(STORAGE_KEY),
@@ -216,24 +258,54 @@ impl Store {
 	}
 }
 
+/// Native/SSR construction has no document to paint.
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+impl Store {
+	/// Nothing to write outside a browser.
+	pub fn apply_to_document(&self) {}
+}
+
 #[cfg(test)]
 mod tests {
-	use reactive_graph::owner::Owner;
+	use std::sync::Arc;
+	use std::sync::atomic::AtomicUsize;
+	use std::sync::atomic::Ordering;
+
+	use leptoskit::reactive::Get;
+	use leptoskit::reactive::Owner;
 
 	use super::*;
+
+	#[test]
+	fn appearance_changes_rerun_a_render_effect() {
+		let store = Store::default();
+		let runs = Arc::new(AtomicUsize::new(0));
+		let watched = store.clone();
+		let counter = Arc::clone(&runs);
+		Owner::new().with(|| {
+			leptoskit::reactive::RenderEffect::new(move |_previous: Option<()>| {
+				let _ = watched.appearance().get();
+				counter.fetch_add(1, Ordering::SeqCst);
+			});
+			assert_eq!(runs.load(Ordering::SeqCst), 1);
+			store.cycle_appearance();
+			assert_eq!(runs.load(Ordering::SeqCst), 2);
+			store.toggle_faq(0);
+		});
+	}
 
 	#[test]
 	fn server_render_owners_do_not_share_visitor_state() {
 		let first = Owner::new();
 		let second = Owner::new();
 		first.with(|| {
-			reactive_graph::owner::provide_context(Store::default());
+			leptoskit::reactive::provide_context(Store::default());
 			Store::current().set_claim_draft("only the first visitor".into());
 			Store::current().correct_claim();
 			Store::current().toggle_faq(0);
 		});
 		second.with(|| {
-			reactive_graph::owner::provide_context(Store::default());
+			leptoskit::reactive::provide_context(Store::default());
 			assert_eq!(Store::current().claim_draft(), "");
 			assert!(Store::current().claim_correction().is_none());
 			assert!(!Store::current().faq(0));

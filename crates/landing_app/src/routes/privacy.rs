@@ -104,62 +104,79 @@ const TOPICS: [(&str, &[&str]); 7] = [
 pub fn Page(navigation: &crate::routes::Navigation) -> Element {
 	let ink = theme::ink();
 
-	view! {
-		<View id="privacy" role=Role::Region aria_label="Privacy">
-			<View id="privacy-head">
-				<Text id="privacy-note" aria_hidden=true>
-					"the security model, written plainly"
-				</Text>
-				<Heading aria_level=1 id="privacy-title">
-					<Text>"Privacy, in "</Text>
-					<WiredHighlight kind=HighlightKind::Marker seed=7 theme=ink.skribble>
-						<Text>"plain language."</Text>
-					</WiredHighlight>
-				</Heading>
-				<View id="privacy-lede" role=Role::Paragraph>
-					<Text>
-						"Quant exists so that the most sensitive data you have stays yours. This page says how, and where that stops. Everything on it comes from the project's own notes."
-					</Text>
-				</View>
-			</View>
-			<View id="privacy-topics">
-				{TOPICS
-					.iter()
-					.enumerate()
-					.map(|(index, (heading, paragraphs))| {
-						view! {
-							<View id=format!("topic-{index}") role=Role::Region aria_label=*heading>
-								<View aria_hidden=true>
-									<WiredDivider
-										seed=170 + i64::try_from(index).expect("small fixed list")
-										theme=ink.skribble
-									/>
-								</View>
-								<Heading aria_level=2>{*heading}</Heading>
-								<View id=format!("topic-{index}-body")>
-									{paragraphs
-										.iter()
-										.map(|text| view! { <Para text=*text /> })
-										.collect::<Vec<_>>()}
-								</View>
-							</View>
-						}
-					})
-					.collect::<Vec<_>>()}
-			</View>
-			<View id="privacy-foot">
-				<Pressable
-					id="privacy-source"
-					accessibility_label="Read the architecture notes"
-					href=ARCHITECTURE
-				>
-					<Text>"Read the architecture notes ↗"</Text>
-				</Pressable>
-				{navigation
-					.link(crate::routes::Route::Home, "Back to the start")
-					.id("privacy-home")
-					.child(view! { <Text>"Back to the start"</Text> })}
-			</View>
-		</View>
-	}
+	let topics = TOPICS
+		.iter()
+		.enumerate()
+		.map(|(index, (heading, paragraphs))| {
+			let body = paragraphs
+				.iter()
+				.map(|text| Para(*text))
+				.collect::<Vec<_>>();
+			View()
+				.id(format!("topic-{index}"))
+				.role(Role::Region)
+				.aria_label(*heading)
+				.child(
+					View().aria_hidden(true).child(
+						WiredDivider::builder()
+							.seed(170 + i64::try_from(index).expect("small fixed list"))
+							.theme(ink.skribble)
+							.build(),
+					),
+				)
+				.child(Heading(2, *heading))
+				.child(View().id(format!("topic-{index}-body")).children(body))
+		})
+		.collect::<Vec<_>>();
+
+	View()
+		.id("privacy")
+		.role(Role::Region)
+		.aria_label("Privacy")
+		.child(
+			View()
+				.id("privacy-head")
+				.child(
+					Text("the security model, written plainly")
+						.id("privacy-note")
+						.aria_hidden(true),
+				)
+				.child(
+					Heading::builder()
+						.aria_level(1)
+						.id("privacy-title")
+						.child(Text("Privacy, in "))
+						.child(
+							WiredHighlight::builder()
+								.kind(HighlightKind::Marker)
+								.seed(7)
+								.theme(ink.skribble)
+								.children(Fragment::new().with(Text("plain language.")))
+								.build(),
+						),
+				)
+				.child(View().id("privacy-lede").role(Role::Paragraph).child(Text(
+					"Quant exists so that the most sensitive data you have stays yours. This page \
+					 says how, and where that stops. Everything on it comes from the project's \
+					 own notes.",
+				))),
+		)
+		.child(View().id("privacy-topics").children(topics))
+		.child(
+			View()
+				.id("privacy-foot")
+				.child(
+					Pressable("Read the architecture notes")
+						.id("privacy-source")
+						.accessibility_label("Read the architecture notes")
+						.href(ARCHITECTURE)
+						.child(Text("Read the architecture notes ↗")),
+				)
+				.child(
+					navigation
+						.link(crate::routes::Route::Home, "Back to the start")
+						.id("privacy-home")
+						.child(Text("Back to the start")),
+				),
+		)
 }
