@@ -23,10 +23,11 @@ The design is "a field notebook for your life": warm paper, confident ink, and s
 
 ## Build and run
 
-You need the toolchain in `rust-toolchain.toml` (it includes the Wasm target) and the leptoskit CLI built from the same commit the app pins (see `Cargo.toml`):
+You need the toolchain in `rust-toolchain.toml` (it includes the Wasm target) and the leptoskit CLI from the same published release the app pins (see `Cargo.toml`):
 
 ```sh
-cargo install --git https://github.com/leptoskit/leptoskit --rev <the rev in Cargo.toml> leptoskit_cli
+version=$(sed -n 's/^leptoskit = { version = "=\([0-9][0-9.]*\)".*/\1/p' Cargo.toml)
+cargo install --locked leptoskit_cli --version "=$version"
 leptoskit --app-target landing dev                  # serve with live reload on http://127.0.0.1:3000
 leptoskit --app-target landing build --release      # build the server and the client into dist/
 leptoskit --app-target landing serve                # serve the release build
@@ -43,7 +44,7 @@ leptoskit --app-target landing lint
 leptoskit targets      # from anywhere in the repository
 ```
 
-Keep the app on the same Leptoskit commit throughout the project: `python3 scripts/update-leptoskit.py` at the repository root pins the root manifest, deployment build CLIs and the single lockfile together.
+Keep the app on the same Leptoskit release throughout the project: `python3 scripts/update-leptoskit.py` at the repository root pins the root manifest, deployment build CLIs and the single lockfile together.
 Use `--no-check` to resolve the lockfile and leave compilation and tests to CI.
 
 ## Deploy
@@ -55,7 +56,7 @@ fly launch --config deploy/landing/fly.toml --copy-config --no-deploy   # once, 
 fly deploy --config deploy/landing/fly.toml
 ```
 
-The `Dockerfile` installs the CLI from the pinned Leptoskit commit rather than crates.io, and `scripts/update-leptoskit.py` keeps that pin current. The site has no database and holds no secrets.
+The `Dockerfile` installs the CLI from crates.io at the same version the app pins, and `scripts/update-leptoskit.py` keeps that pin current. The site has no database and holds no secrets.
 
 ### Caching and rollouts
 

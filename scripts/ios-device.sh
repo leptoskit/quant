@@ -83,15 +83,15 @@ need_xcode() {
 	command -v xcodebuild >/dev/null 2>&1 || fail "xcodebuild was not found. Install Xcode from the App Store and run \`sudo xcode-select -s /Applications/Xcode.app\`."
 }
 
-# The Leptoskit revision the workspace pins, so the CLI matches the crates.
-pinned_revision() {
-	sed -n 's/^leptoskit = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' "$ROOT/Cargo.toml" | head -n 1
+# The Leptoskit release the workspace pins, so the CLI matches the crates.
+pinned_version() {
+	sed -n 's/^leptoskit = { version = "=\([0-9][0-9.]*\)".*/\1/p' "$ROOT/Cargo.toml" | head -n 1
 }
 
 need_cli() {
 	if ! command -v leptoskit >/dev/null 2>&1; then
 		fail "The leptoskit CLI was not found. Install the pinned one:
-  cargo install --git https://github.com/leptoskit/leptoskit --rev $(pinned_revision) --locked leptoskit_cli"
+  cargo install --locked leptoskit_cli --version \"=$(pinned_version)\""
 	fi
 }
 
@@ -345,7 +345,7 @@ doctor() {
 	CHECKING="Xcode (App Store, then sudo xcode-select -s /Applications/Xcode.app)" check xcodebuild -version
 	CHECKING="python3, which reads the device list (Xcode's command line tools)" check command -v python3
 	CHECKING="cargo (https://rustup.rs)" check command -v cargo
-	CHECKING="leptoskit CLI at $(pinned_revision | cut -c1-8) (cargo install --git https://github.com/leptoskit/leptoskit --rev $(pinned_revision) --locked leptoskit_cli)" check command -v leptoskit
+	CHECKING="leptoskit CLI at $(pinned_version) (cargo install --locked leptoskit_cli --version \"=$(pinned_version)\")" check command -v leptoskit
 	CHECKING="perl and make, to build OpenSSL for iOS" check sh -c 'command -v perl && command -v make'
 	if [ "$ok" -ne 0 ]; then
 		return "$ok"

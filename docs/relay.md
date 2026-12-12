@@ -54,10 +54,10 @@ header, since the handshake signatures cover it.
 
 ## Deploying it
 
-The SDK and Docker build CLI pin the same latest verified Leptoskit `main`
-commit as the desktop app. Update them together from the repository root with
+The SDK and the Docker build CLI pin the same published Leptoskit release as
+the desktop app. Update them together from the repository root with
 `python3 scripts/update-leptoskit.py`, then run the affected package tests before merging.
-Preserve the Dockerfile's Git revision install when regenerating deployment files.
+Preserve the Dockerfile's crates.io version install when regenerating deployment files.
 
 The Docker, Compose, Fly, and systemd files in `deploy/relay` are what
 `leptoskit generate deploy` writes; run the generator again after changing

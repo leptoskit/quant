@@ -40,7 +40,7 @@ claims are already present. Each affects only the destinations listed.
 
 | Destination | Prerequisite | Evidence required before distribution |
 | --- | --- | --- |
-| All | Record an immutable candidate and test results. Current CI checks builds/tests; it does not publish a complete release. `ci`, `application-targets` and `containers` can be started by hand (`gh workflow run ci.yml --ref <ref>`, likewise `apps.yml` and `containers.yml`; `ci.yml` and `apps.yml` also accept `-f ref=<sha>` for an exact commit). That matters because merges made by `sync-leptoskit.yml` use the repository token, which starts no `push` run, so the newest `main` commit can have no recorded run of its own. | Exact Quant SHA, SDK SHA, tool versions, checks, artifact hashes and rollback references. |
+| All | Record an immutable candidate and test results. Current CI checks builds/tests; it does not publish a complete release. `ci`, `application-targets` and `containers` can be started by hand (`gh workflow run ci.yml --ref <ref>`, likewise `apps.yml` and `containers.yml`; `ci.yml` and `apps.yml` also accept `-f ref=<sha>` for an exact commit). That matters because merges made by `sync-leptoskit.yml` use the repository token, which starts no `push` run, so the newest `main` commit can have no recorded run of its own. | Exact Quant SHA, SDK release, tool versions, checks, artifact hashes and rollback references. |
 | Containers | Verify both actual Docker builds. Both Dockerfiles copy `rust-toolchain.toml` and install that toolchain before installing the SDK CLI, pin the Rust and Debian base images by multi-architecture digest, verify the binaryen and esbuild downloads by SHA-256 (landing), and run as the numeric user `10001:10001`. `containers.yml` builds each image for `linux/amd64`, runs it read-only as that user, checks the landing's `/`, `/privacy`, unknown-route 404 and the hydration bundle files its HTML names, and gates the relay on persistence and recovery: it seeds a synthetic invite with `/app/server invite add`, restarts on the same volume, stops writers cleanly, restores a copy into a fresh volume and finds the same invite with `/app/server invite list`. A fresh database, an empty backup or a failed restore fails the job. | A green `containers` run on the candidate commit, with pinned digests refreshed deliberately as their own change; the persisted and restored invite rows are the restart and restore evidence. |
 | Containers | Set owned app names, region, domains, registry access and machine capacity. Both checked-in Fly app names are template values (`quant-landing` in `deploy/landing/fly.toml` and `relay` in `deploy/relay/fly.toml`), and neither file sets a primary region; the commands in sections 6 and 7 pass it explicitly. | Reviewed environment inventory and successful staging deployment. |
 | Landing | Keep public claims aligned with what is released. The site states that the Mac app and the CLI are built from source, and that screenshots leave out known password managers and detected private windows rather than promising "never". | Reviewed landing copy and `/privacy` against released platforms and behavior before promotion (section 6). |
@@ -99,14 +99,17 @@ For every candidate, keep a private release record containing:
 
 ### Update before freezing
 
-During candidate preparation, update to the latest Leptoskit main revision
-(also automated every 30 minutes by
+During candidate preparation, adopt the newest published Leptoskit release in
+the pinned compatibility line (also automated every 30 minutes by
 [sync-leptoskit.yml](../.github/workflows/sync-leptoskit.yml), which opens a PR,
 runs [ci.yml](../.github/workflows/ci.yml),
 [apps.yml](../.github/workflows/apps.yml) and
 [containers.yml](../.github/workflows/containers.yml), and squash-merges only
-when every check passes). Two caveats apply to that bot: its merge uses the repository
-token and starts no `push` run on `main` (see section 2 for running workflows by
+when every check passes). The bot adopts a release only when every crate Quant
+uses and `leptoskit_cli` published at one version, and it stops rather than
+rewrite a sync branch that carries a human's compatibility work. Two caveats
+apply to that bot: its merge uses the repository token and starts no `push` run
+on `main` (see section 2 for running workflows by
 hand), and the `pull_request` runs GitHub creates for the bot's pull request
 wait for approval and are marked failed when the bot merges, with no jobs having
 run. The verification that counts is the `verify-ci`, `verify-apps` and
@@ -127,9 +130,8 @@ production host. Any source or dependency change creates a new candidate.
 Read the SDK pin and install its matching CLI on the build machine:
 
 ```sh
-QUANT_SDK_REV=$(python3 -c 'import pathlib,tomllib; print(tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]["dependencies"]["leptoskit"]["rev"])')
-cargo install --git https://github.com/leptoskit/leptoskit \
-  --rev "$QUANT_SDK_REV" --locked leptoskit_cli
+QUANT_SDK_VERSION=$(python3 scripts/leptoskit_sdk.py version)
+cargo install --locked leptoskit_cli --version "=$QUANT_SDK_VERSION"
 ```
 
 Use the repository's `rust-toolchain.toml`, not an unrelated system toolchain.
@@ -713,7 +715,7 @@ The test creates its own disposable key and checks signed synthetic phone
 and watch bundles and rejection of unsigned, debuggable, or incomplete
 bundles. CI still packages debug APKs for development.
 
-Keep the verifier output with the Quant and SDK SHAs, tool versions, track,
+Keep the verifier output with the Quant SHA, SDK release, tool versions, track,
 prior version code, and previous artifact reference. Before Play testing,
 check [16 KB page compatibility](https://developer.android.com/guide/practices/page-sizes)
 for the generated APKs and their ELF libraries. Hardware, enrollment

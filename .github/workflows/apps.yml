@@ -113,21 +113,10 @@ jobs:
         run: cargo clippy --locked --all-targets ${{ matrix.packages }} -- -D warnings
       - name: Test
         run: cargo test --locked ${{ matrix.packages }}
-      - name: Read the SDK revision
-        run: |
-          python3 - <<'PY'
-          import os
-          import re
-          import tomllib
-          from pathlib import Path
-          manifest = tomllib.loads(Path('Cargo.toml').read_text())
-          revision = manifest['workspace']['dependencies']['leptoskit']['rev']
-          assert re.fullmatch(r'[0-9a-f]{40}', revision), 'Expected a pinned SDK revision'
-          with open(os.environ['GITHUB_ENV'], 'a') as output:
-              output.write(f'LEPTOSKIT_REV={revision}\n')
-          PY
+      - name: Read the SDK version
+        run: echo "LEPTOSKIT_VERSION=$(python3 scripts/leptoskit_sdk.py version)" >> "$GITHUB_ENV"
       - name: Install the matching SDK CLI
-        run: cargo install --git https://github.com/leptoskit/leptoskit --rev "$LEPTOSKIT_REV" --locked leptoskit_cli
+        run: cargo install --locked leptoskit_cli --version "=$LEPTOSKIT_VERSION"
       - name: Leptoskit lint and workspace configuration
         run: |
           leptoskit targets
