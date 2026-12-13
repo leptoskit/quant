@@ -38,7 +38,7 @@ pub async fn follow(state: State) {
 		match bridge::watch(seen).await {
 			Ok(snapshot) => {
 				seen = snapshot.version;
-				leptoskit::prelude::Set::set(&state.snapshot, snapshot);
+				state.apply_snapshot(snapshot);
 			}
 			Err(error) => {
 				leptoskit::prelude::Set::set(&state.problem, Some(error));
