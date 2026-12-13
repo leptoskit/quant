@@ -840,12 +840,8 @@ mod tests {
 
 	use super::*;
 
-	/// The window's state, with the reactive owner its signals need, and the
-	/// commands it sends.
+	/// The window's state and the commands it sends.
 	fn state() -> (State, Arc<Mutex<Vec<Command>>>) {
-		let owner = reactive_graph::owner::Owner::new();
-		owner.set();
-		std::mem::forget(owner);
 		let sent = Arc::new(Mutex::new(Vec::new()));
 		let log = Arc::clone(&sent);
 		let state = State::new(Arc::new(move |command| log.lock().unwrap().push(command)));

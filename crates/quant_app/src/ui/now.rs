@@ -862,9 +862,6 @@ mod tests {
 		width: f32,
 		height: f32,
 	) -> (WidgetTester, State, Arc<Mutex<Vec<Command>>>) {
-		let owner = reactive_graph::owner::Owner::new();
-		owner.set();
-		std::mem::forget(owner);
 		let sent = Arc::new(Mutex::new(Vec::new()));
 		let log = Arc::clone(&sent);
 		let state = State::new(Arc::new(move |c| log.lock().unwrap().push(c)));

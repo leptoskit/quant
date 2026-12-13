@@ -349,7 +349,7 @@ scripts/android-device.sh          # build the phone app and run it on a USB pho
 scripts/ios-device.sh              # the same in the iOS simulator, or on an iPhone
 ```
 
-Use the CLI from the SDK revision pinned in `Cargo.toml`. Public assets live in
+Use the CLI from the SDK release pinned in `Cargo.toml`. Public assets live in
 `assets/landing`; product assets live in `assets/app`. Builds go to
 `dist/<target>` and generated native state stays under `.leptoskit/<platform>`.
 The original core crates remain unchanged in role: capture, encrypted storage,

@@ -85,7 +85,7 @@ also stay out of public logs and release notes.
 
 For every candidate, keep a private release record containing:
 
-- Quant commit/tag, version, SDK revision and lockfile hash.
+- Quant commit/tag, version, SDK release and lockfile hash.
 - Rust, Leptoskit CLI, Binaryen, Node, Xcode and hosting CLI versions used.
 - Target/platform, container architecture or supported Mac architecture.
 - Check results for that exact revision, artifact checksums/image digests,
@@ -661,7 +661,7 @@ code. The local verifier checks the bundle against the reserved code.
 [Wear OS packaging](https://developer.android.com/training/wearables/packaging),
 [Android version codes](https://developer.android.com/studio/publish/versioning).
 
-From a clean checkout of the candidate, use the Leptoskit CLI revision
+From a clean checkout of the candidate, use the Leptoskit CLI release
 pinned in `Cargo.toml`, JDK 17, Android SDK platform 36, an Android NDK and
 CMake, and Rust targets `aarch64-linux-android` and `wasm32-unknown-unknown`.
 Set `BUNDLETOOL_JAR` to the official standalone
@@ -762,7 +762,7 @@ from the corresponding hardware.
 
 ### Local product web gateway
 
-Use the CLI from the SDK revision pinned in `Cargo.toml` to build the
+Use the CLI from the SDK release pinned in `Cargo.toml` to build the
 product guest, then serve it on the owner's gateway while `quant daemon`
 is running.
 
