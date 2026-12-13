@@ -158,13 +158,17 @@ impl Google {
 	async fn send(&self, request: RequestBuilder) -> Result<Response> {
 		#[cfg(test)]
 		if let Some(mock) = &self.mock {
-			return Ok(mock(request.build().unwrap()));
+			return Self::checked(mock(request.build().unwrap()));
 		}
 		let reply = request
 			.bearer_auth(self.token.as_str())
 			.send()
 			.await
 			.map_err(|_| FAILED)?;
+		Self::checked(reply)
+	}
+
+	fn checked(reply: Response) -> Result<Response> {
 		match reply.status().as_u16() {
 			401 => Err(AUTH),
 			403 => Err("Drive denied access. Check quota and permissions."),
@@ -525,5 +529,151 @@ mod synthetic {
 		let mut reopened = Book::open(&path, &g).await.unwrap();
 		reopened.cleanup(&path, &g).await.unwrap();
 		assert_eq!(remote.lock().unwrap().trash, 1);
+	}
+
+	#[tokio::test]
+	async fn revoked_or_rate_limited_access_stops_before_upload() {
+		for status in [401_u16, 403, 429] {
+			let remote = Arc::new(Mutex::new(Remote::default()));
+			let mut g = fake(&remote);
+			g.mock = Some(Box::new(move |_| {
+				http::Response::builder()
+					.status(status)
+					.body(String::new())
+					.unwrap()
+					.into()
+			}));
+			let error = g.allocate().await.unwrap_err();
+			assert_ne!(error, FAILED);
+			assert_eq!(error == AUTH, status == 401);
+		}
+	}
+
+	/// 20 seconds of 8 kHz mono PCM. A valid WAV larger than the mock's
+	/// interrupted first write, synthesized entirely in memory.
+	fn tone() -> Vec<u8> {
+		let mut wav = b"RIFF".to_vec();
+		wav.extend(320_036_u32.to_le_bytes());
+		wav.extend(b"WAVEfmt ");
+		wav.extend(16_u32.to_le_bytes());
+		wav.extend(1_u16.to_le_bytes());
+		wav.extend(1_u16.to_le_bytes());
+		wav.extend(8000_u32.to_le_bytes());
+		wav.extend(16_000_u32.to_le_bytes());
+		wav.extend(2_u16.to_le_bytes());
+		wav.extend(16_u16.to_le_bytes());
+		wav.extend(b"data");
+		wav.extend(320_000_u32.to_le_bytes());
+		for sample in 0..160_000 {
+			let amplitude: i16 = if sample % 20 < 10 { 500 } else { -500 };
+			wav.extend(amplitude.to_le_bytes());
+		}
+		wav
+	}
+
+	async fn serve_clip(listener: tokio::net::TcpListener, wav: Vec<u8>) {
+		let media = MediaRef::of(&wav, "audio/wav");
+		let hello = br#"{"service":"quant","version":"test","vault_id":"synthetic"}"#;
+		let mut fetched = false;
+		loop {
+			let (mut socket, _) = listener.accept().await.unwrap();
+			let mut buf = Vec::new();
+			while !buf.ends_with(b"\r\n\r\n") {
+				assert!(buf.len() < 8192);
+				buf.push(socket.read_u8().await.unwrap());
+			}
+			let request = String::from_utf8(buf).unwrap();
+			let (mime, body) = if request.starts_with("GET /v1/hello ") {
+				("application/json", hello.as_slice())
+			} else {
+				assert!(request.starts_with(&format!("GET /v1/media/{} ", media.hash)));
+				assert!(request.to_ascii_lowercase().contains("x-quant-signature:"));
+				assert!(!fetched);
+				fetched = true;
+				("audio/wav", wav.as_slice())
+			};
+			let status = "HTTP/1.1 200 OK\r\nConnection: close\r\n";
+			let length = body.len();
+			let size = format!("Content-Length: {length}\r\n\r\n");
+			let headers = format!("{status}Content-Type: {mime}\r\n{size}");
+			socket.write_all(headers.as_bytes()).await.unwrap();
+			socket.write_all(body).await.unwrap();
+		}
+	}
+
+	#[tokio::test]
+	async fn desktop_command_to_signed_original_and_verified_drive_snapshot() {
+		use jiff::Timestamp;
+		use quant_client::Endpoint;
+		use quant_client::Identity;
+		use quant_model::BackupStatus;
+		use quant_model::Command;
+		use quant_model::DriveAction;
+
+		use crate::daemon::Job;
+		use crate::daemon::Shared;
+		use crate::drive::Controller;
+
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("test.json");
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let endpoint = Endpoint::Tcp(listener.local_addr().unwrap().to_string());
+		let mut identity = Identity::generate("synthetic");
+		identity.client = Some(quant_core::ClientId::new());
+		let client = quant_client::Client::new(endpoint, identity);
+		let wav = tone();
+		let media = MediaRef::of(&wav, "audio/wav");
+		let clips = [("selected-id".to_owned(), media)].into_iter().collect();
+		let server = tokio::spawn(serve_clip(listener, wav.clone()));
+		let shared = Arc::new(Shared::default());
+		let remote = Arc::new(Mutex::new(Remote::default()));
+		let mut controller = Controller {
+			provider: Some(fake(&remote)),
+			..Controller::default()
+		};
+		let expires = Timestamp::now() + jiff::SignedDuration::from_mins(2);
+		for action in [
+			DriveAction::Connect,
+			DriveAction::Backup {
+				id: "selected-id".into(),
+			},
+			DriveAction::Check,
+		] {
+			let bytes = serde_json::to_vec(&Command::Drive(action.clone())).unwrap();
+			let job = crate::service::job_for(serde_json::from_slice(&bytes).unwrap()).unwrap();
+			let Job::Drive(request) = job else {
+				panic!("wrong bridge job");
+			};
+			controller
+				.request(request, client.clone(), &path, &clips, &shared, expires)
+				.unwrap();
+			let view = tokio::time::timeout(Duration::from_secs(15), async {
+				loop {
+					let view = shared.snapshot_since(0).unwrap().drive;
+					if !view.busy {
+						break view;
+					}
+					tokio::time::sleep(Duration::from_millis(10)).await;
+				}
+			})
+			.await
+			.unwrap();
+			assert!(view.connected, "{}", view.message);
+			let state = remote.lock().unwrap();
+			if action == DriveAction::Connect {
+				assert!(view.clips.is_empty());
+				assert_eq!(state.uploads, 0);
+			} else {
+				assert_eq!(view.clips["selected-id"], BackupStatus::Verified);
+				assert_eq!(state.uploads, 1);
+				assert_eq!(state.content, wav);
+				assert_eq!(state.metadata["mimeType"], "audio/wav");
+				assert_eq!(state.trash, 0);
+			}
+		}
+		controller.stop(&shared).await;
+		assert!(!shared.snapshot_since(0).unwrap().drive.connected);
+		server.abort();
+		assert!(server.await.unwrap_err().is_cancelled());
 	}
 }

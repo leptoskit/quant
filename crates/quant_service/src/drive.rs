@@ -42,6 +42,8 @@ enum Work {
 
 #[derive(Default)]
 pub(super) struct Controller {
+	#[cfg(test)]
+	provider: Option<Google>,
 	active: Option<(mpsc::Sender<Work>, tokio::task::JoinHandle<()>)>,
 }
 
@@ -82,6 +84,17 @@ impl Controller {
 						..DriveView::default()
 					}
 				});
+				let connect = Google::connect();
+				#[cfg(test)]
+				let connect = {
+					let provider = self.provider.take();
+					async move {
+						match provider {
+							Some(g) => Ok(g),
+							None => connect.await,
+						}
+					}
+				};
 				let task = tokio::spawn(async move {
 					let lifetime = Duration::from_secs_f64(
 						expires
@@ -89,8 +102,8 @@ impl Controller {
 							.as_secs_f64()
 							.clamp(0.0, 3300.0),
 					);
-					let result =
-						tokio::time::timeout(lifetime, session(client, &path, rx, &shared)).await;
+					let run = session(client, &path, rx, &shared, connect);
+					let result = tokio::time::timeout(lifetime, run).await;
 					let message = result
 						.unwrap_or(Err("Drive session ended. Reconnect to check backups."))
 						.err()
@@ -137,11 +150,12 @@ async fn session(
 	identity: &Path,
 	mut rx: mpsc::Receiver<Work>,
 	shared: &Shared,
+	connect: impl Future<Output = Result<Google>>,
 ) -> Result<()> {
 	let vault = client.hello().await.map_err(|_| SOURCE)?.vault_id;
 	let path =
 		identity.with_file_name(format!("drive-{:x}.json", Sha256::digest(vault.as_bytes())));
-	let g = Google::connect().await?;
+	let g = connect.await?;
 	let _lock = lock(&path)?;
 	let mut book = Book::open(&path, &g).await?;
 	let mut work = Work::Check;
