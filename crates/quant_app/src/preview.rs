@@ -127,7 +127,14 @@ pub(crate) fn state() -> State {
 			}
 			Command::Pause { minutes: None } => "Paused until you resume.".to_owned(),
 			Command::Resume => "Recording again.".to_owned(),
-			Command::Lock => "Locked. Quant is still recording.".to_owned(),
+			Command::Lock => {
+				let data = signal.get_untracked();
+				if data.paused || !data.sources.iter().any(|source| source.running) {
+					"Locked. Nothing is being recorded.".to_owned()
+				} else {
+					"Locked. Quant is still recording.".to_owned()
+				}
+			}
 			Command::Unlock { .. } => "Unlocked until 14:45.".to_owned(),
 			_ => return,
 		};
@@ -432,7 +439,7 @@ fn snapshot() -> Snapshot {
 			audit: vec![
 				AuditRow {
 					seq: 26,
-					at: "11:58".into(),
+					at: "Today 11:58".into(),
 					actor: "Claude Code".into(),
 					action: "pair.request".into(),
 					target: String::new(),
@@ -441,7 +448,7 @@ fn snapshot() -> Snapshot {
 				},
 				AuditRow {
 					seq: 25,
-					at: "11:02".into(),
+					at: "Today 11:02".into(),
 					actor: "Unknown script".into(),
 					action: "memory.profile".into(),
 					target: "Full profile".into(),
@@ -450,7 +457,7 @@ fn snapshot() -> Snapshot {
 				},
 				AuditRow {
 					seq: 24,
-					at: "10:42".into(),
+					at: "Today 10:42".into(),
 					actor: "You".into(),
 					action: "moment.save".into(),
 					target: "Last 5 minutes".into(),
@@ -459,7 +466,7 @@ fn snapshot() -> Snapshot {
 				},
 				AuditRow {
 					seq: 23,
-					at: "09:30".into(),
+					at: "Today 09:30".into(),
 					actor: "My research assistant".into(),
 					action: "memory.profile".into(),
 					target: "Summary only".into(),

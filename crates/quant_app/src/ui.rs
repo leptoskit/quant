@@ -15,8 +15,11 @@ use leptoskit::prelude::Button;
 use leptoskit::prelude::Color;
 use leptoskit::prelude::Dimension;
 use leptoskit::prelude::Element;
+use leptoskit::prelude::EventOutcome;
 use leptoskit::prelude::Get;
 use leptoskit::prelude::GetUntracked;
+use leptoskit::prelude::NativeEvent;
+use leptoskit::prelude::NativeEventSlot;
 #[cfg(not(feature = "ui-preview"))]
 use leptoskit::prelude::PasswordInput;
 use leptoskit::prelude::PathData;
@@ -38,6 +41,7 @@ use quant_model::Command;
 use quant_model::GrantRow;
 use quant_model::Link;
 use quant_model::Moment;
+use quant_model::Notice;
 use quant_model::OwnerDeviceRow;
 use quant_model::PendingClient;
 use quant_model::PhoneLink;
@@ -162,8 +166,8 @@ pub struct State {
 	pub capture: RwSignal<CapturePanel>,
 	/// Whether the owner asked to unlock from the sidebar.
 	pub unlocking: RwSignal<bool>,
-	/// The notice the owner closed, so it stays closed.
-	pub dismissed: RwSignal<Option<String>>,
+	/// The service notice the owner closed, while it is still the one showing.
+	dismissed: RwSignal<Option<Notice>>,
 	/// The grant or device whose "Remove access" is waiting to be confirmed.
 	pub confirming: RwSignal<Option<String>>,
 	phone_generation: Arc<AtomicU64>,
@@ -204,8 +208,71 @@ impl State {
 	}
 
 	fn send(&self, command: Command) {
+		// Sending a command is not news on its own: the notice the owner
+		// closed stays closed until the service replies with something else.
 		self.problem.set(None);
 		(self.send)(command);
+	}
+
+	/// Show the service's latest snapshot.
+	///
+	/// The owner closed the notice they saw. The same words in a later
+	/// refresh are not news, unless the notice now reads differently or the
+	/// service confirms a newly saved clip; a notice that cleared or changed
+	/// has replaced it, so if those words come back they are a new notice.
+	pub fn apply_snapshot(&self, snapshot: Snapshot) {
+		let dismissed = self.dismissed;
+		// Saving another minute repeats the same confirmation. A leading
+		// clip whose id was not in the list before is the fresh one; the
+		// titles and times it shows are no help, since two minutes saved at
+		// the same moment read alike.
+		let fresh_clip = snapshot.moments.first().is_some_and(|latest| {
+			!self
+				.snapshot
+				.with_untracked(|shown| shown.moments.iter().any(|moment| moment.id == latest.id))
+		});
+		let unchanged = snapshot.notice.as_ref().is_some_and(|notice| {
+			dismissed.with_untracked(|closed| {
+				closed
+					.as_ref()
+					.is_some_and(|closed| closed == notice && (notice.error || !fresh_clip))
+			})
+		});
+		if !unchanged {
+			dismissed.set(None);
+		}
+		self.snapshot.set(snapshot);
+	}
+
+	/// The owner closed the banner showing `closed`.
+	///
+	/// A failed command is forgotten, so its next report is news again.
+	/// When the service's own notice uses the same words, closing it at the
+	/// same time keeps it from taking the failure's place; an unrelated
+	/// notice the owner closed earlier stays closed.
+	fn dismiss(&self, closed: Notice, from_failure: bool) {
+		if from_failure {
+			let matching = self.snapshot.with_untracked(|snapshot| {
+				snapshot
+					.notice
+					.as_ref()
+					.filter(|notice| notice.text == closed.text)
+					.cloned()
+			});
+			if let Some(matching) = matching {
+				self.dismissed.set(Some(matching));
+			}
+			self.problem.set(None);
+		} else {
+			self.dismissed.set(Some(closed));
+		}
+	}
+
+	/// Leave the sidebar's unlock prompt: back to the page that was open,
+	/// with nothing typed left behind.
+	fn cancel_unlock(&self) {
+		self.unlocking.set(false);
+		self.passphrase.set(String::new());
 	}
 
 	fn approval(&self, client: &PendingClient) -> Approval {
@@ -260,8 +327,8 @@ use kit::Tone;
 
 /// The steps under the pairing QR code.
 const PHONE_SCAN: &str = "Open the camera on your phone and point it at this code.";
-const PHONE_FALLBACK: &str = "If the camera can't open `quant://` links, select the link below \
-                              and copy it into the Quant app on your phone.";
+const PHONE_FALLBACK: &str = "If the camera can't open quant:// links, select the link below and \
+                              copy it into the Quant app on your phone.";
 const PHONE_APPROVE: &str =
 	"When the phone appears under Agents, check its pairing code matches, then approve it.";
 
@@ -272,13 +339,23 @@ pub fn Screen(state: State) -> Element {
 		.class("flex-1 flex-row bg-[#0E0C24]")
 		.child(sidebar(&state))
 		.child(
-			View().class("flex-1").child(notice(&state)).child(
-				ScrollView().class("flex-1").child(
+			View()
+				.class("flex-1 min-w-0 min-h-0")
+				.child(
 					View()
-						.class("w-full max-w-[820px] gap-5 px-7 pt-6 pb-10 max-md:px-5")
-						.child(body(&state)),
+						.class("w-full max-w-[820px] self-center")
+						.child(notice(&state)),
+				)
+				.child(
+					ScrollView().class("flex-1 min-h-0").child(
+						View()
+							.class(
+								"w-full max-w-[820px] self-center gap-5 px-7 pt-6 pb-10 \
+								 max-md:px-5",
+							)
+							.child(body(&state)),
+					),
 				),
-			),
 		)
 }
 
@@ -287,38 +364,26 @@ pub fn Screen(state: State) -> Element {
 fn sidebar(state: &State) -> Element {
 	View()
 		.class(
-			"w-[200px] max-md:w-[68px] gap-5 px-3 pt-5 pb-4 border-r border-[#221E4F] bg-[#0B0A1F]",
+			"w-[200px] max-md:w-[68px] min-h-0 gap-5 px-3 pt-5 pb-4 border-r border-[#221E4F] \
+			 bg-[#0B0A1F]",
 		)
 		.child(brand(state))
-		.child(nav(state))
-		.child(View().class("flex-1"))
+		.child(ScrollView().class("flex-1 min-h-0").child(nav(state)))
 		.child(owner_box(state))
 }
 
 fn brand(state: &State) -> Element {
 	let snapshot = state.snapshot;
-	let live = move || {
-		snapshot.with(|s| {
-			match (&s.link, s.paused) {
-				(Link::Ready, false) => ("Recording", true),
-				(Link::Ready, true) => ("Paused", false),
-				(Link::Starting, _) => ("Connecting", false),
-				(Link::Pending { .. }, _) => ("Waiting", false),
-				_ => ("Offline", false),
-			}
-		})
-	};
+	let live = move || snapshot.with(activity);
+	let mut wordmark = theme::wordmark("w-[68px] h-[24px] max-md:hidden").aria_hidden(true);
+	wordmark.props.accessibility_label = None;
 	let view = View()
-		.class("gap-4")
+		.class("shrink-0 gap-4")
 		.child(
 			View()
 				.class("flex-row items-center gap-2.5 px-1.5 max-md:justify-center max-md:px-0")
 				.child(theme::logo("w-8 h-8"))
-				.child(
-					Text("Quant")
-						.class("text-lg font-bold text-[#F4F1FF] max-md:hidden")
-						.aria_hidden(true),
-				),
+				.child(wordmark),
 		)
 		.child(For(
 			move || vec![live()],
@@ -326,26 +391,69 @@ fn brand(state: &State) -> Element {
 			move |(label, live)| state_card(snapshot, label, live),
 		));
 	#[cfg(feature = "ui-preview")]
-	let view = view.child(
-		Text("PREVIEW · SAMPLE DATA")
-			.class("px-1.5 text-[10px] font-semibold tracking-wider text-[#FFC46B] max-md:hidden"),
-	);
+	let view = view
+		.child(Text("PREVIEW · SAMPLE DATA").class(
+			"px-1.5 text-[10px] leading-4 font-semibold tracking-wider text-[#FFC46B] \
+			 max-md:hidden",
+		))
+		.child(
+			View()
+				.class(
+					"md:hidden self-center w-[42px] items-center justify-center py-0.5 \
+					 rounded-full border border-[#6B5320] bg-[#3D2E14]",
+				)
+				.accessibility_label("Preview · sample data")
+				.child(
+					Text("Demo")
+						.class("text-[10px] leading-3 font-bold text-[#FFC46B]")
+						.aria_hidden(true),
+				),
+		);
 	view
+}
+
+/// What Quant is doing right now. Only a ready, unpaused app with a running
+/// source records; a paused app says so, and one with every source stopped is
+/// not recording even though its vault is open.
+fn activity(snapshot: &Snapshot) -> (&'static str, bool) {
+	match &snapshot.link {
+		Link::Ready if snapshot.paused => ("Paused", false),
+		Link::Ready if !snapshot.sources.iter().any(|source| source.running) => {
+			("Not recording", false)
+		}
+		Link::Ready => ("Recording", true),
+		Link::Starting => ("Connecting", false),
+		Link::Pending { .. } => ("Waiting", false),
+		Link::Unreachable { .. } => ("Offline", false),
+		Link::Revoked => ("Revoked", false),
+	}
 }
 
 /// What Quant is doing right now: a dot, a word, and the service's line.
 fn state_card(snapshot: RwSignal<Snapshot>, label: &'static str, live: bool) -> Element {
 	let frame = "gap-1 px-3 py-2.5 rounded-xl border border-[#2A2560] bg-[#120F2E] \
 	             max-md:items-center max-md:px-0";
-	let (dot, ink) = if live {
+	// One word for the icon-sized sidebar, where the full label has no room.
+	// The card keeps the full word as its accessible label.
+	let compact = match label {
+		"Recording" => "Rec",
+		"Paused" => "Paused",
+		"Connecting" => "Conn",
+		"Waiting" => "Wait",
+		"Revoked" => "Revoked",
+		_ => "Off",
+	};
+	let (dot, ink, short) = if live {
 		(
 			"w-2.5 h-2.5 rounded-full bg-[#FF7A59] animate-pulse",
 			"text-[13px] font-semibold text-[#F4F1FF] max-md:hidden",
+			"md:hidden text-[10px] leading-3 font-semibold text-[#F4F1FF]",
 		)
 	} else {
 		(
 			"w-2.5 h-2.5 rounded-full border border-[#8E86D8]",
 			"text-[13px] font-semibold text-[#E4E0FA] max-md:hidden",
+			"md:hidden text-[10px] leading-3 font-semibold text-[#E4E0FA]",
 		)
 	};
 	View()
@@ -353,9 +461,10 @@ fn state_card(snapshot: RwSignal<Snapshot>, label: &'static str, live: bool) -> 
 		.accessibility_label(label)
 		.child(
 			View()
-				.class("flex-row items-center gap-2")
+				.class("flex-row items-center gap-2 max-md:flex-col max-md:gap-0.5")
 				.child(View().class(dot))
-				.child(Text(label).class(ink).test_id("state")),
+				.child(Text(label).class(ink).test_id("state"))
+				.child(Text(compact).class(short).aria_hidden(true)),
 		)
 		.child(
 			Text(move || snapshot.with(|s| detail(label, &s.headline)))
@@ -364,13 +473,35 @@ fn state_card(snapshot: RwSignal<Snapshot>, label: &'static str, live: bool) -> 
 		)
 }
 
+/// The words the service puts at the front of its status line.
+const ACTIVITY_WORDS: [&str; 8] = [
+	"Recording",
+	"Capture paused",
+	"Paused",
+	"Not recording",
+	"Connecting",
+	"Waiting",
+	"Offline",
+	"Revoked",
+];
+
 /// The service's line under the state's own word, without saying the word
-/// twice: "Recording · 4 sources" under "Recording" reads "4 sources".
+/// twice: "Recording · 4 sources" under "Recording" reads "4 sources". The
+/// service may name the activity its own way, so a leading status word is
+/// dropped too: "Capture paused · take your time" reads "take your time".
 fn detail(label: &str, headline: &str) -> String {
-	headline
-		.strip_prefix(label)
-		.map_or(headline, |rest| rest.trim_start_matches(" · "))
-		.to_owned()
+	if let Some(rest) = headline.strip_prefix(label) {
+		return rest.trim_start_matches(" · ").to_owned();
+	}
+	for word in ACTIVITY_WORDS {
+		if let Some(rest) = headline
+			.strip_prefix(word)
+			.and_then(|rest| rest.strip_prefix(" · "))
+		{
+			return rest.to_owned();
+		}
+	}
+	headline.to_owned()
 }
 
 /// What a page is, for the sidebar.
@@ -390,6 +521,7 @@ fn tab_icon(tab: Tab) -> Icon {
 fn nav(state: &State) -> Element {
 	let tab = state.tab;
 	let snapshot = state.snapshot;
+	let state = state.clone();
 	For(
 		move || {
 			let waiting = snapshot.with(|s| s.owner.as_ref().map_or(0, |o| o.pending.len()));
@@ -409,6 +541,7 @@ fn nav(state: &State) -> Element {
 				}
 				view.children(tabs.iter().map(|each| {
 					nav_item(
+						&state,
 						tab,
 						*each,
 						*each == open,
@@ -426,12 +559,19 @@ fn nav(state: &State) -> Element {
 	)
 }
 
-fn nav_item(tab: RwSignal<Tab>, each: Tab, open: bool, waiting: Option<usize>) -> Element {
+fn nav_item(
+	state: &State,
+	tab: RwSignal<Tab>,
+	each: Tab,
+	open: bool,
+	waiting: Option<usize>,
+) -> Element {
 	let waiting = waiting.filter(|count| *count > 0);
 	let label = match waiting {
 		Some(count) => format!("{}, {count} waiting", each.label()),
 		None => each.label().to_owned(),
 	};
+	let state = state.clone();
 	let mut item = Pressable(label)
 		.class(if open {
 			"relative flex-row items-center gap-2.5 h-9 px-2.5 rounded-lg bg-[#241F55] \
@@ -441,7 +581,12 @@ fn nav_item(tab: RwSignal<Tab>, each: Tab, open: bool, waiting: Option<usize>) -
 			 hover:bg-[#17143A] active:bg-[#17143A] max-md:justify-center"
 		})
 		.test_id(format!("tab-{}", each.label()))
-		.on_press(move || tab.set(each))
+		.on_press(move || {
+			// Going to a page answers the sidebar's unlock prompt: nothing
+			// typed is kept, and a later re-lock will not reopen it.
+			state.cancel_unlock();
+			tab.set(each);
+		})
 		.child(theme::icon(
 			tab_icon(each),
 			if open {
@@ -469,7 +614,7 @@ fn nav_item(tab: RwSignal<Tab>, each: Tab, open: bool, waiting: Option<usize>) -
 					.child(Text(count.to_string()).class("text-xs font-bold text-white")),
 			)
 			.child(View().class(
-				"md:hidden absolute top-1.5 right-3 w-2.5 h-2.5 rounded-full border \
+				"md:hidden absolute top-0.5 right-0.5 w-2.5 h-2.5 rounded-full border \
 				 border-[#0B0A1F] bg-[#8B7CFF]",
 			));
 	}
@@ -483,22 +628,42 @@ fn notice(state: &State) -> Element {
 	let dismissed = state.dismissed;
 	let message = move || {
 		let err = problem.with(Clone::clone);
-		let failed = err.is_some();
 		snapshot.with(|snapshot| {
-			err.or_else(|| snapshot.notice.as_ref().map(|notice| notice.text.clone()))
-				.filter(|text| !text.is_empty() && *text != snapshot.headline)
-				.filter(|text| dismissed.with(|gone| gone.as_deref() != Some(text.as_str())))
-				.map(|text| (text, failed))
+			// A command failure is new information even when it repeats words
+			// the owner closed; only the service's own notice stays closed.
+			let (notice, from_failure) = match (err, snapshot.notice.as_ref()) {
+				(Some(text), _) => (Notice { text, error: true }, true),
+				(None, Some(notice)) => (notice.clone(), false),
+				(None, None) => return None,
+			};
+			if notice.text.is_empty() || notice.text == snapshot.headline {
+				return None;
+			}
+			if !from_failure && dismissed.with(|closed| closed.as_ref() == Some(&notice)) {
+				return None;
+			}
+			Some((notice, from_failure))
 		})
 	};
+	let state = state.clone();
 	For(
 		move || message().into_iter().collect::<Vec<_>>(),
 		Clone::clone,
-		move |(text, failed)| notice_banner(dismissed, &text, failed),
+		move |(notice, from_failure)| {
+			let close = state.clone();
+			let text = notice.text.clone();
+			notice_banner(&text, notice.error, move || {
+				close.dismiss(notice.clone(), from_failure);
+			})
+		},
 	)
 }
 
-fn notice_banner(dismissed: RwSignal<Option<String>>, text: &str, failed: bool) -> Element {
+fn notice_banner(
+	text: &str,
+	failed: bool,
+	dismiss: impl Fn() + std::marker::Send + Sync + 'static,
+) -> Element {
 	let locked = text.starts_with("Locked");
 	let (frame, ink, icon) = if failed {
 		(
@@ -519,12 +684,19 @@ fn notice_banner(dismissed: RwSignal<Option<String>>, text: &str, failed: bool) 
 			},
 		)
 	};
-	let gone = text.to_owned();
+	// The role belongs to the words, not the row. AppKit gives an `Alert` or
+	// `Status` element no accessibility children, so a role on the row would
+	// take the Dismiss button with it.
 	View()
 		.class(frame)
-		.role(if failed { Role::Alert } else { Role::Status })
+		.test_id("notice-banner")
 		.child(icon)
-		.child(Text(text.to_owned()).class(ink).test_id("notice"))
+		.child(
+			Text(text.to_owned())
+				.class(ink)
+				.test_id("notice")
+				.role(if failed { Role::Alert } else { Role::Status }),
+		)
 		.child(
 			Pressable("Dismiss")
 				.class(
@@ -532,7 +704,7 @@ fn notice_banner(dismissed: RwSignal<Option<String>>, text: &str, failed: bool) 
 					 hover:bg-[#3A3380]",
 				)
 				.test_id("notice-dismiss")
-				.on_press(move || dismissed.set(Some(gone.clone())))
+				.on_press(dismiss)
 				.child(theme::icon(Icon::Close, "w-4 h-4 text-[#B4AEE0]")),
 		)
 }
@@ -550,7 +722,8 @@ fn body(state: &State) -> Element {
 	// unlock; a page that does shows it already.
 	let asking =
 		move || unlocking.get() && !needs_owner(tab.get()) && snapshot.with(|s| s.owner.is_none());
-	let (ask, status, capture, history, moments, agents, devices, questions, audit) = (
+	let (ask, cancel, status, capture, history, moments, agents, devices, questions, audit) = (
+		state.clone(),
 		state.clone(),
 		state.clone(),
 		state.clone(),
@@ -564,10 +737,23 @@ fn body(state: &State) -> Element {
 	View()
 		.class("gap-0")
 		.child(Show(asking, move || {
-			View().class("gap-5").child(lock_card(
-				&ask,
-				"Unlock to approve agents, see your history and change what Quant records.",
-			))
+			View()
+				.class("gap-5")
+				.child(lock_card(
+					&ask,
+					"Unlock to approve agents, see your history and change capture controls.",
+				))
+				.child(
+					View().class("flex-row justify-center").child(
+						Button("Cancel")
+							.class(SECONDARY)
+							.test_id("unlock-cancel")
+							.on_press({
+								let cancel = cancel.clone();
+								move || cancel.cancel_unlock()
+							}),
+					),
+				)
 		}))
 		.child(Show(
 			move || !asking() && tab.get() == Tab::Status,
@@ -814,28 +1000,73 @@ fn moments_tab(state: &State) -> Element {
 	let state = state.clone();
 	For(
 		move || {
-			let (ready, open, moments) =
-				snapshot.with(|s| (s.link == Link::Ready, s.owner.is_some(), s.moments.clone()));
-			vec![(ready, open, moments, renaming.get())]
+			let (live, note, open, moments) = snapshot.with(|s| {
+				// Clips saves whatever the daemon already buffered, so only a
+				// ready link gates its keys; paused or stopped Rewind still
+				// leaves earlier audio to save.
+				let live = s.link == Link::Ready;
+				let stalled = s.paused
+					|| s.sources
+						.iter()
+						.any(|source| source.name == "rewind" && !source.running);
+				(
+					live,
+					if !live {
+						Some("Quant isn't connected right now.")
+					} else if stalled {
+						Some("Only audio already recorded can be saved.")
+					} else {
+						None
+					},
+					s.owner.is_some(),
+					s.moments.clone(),
+				)
+			});
+			vec![(live, note, open, moments, renaming.get())]
 		},
 		Clone::clone,
-		move |(ready, open, moments, renaming)| {
-			moments_view(&state, ready, open, &moments, renaming.as_deref())
+		move |(live, note, open, moments, renaming)| {
+			moments_view(&state, live, note, open, &moments, renaming.as_deref())
 		},
 	)
 }
 
-/// "Save the last" and its four lengths, smaller than on Now.
-fn save_row(state: &State, ready: bool) -> Element {
-	View()
-		.class(HERO)
+/// Compact "Save the last" toolbar on Clips. Only the link gates its keys:
+/// the daemon saves any audio it already has, so a paused or stopped Rewind
+/// still leaves earlier audio to save.
+fn save_row(state: &State, live: bool, note: Option<&'static str>) -> Element {
+	let bar = View()
+		.class("flex-row flex-wrap items-center justify-between gap-2.5")
 		.child(Text("SAVE THE LAST").class(EYEBROW))
-		.child(now::save_tiles(state, ready))
+		.child(now::save_compact_tiles(state, live));
+	let mut strip = View()
+		.class("gap-2 px-4 py-3 rounded-xl border border-[#2A2560] bg-[#141134]")
+		.test_id("clips-save-row")
+		.child(bar);
+	if let Some(note) = note {
+		let (icon, ink) = if live {
+			(Icon::Clock, "w-3.5 h-3.5 text-[#B4AEE0]")
+		} else {
+			(Icon::Warn, "w-3.5 h-3.5 text-[#FFC46B]")
+		};
+		strip = strip.child(
+			View()
+				.class("flex-row items-center gap-1.5")
+				.child(theme::icon(icon, ink))
+				.child(Text(note.to_owned()).class(if live {
+					"text-xs leading-4 text-[#B4AEE0]"
+				} else {
+					"text-xs leading-4 text-[#FFC46B]"
+				})),
+		);
+	}
+	strip
 }
 
 fn moments_view(
 	state: &State,
-	ready: bool,
+	live: bool,
+	note: Option<&'static str>,
 	open: bool,
 	moments: &[Moment],
 	renaming: Option<&str>,
@@ -845,16 +1076,16 @@ fn moments_view(
 		.filter(|m| m.title.starts_with("Call on "))
 		.count();
 	let summary = match (moments.len(), calls) {
-		(0, _) => "Nothing kept yet. Save a stretch of the last day, or finish a call.".to_owned(),
+		(0, _) => "Nothing kept yet. Save a stretch of recent audio above.".to_owned(),
 		(1, _) => "1 clip, transcribed on this computer.".to_owned(),
 		(n, 0) => format!("{n} clips, transcribed on this computer."),
 		(n, 1) => format!("{n} clips, 1 from a call."),
 		(n, c) => format!("{n} clips, {c} from calls."),
 	};
 	let mut view = View()
-		.class("gap-5")
+		.class("gap-4")
 		.child(kit::page("Clips", summary, None))
-		.child(save_row(state, ready));
+		.child(save_row(state, live, note));
 	if moments.is_empty() {
 		return view.child(kit::empty(
 			Icon::Clip,
@@ -877,22 +1108,39 @@ fn moments_view(
 	view
 }
 
+/// Save the title being renamed, from Save or Enter alike.
+fn submit_rename(state: &State, id: &str, title: String) {
+	state.send(Command::Rename {
+		id: id.to_owned(),
+		title,
+	});
+	state.renaming.set(None);
+}
+
 fn moment_row(state: &State, moment: &Moment, first: bool, open: bool, renaming: bool) -> Element {
 	let id = moment.id.clone();
 	let editor = renaming.then(|| {
 		let title = state.title;
-		let (save, cancel) = (state.clone(), state.clone());
-		let save_id = id.clone();
+		let (save, cancel, enter) = (state.clone(), state.clone(), state.clone());
+		let (save_id, enter_id) = (id.clone(), id.clone());
 		View()
 			.class("flex-row items-center gap-2")
 			.child(
 				View().class(FIELD_GROW).child(
 					TextInput()
 						.class(INPUT)
-						.value(moment.title.clone())
+						// The native field shows the committed value, so the
+						// draft is bound: a redraw keeps what was typed.
+						.value(state.title.get())
 						.accessibility_label("Title")
 						.test_id("rename-title")
-						.on_change(move |text: &str| title.set(text.to_owned())),
+						.on_change(move |text: &str| title.set(text.to_owned()))
+						.on(NativeEventSlot::Submit, move |event| {
+							if let NativeEvent::Submit { value } = event {
+								submit_rename(&enter, &enter_id, value.clone());
+							}
+							EventOutcome::Handled
+						}),
 				),
 			)
 			.child(
@@ -900,11 +1148,7 @@ fn moment_row(state: &State, moment: &Moment, first: bool, open: bool, renaming:
 					.class(PRIMARY)
 					.test_id("rename-save")
 					.on_press(move || {
-						save.send(Command::Rename {
-							id: save_id.clone(),
-							title: save.title.get_untracked(),
-						});
-						save.renaming.set(None);
+						submit_rename(&save, &save_id, save.title.get_untracked());
 					}),
 			)
 			.child(
@@ -1176,8 +1420,9 @@ fn pending_card(state: &State, client: &PendingClient) -> Element {
 					View()
 						.class("self-start ml-[34px] px-4 py-2 rounded-lg bg-[#2A2466]")
 						.child(
-							Text(&client.code)
-								.class("text-xl font-medium tracking-widest text-[#F4F1FF]"),
+							Text(&client.code).class(
+								"text-xl font-medium font-mono tracking-widest text-[#F4F1FF]",
+							),
 						),
 				)
 				.child(View().class("ml-[34px]").child(matched)),
@@ -1271,7 +1516,7 @@ fn grant_row(state: &State, grant: &GrantRow, first: bool, asked: bool) -> Eleme
 		.class("flex-1 gap-1")
 		.child(Text(&grant.label).class(ROW_TITLE))
 		.child(Text(format!("Can read: {}", lower_first(&reads))).class(MUTED))
-		.child(Text(format!("The last {}{expires}", grant.lookback)).class(META));
+		.child(Text(format!("History access · {}{expires}", grant.lookback)).class(META));
 	if asked {
 		text = text.child(confirm_remove(
 			state,
@@ -1300,8 +1545,7 @@ fn confirm_remove(state: &State, what: &str, test: String, command: Command) -> 
 	let (keep, remove) = (state.clone(), state.clone());
 	View()
 		.class("gap-3 mt-2 p-3 rounded-xl border border-[#7A2E45] bg-[#2A1222]")
-		.role(Role::AlertDialog)
-		.child(Text(what.to_owned()).class(BODY))
+		.child(Text(what.to_owned()).class(BODY).role(Role::Alert))
 		.child(
 			View()
 				.class("flex-row justify-end gap-2")
@@ -1354,37 +1598,38 @@ fn devices_tab(state: &State) -> Element {
 			},
 			Clone::clone,
 			move |(owner_devices, device_id, availability, confirming)| {
-				match owner_devices {
-					Some((devices, passphrase_session)) => {
-						devices_view(
-							&state,
-							&devices,
-							passphrase_session,
-							device_id.as_deref(),
-							&availability,
-							confirming.as_deref(),
+				if let Some((devices, passphrase_session)) = owner_devices {
+					devices_view(
+						&state,
+						&devices,
+						passphrase_session,
+						device_id.as_deref(),
+						&availability,
+						confirming.as_deref(),
+					)
+				} else {
+					let unlock = state.clone();
+					View()
+						.class("gap-3")
+						.child(Text("CAN UNLOCK QUANT").class(EYEBROW))
+						.child(
+							View()
+								.class(
+									"flex-row items-center gap-3 p-4 rounded-2xl border \
+									 border-[#2A2560] bg-[#141134]",
+								)
+								.child(theme::icon(Icon::Lock, "w-[18px] h-[18px] text-[#9A93D0]"))
+								.child(
+									Text("Unlock to manage owner devices.")
+										.class("flex-1 text-[13px] text-[#B4AEE0]"),
+								)
+								.child(
+									Button("Unlock")
+										.class(SECONDARY)
+										.test_id("devices-unlock")
+										.on_press(move || unlock.unlocking.set(true)),
+								),
 						)
-					}
-					None => {
-						View()
-							.class("gap-3")
-							.child(Text("CAN UNLOCK QUANT").class(EYEBROW))
-							.child(
-								View()
-									.class(
-										"flex-row items-center gap-3 p-4 rounded-2xl border \
-										 border-[#2A2560] bg-[#141134]",
-									)
-									.child(theme::icon(
-										Icon::Lock,
-										"w-[18px] h-[18px] text-[#9A93D0]",
-									))
-									.child(
-										Text("Unlock to manage owner devices.")
-											.class("flex-1 text-[13px] text-[#B4AEE0]"),
-									),
-							)
-					}
 				}
 			},
 		))
@@ -1559,13 +1804,13 @@ fn device_row(
 		text = text.child(
 			View()
 				.class("gap-3 mt-2 p-3 rounded-xl border border-[#7A2E45] bg-[#2A1222]")
-				.role(Role::AlertDialog)
 				.child(
 					Text(format!(
 						"{} won't be able to unlock Quant any more. Your passphrase still will.",
 						device.label
 					))
-					.class(BODY),
+					.class(BODY)
+					.role(Role::Alert),
 				)
 				.child(
 					View()
@@ -1745,6 +1990,13 @@ fn action_words(action: &str) -> Option<&'static str> {
 	})
 }
 
+/// Splits a timestamp into its day and clock time, so "Today 11:58" and
+/// "Wed 21 Aug 13:23" both fit the audit gutter without clipping.
+fn at_parts(at: &str) -> (&str, Option<&str>) {
+	at.rsplit_once(' ')
+		.map_or((at, None), |(day, clock)| (day, Some(clock)))
+}
+
 fn audit_view(chain_ok: Option<bool>, rows: &[AuditRow]) -> Element {
 	let chain = match chain_ok {
 		Some(true) => kit::badge(Tone::Good, "✓ Verified, nothing altered"),
@@ -1783,19 +2035,33 @@ fn audit_view(chain_ok: Option<bool>, rows: &[AuditRow]) -> Element {
 				}
 			},
 		);
+		let (day, clock) = at_parts(&row.at);
 		list = list.child(
 			View()
 				.class(if index == 0 { LIST_FIRST } else { LIST_ROW })
 				.child(
-					View().class("w-[52px] pt-px").child(
-						Text(&row.at)
-							.class("text-[13px] leading-5 tabular-nums text-[#9A93D0]")
-							.accessibility_label(format!("{}, entry {}", row.at, row.seq)),
-					),
+					View()
+						.class("w-[84px] shrink-0 gap-0.5 pt-px max-md:hidden")
+						.test_id(format!("audit-at-{}", row.seq))
+						.child(
+							Text(day)
+								.class("text-[13px] leading-5 text-[#9A93D0]")
+								.accessibility_label(format!("{}, entry {}", row.at, row.seq)),
+						)
+						.children(clock.map(|clock| {
+							Text(clock)
+								.class("text-[13px] leading-4 tabular-nums text-[#9A93D0]")
+								.aria_hidden(true)
+						})),
 				)
 				.child(
 					View()
 						.class("flex-1 gap-1")
+						.child(
+							Text(&row.at)
+								.class("md:hidden text-xs leading-4 text-[#9A93D0]")
+								.accessibility_label(format!("{}, entry {}", row.at, row.seq)),
+						)
 						.child(Text(&row.actor).class(ROW_TITLE))
 						.child(Text(what).class(MUTED))
 						.children(
@@ -2135,8 +2401,9 @@ fn owner_box(state: &State) -> Element {
 		))
 }
 
-/// Locked: Quant still records; Unlock opens the lock page.
+/// Locked: what Quant is still doing, and the way back in.
 fn locked_box(state: &State) -> Element {
+	let snapshot = state.snapshot;
 	let unlocking = state.unlocking;
 	View()
 		.class(
@@ -2159,8 +2426,9 @@ fn locked_box(state: &State) -> Element {
 				.child(Text("Locked").class("text-[13px] font-semibold text-[#F4F1FF]")),
 		)
 		.child(
-			Text("Still recording.")
-				.class("pb-1 text-[13px] leading-snug text-[#B4AEE0] max-md:hidden"),
+			Text(move || snapshot.with(locked_detail))
+				.class("pb-1 text-[13px] leading-snug text-[#B4AEE0] max-md:hidden")
+				.test_id("locked-state"),
 		)
 		.child(
 			Button("Unlock")
@@ -2170,9 +2438,31 @@ fn locked_box(state: &State) -> Element {
 		)
 }
 
+/// What a locked vault is doing. "Still recording." is only true when a
+/// source is actually running; paused, stopped and offline each say so.
+fn locked_detail(snapshot: &Snapshot) -> String {
+	match &snapshot.link {
+		Link::Ready if snapshot.paused => "Capture is paused.".to_owned(),
+		Link::Ready if !snapshot.sources.iter().any(|source| source.running) => {
+			"Not recording. No source is running.".to_owned()
+		}
+		Link::Ready => "Still recording.".to_owned(),
+		Link::Starting => "Connecting to Quant…".to_owned(),
+		Link::Pending { .. } => "Waiting for the owner to approve this app.".to_owned(),
+		Link::Unreachable { .. } => "Offline. Start Quant to resume.".to_owned(),
+		Link::Revoked => "Access revoked. Pair this app again to use it.".to_owned(),
+	}
+}
+
 /// Unlocked: until when, and the way to lock now.
 fn lock_box(state: &State) -> Element {
 	let snapshot = state.snapshot;
+	// A successful unlock answers the sidebar's prompt. Closing it here means
+	// a later automatic re-lock does not reopen a prompt already answered,
+	// and no passphrase is left in a field that is no longer on screen.
+	if state.unlocking.get_untracked() {
+		state.cancel_unlock();
+	}
 	let state = state.clone();
 	let compact = state.clone();
 	View()
@@ -2239,11 +2529,21 @@ fn unlock_form(state: &State) -> Element {
 	)
 }
 
+/// Unlock with the passphrase just typed, from the button or Enter alike.
+#[cfg(not(feature = "ui-preview"))]
+fn submit_passphrase(state: &State, passphrase: String) {
+	if passphrase.is_empty() {
+		return;
+	}
+	state.passphrase.set(String::new());
+	state.send(Command::Unlock { passphrase });
+}
+
 #[cfg(not(feature = "ui-preview"))]
 fn unlock_form(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let passphrase = state.passphrase;
-	let submit = state.clone();
+	let (submit, enter) = (state.clone(), state.clone());
 	let touch = state.clone();
 	View()
 		.class("gap-3")
@@ -2257,7 +2557,18 @@ fn unlock_form(state: &State) -> Element {
 							.placeholder("Vault passphrase")
 							.accessibility_label("Vault passphrase")
 							.test_id("passphrase")
-							.on_change(move |text: &str| passphrase.set(text.to_owned())),
+							// The native field shows the committed value, so
+							// the edit is bound here: a redraw restores what
+							// was typed, and clearing it visibly empties the
+							// field the moment it is sent.
+							.value(passphrase.get())
+							.on_change(move |text: &str| passphrase.set(text.to_owned()))
+							.on(NativeEventSlot::Submit, move |event| {
+								if let NativeEvent::Submit { value } = event {
+									submit_passphrase(&enter, value.clone());
+								}
+								EventOutcome::Handled
+							}),
 					),
 				)
 				.child(
@@ -2268,12 +2579,7 @@ fn unlock_form(state: &State) -> Element {
 						)
 						.test_id("unlock")
 						.on_press(move || {
-							let typed = submit.passphrase.get_untracked();
-							if typed.is_empty() {
-								return;
-							}
-							submit.passphrase.set(String::new());
-							submit.send(Command::Unlock { passphrase: typed });
+							submit_passphrase(&submit, submit.passphrase.get_untracked());
 						}),
 				),
 		)
@@ -2328,6 +2634,40 @@ mod tests {
 		let view = state.clone();
 		let tester = WidgetTester::new(move || Screen(view.clone()), 900.0, height).unwrap();
 		(tester, state, sent)
+	}
+
+	/// The text the field with `test` shows, which is the value a backend
+	/// sends with the next Submit after the person typed.
+	fn shown(tester: &WidgetTester, test: &str) -> String {
+		tester
+			.get_by_test_id(test)
+			.unwrap()
+			.props
+			.value
+			.clone()
+			.unwrap_or_default()
+	}
+
+	/// Sends the submit event a backend sends when Enter is pressed in the
+	/// field with `test`, carrying what the field shows, then renders the
+	/// result.
+	fn press_enter(tester: &mut WidgetTester, test: &str) {
+		let value = shown(tester, test);
+		let mut pending = tester.surface().root().into_iter().collect::<Vec<_>>();
+		let field = loop {
+			let id = pending.pop().expect("the submitted field");
+			if tester.surface().props(id).test_id() == Some(test) {
+				break id;
+			}
+			pending.extend(tester.surface().children(id).iter().rev().copied());
+		};
+		assert_eq!(
+			tester
+				.surface()
+				.dispatch_event(field, &NativeEvent::Submit { value }),
+			EventOutcome::Handled,
+		);
+		tester.pump();
 	}
 
 	fn ready() -> Snapshot {
@@ -2444,6 +2784,88 @@ mod tests {
 	}
 
 	#[test]
+	fn the_sidebar_says_what_is_really_happening() {
+		let (mut tester, state, _) = harness(ready());
+		tester.get_by_label("Recording").unwrap();
+		tester.get_by_text("2 of 3 sources").unwrap();
+
+		let mut paused = ready();
+		paused.paused = true;
+		paused.headline = "Capture paused · take your time".into();
+		state.snapshot.set(paused);
+		tester.pump();
+		tester.get_by_label("Paused").unwrap();
+		tester.get_by_text("take your time").unwrap();
+
+		let mut stopped = ready();
+		for source in &mut stopped.sources {
+			source.running = false;
+		}
+		state.snapshot.set(stopped);
+		tester.pump();
+		tester.get_by_label("Not recording").unwrap();
+
+		let mut starting = ready();
+		starting.link = Link::Starting;
+		starting.headline = String::new();
+		state.snapshot.set(starting);
+		tester.pump();
+		tester.get_by_label("Connecting").unwrap();
+
+		let mut offline = ready();
+		offline.link = Link::Unreachable {
+			reason: "no daemon".into(),
+		};
+		state.snapshot.set(offline);
+		tester.pump();
+		tester.get_by_label("Offline").unwrap();
+	}
+
+	#[test]
+	fn a_locked_vault_only_says_it_records_while_a_source_runs() {
+		let (mut tester, state, _) = harness(ready());
+		assert_eq!(
+			tester
+				.get_by_test_id("locked-state")
+				.unwrap()
+				.props
+				.text
+				.as_deref(),
+			Some("Still recording.")
+		);
+
+		let mut paused = ready();
+		paused.paused = true;
+		state.snapshot.set(paused);
+		tester.pump();
+		assert_eq!(
+			tester
+				.get_by_test_id("locked-state")
+				.unwrap()
+				.props
+				.text
+				.as_deref(),
+			Some("Capture is paused.")
+		);
+
+		let mut offline = ready();
+		offline.link = Link::Unreachable {
+			reason: "no daemon".into(),
+		};
+		state.snapshot.set(offline);
+		tester.pump();
+		assert_eq!(
+			tester
+				.get_by_test_id("locked-state")
+				.unwrap()
+				.props
+				.text
+				.as_deref(),
+			Some("Offline. Start Quant to resume.")
+		);
+	}
+
+	#[test]
 	fn now_clips_the_last_minutes_in_one_tap() {
 		let (mut tester, state, sent) = harness(ready());
 		tester.get_by_test_id("page-title").unwrap();
@@ -2463,13 +2885,19 @@ mod tests {
 		let mut snapshot = ready();
 		snapshot.paused = true;
 		let (mut tester, _, sent) = harness_sized(snapshot, 1600.0);
-		tester.get_by_text("Nothing to save right now").unwrap();
+		tester.get_by_text("Rewind is inactive").unwrap();
 		tester
 			.get_by_text("Capture is paused. Resume to keep recording.")
 			.unwrap();
 		assert!(tester.tap(&Finder::test_id("save-5")).is_err());
+		// Changing capture needs the vault open: the tap opens the sidebar's
+		// unlock prompt instead of queuing a command for a later unlock.
 		tester.tap(&Finder::test_id("resume")).unwrap();
-		assert_eq!(sent.lock().unwrap().as_slice(), [Command::Resume]);
+		tester.get_by_text("Quant is locked").unwrap();
+		assert!(sent.lock().unwrap().is_empty());
+		tester.tap(&Finder::test_id("unlock-cancel")).unwrap();
+		assert!(tester.query_by_text("Quant is locked").unwrap().is_none());
+		assert!(sent.lock().unwrap().is_empty());
 	}
 
 	#[test]
@@ -2490,7 +2918,14 @@ mod tests {
 		tester
 			.enter_text(&Finder::test_id("passphrase"), "correct horse")
 			.unwrap();
+		assert_eq!(shown(&tester, "passphrase"), "correct horse");
 		tester.tap(&Finder::test_id("unlock")).unwrap();
+		assert_eq!(shown(&tester, "passphrase"), "", "the button clears it too");
+		// A refusal leaves the page up with an empty field, so pressing the
+		// button again cannot send the old passphrase or an empty one.
+		state.problem.set(Some("Wrong passphrase.".into()));
+		tester.pump();
+		assert_eq!(shown(&tester, "passphrase"), "");
 		tester.tap(&Finder::test_id("unlock")).unwrap();
 		assert_eq!(
 			sent.lock().unwrap().as_slice(),
@@ -2499,6 +2934,375 @@ mod tests {
 			}]
 		);
 		assert_eq!(state.passphrase.get(), "");
+	}
+
+	#[test]
+	fn the_sidebar_unlock_can_be_cancelled_without_leaving_the_tab() {
+		let (mut tester, state, sent) = harness(ready());
+		tester.tap(&Finder::test_id("unlock-open")).unwrap();
+		tester
+			.enter_text(&Finder::test_id("passphrase"), "half typed")
+			.unwrap();
+		tester.tap(&Finder::test_id("unlock-cancel")).unwrap();
+		assert!(tester.query_by_text("Quant is locked").unwrap().is_none());
+		assert_eq!(state.tab.get(), Tab::Status);
+		assert!(!state.unlocking.get());
+		assert_eq!(state.passphrase.get(), "");
+		assert!(sent.lock().unwrap().is_empty());
+	}
+
+	#[test]
+	fn moving_to_a_page_answers_the_sidebar_unlock_prompt() {
+		let (mut tester, state, _) = harness(ready());
+		tester.tap(&Finder::test_id("unlock-open")).unwrap();
+		tester
+			.enter_text(&Finder::test_id("passphrase"), "half typed")
+			.unwrap();
+		tester.tap(&Finder::test_id("tab-Clips")).unwrap();
+		assert_eq!(state.tab.get(), Tab::Moments);
+		assert!(tester.query_by_text("Quant is locked").unwrap().is_none());
+		assert!(!state.unlocking.get());
+		assert_eq!(state.passphrase.get(), "");
+
+		// A later re-lock does not reopen a prompt the owner has left.
+		state.snapshot.set(unlocked());
+		tester.pump();
+		state.snapshot.set(ready());
+		tester.pump();
+		assert!(tester.query_by_text("Quant is locked").unwrap().is_none());
+	}
+
+	#[test]
+	fn a_successful_unlock_closes_the_sidebar_prompt_for_later_locks() {
+		let (mut tester, state, _) = harness(ready());
+		tester.tap(&Finder::test_id("unlock-open")).unwrap();
+		tester
+			.enter_text(&Finder::test_id("passphrase"), "correct horse")
+			.unwrap();
+		state.snapshot.set(unlocked());
+		tester.pump();
+		assert!(!state.unlocking.get());
+		assert_eq!(state.passphrase.get(), "");
+
+		state.snapshot.set(ready());
+		tester.pump();
+		assert!(tester.query_by_text("Quant is locked").unwrap().is_none());
+	}
+
+	#[test]
+	fn a_closed_notice_stays_closed_until_the_service_reports_another() {
+		let (mut tester, state, _) = harness(ready());
+		let notice = tester.get_by_test_id("notice").unwrap();
+		assert_eq!(notice.props.aria().role, Some(Role::Alert));
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+
+		// An unrelated snapshot refresh does not bring a closed notice back.
+		let mut next = ready();
+		next.version += 1;
+		state.apply_snapshot(next);
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+
+		// A command is not news on its own, so the notice stays closed until
+		// the service answers: every History search sends one.
+		state.send(Command::Pause { minutes: None });
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+		state.send(Command::History(quant_model::HistoryQuery::default()));
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+	}
+
+	#[test]
+	fn a_notice_that_cleared_or_changed_makes_the_same_words_new_again() {
+		let (mut tester, state, _) = harness(ready());
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+
+		// A different notice replaces the closed one.
+		state.apply_snapshot(Snapshot {
+			version: 4,
+			notice: Some(Notice {
+				text: "Saved the last minute.".into(),
+				error: false,
+			}),
+			..ready()
+		});
+		tester.pump();
+		tester.get_by_text("Saved the last minute.").unwrap();
+
+		// The old words coming back are a new notice, not the closed one.
+		state.apply_snapshot(Snapshot {
+			version: 5,
+			..ready()
+		});
+		tester.pump();
+		tester
+			.get_by_text("Nothing recorded in that window")
+			.unwrap();
+
+		// A notice that clears is replaced too, so it can report the same
+		// words again later.
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		state.apply_snapshot(Snapshot {
+			version: 6,
+			notice: None,
+			..ready()
+		});
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+		state.apply_snapshot(Snapshot {
+			version: 7,
+			..ready()
+		});
+		tester.pump();
+		tester
+			.get_by_text("Nothing recorded in that window")
+			.unwrap();
+	}
+
+	#[test]
+	fn a_plain_notice_is_a_status_and_a_failed_command_is_an_alert() {
+		let (mut tester, state, _) = harness(ready());
+		state.snapshot.set(Snapshot {
+			notice: Some(Notice {
+				text: "Saved the last minute.".into(),
+				error: false,
+			}),
+			..ready()
+		});
+		tester.pump();
+		assert_eq!(
+			tester.get_by_test_id("notice").unwrap().props.aria().role,
+			Some(Role::Status)
+		);
+		// The row carries no role of its own: an `Alert` or `Status` row is a
+		// single accessibility element with no children, which would take the
+		// Dismiss button out of reach.
+		assert!(
+			tester
+				.get_by_test_id("notice-banner")
+				.unwrap()
+				.props
+				.aria()
+				.role
+				.is_none()
+		);
+
+		state.problem.set(Some("Wrong passphrase.".into()));
+		tester.pump();
+		assert_eq!(
+			tester.get_by_test_id("notice").unwrap().props.aria().role,
+			Some(Role::Alert)
+		);
+		tester.get_by_text("Wrong passphrase.").unwrap();
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		assert!(tester.query_by_text("Wrong passphrase.").unwrap().is_none());
+
+		state.send(Command::Lock);
+		state.problem.set(Some("Wrong passphrase.".into()));
+		tester.pump();
+		tester.get_by_text("Wrong passphrase.").unwrap();
+	}
+
+	#[test]
+	fn a_command_failure_shows_even_when_the_same_service_notice_was_closed() {
+		let (mut tester, state, _) = harness(ready());
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+
+		// The command itself does not bring the closed notice back.
+		state.send(Command::Pause { minutes: None });
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+
+		// The failure it reports is new information, even though the closed
+		// service notice used the same words.
+		state
+			.problem
+			.set(Some("Nothing recorded in that window".into()));
+		tester.pump();
+		assert_eq!(
+			tester.get_by_test_id("notice").unwrap().props.aria().role,
+			Some(Role::Alert)
+		);
+		tester
+			.get_by_text("Nothing recorded in that window")
+			.unwrap();
+
+		// Closing the failure leaves the service's notice closed.
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+	}
+
+	#[test]
+	fn closing_a_failure_closes_the_service_notice_with_the_same_words() {
+		let (mut tester, state, _) = harness(ready());
+		state
+			.problem
+			.set(Some("Nothing recorded in that window".into()));
+		tester.pump();
+
+		// The failure and the service's notice say the same words, so one
+		// Dismiss closes both and the notice does not take the failure's
+		// place.
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+
+		// An unrelated refresh keeps both closed.
+		state.apply_snapshot(Snapshot {
+			version: 8,
+			..ready()
+		});
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+	}
+
+	#[test]
+	fn closing_a_failure_leaves_a_different_closed_notice_closed() {
+		let (mut tester, state, _) = harness(ready());
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		state.problem.set(Some("Wrong passphrase.".into()));
+		tester.pump();
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		tester.pump();
+
+		// The failure said something else, so closing it must not reopen the
+		// service notice the owner closed before it.
+		state.apply_snapshot(Snapshot {
+			version: 8,
+			..ready()
+		});
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Nothing recorded in that window")
+				.unwrap()
+				.is_none()
+		);
+	}
+
+	#[test]
+	fn the_same_words_reporting_differently_are_a_new_notice() {
+		let (mut tester, state, _) = harness(ready());
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+
+		// The words repeat, but a notice that now reads as a success is not
+		// the failure the owner closed.
+		state.apply_snapshot(Snapshot {
+			version: 4,
+			notice: Some(Notice {
+				text: "Nothing recorded in that window".into(),
+				error: false,
+			}),
+			..ready()
+		});
+		tester.pump();
+		assert_eq!(
+			tester.get_by_test_id("notice").unwrap().props.aria().role,
+			Some(Role::Status)
+		);
+	}
+
+	#[test]
+	fn a_new_clip_makes_a_repeated_success_confirmation_new_again() {
+		let (mut tester, state, _) = harness(ready());
+		let saved = Snapshot {
+			version: 4,
+			notice: Some(Notice {
+				text: "Saved the last minute.".into(),
+				error: false,
+			}),
+			..ready()
+		};
+		state.apply_snapshot(saved.clone());
+		tester.pump();
+		tester.tap(&Finder::test_id("notice-dismiss")).unwrap();
+		assert!(
+			tester
+				.query_by_text("Saved the last minute.")
+				.unwrap()
+				.is_none()
+		);
+
+		// A refresh with nothing new keeps the confirmation closed.
+		let mut refresh = saved.clone();
+		refresh.version = 5;
+		state.apply_snapshot(refresh);
+		tester.pump();
+		assert!(
+			tester
+				.query_by_text("Saved the last minute.")
+				.unwrap()
+				.is_none()
+		);
+
+		// A clip saved just now leads the list with a new id, even though it
+		// reads exactly like the one before, so the confirmation is news.
+		let mut fresh = saved;
+		fresh.version = 6;
+		let earlier = fresh.moments[0].clone();
+		fresh.moments.insert(
+			0,
+			Moment {
+				id: "m2".into(),
+				..earlier
+			},
+		);
+		state.apply_snapshot(fresh);
+		tester.pump();
+		tester.get_by_text("Saved the last minute.").unwrap();
 	}
 
 	fn history_view(query: quant_model::HistoryQuery) -> quant_model::HistoryView {
@@ -2594,6 +3398,31 @@ mod tests {
 			[Command::Forget {
 				ids: vec!["rec-s1".into(), "rec-s2".into()]
 			}]
+		);
+	}
+
+	#[test]
+	fn history_search_keeps_the_typed_words_when_a_reply_rebuilds() {
+		let (mut tester, state, _) = harness(unlocked());
+		tester.tap(&Finder::test_id("tab-History")).unwrap();
+		answer(&state);
+		tester.pump();
+		tester
+			.enter_text(&Finder::test_id("history-search"), "budget")
+			.unwrap();
+		let typed = state.history.get_untracked().query.search;
+		assert_eq!(typed, "budget", "typing asks for the words");
+		answer(&state);
+		tester.pump();
+		assert_eq!(
+			tester
+				.get_by_test_id("history-search")
+				.unwrap()
+				.props
+				.value
+				.as_deref(),
+			Some(typed.as_str()),
+			"the field still shows the words that were typed"
 		);
 	}
 
@@ -2851,7 +3680,7 @@ mod tests {
 	}
 
 	#[test]
-	fn capture_adds_an_app_by_id_and_clears_the_field() {
+	fn capture_adds_an_app_by_enter_and_clears_the_field() {
 		use quant_model::CaptureChange;
 		let (mut tester, state, sent) = harness_sized(unlocked(), 2400.0);
 		tester.tap(&Finder::test_id("tab-Capture")).unwrap();
@@ -2866,13 +3695,32 @@ mod tests {
 		tester
 			.enter_text(&Finder::test_id("capture-add-app"), "com.apple.MobileSMS")
 			.unwrap();
-		tester.tap(&Finder::test_id("capture-add-app-go")).unwrap();
+		assert_eq!(
+			shown(&tester, "capture-add-app"),
+			"com.apple.MobileSMS",
+			"the field commits the draft so a redraw restores it"
+		);
+		// A reply that redraws the settings above keeps the draft on screen.
+		let mut panel = state.capture.get_untracked();
+		panel.busy = true;
+		state.capture.set(panel);
+		tester.pump();
+		assert_eq!(shown(&tester, "capture-add-app"), "com.apple.MobileSMS");
+		press_enter(&mut tester, "capture-add-app");
 		assert_eq!(
 			sent.lock().unwrap().as_slice(),
 			[Command::ChangeCapture(CaptureChange::Exclude {
 				app: "com.apple.MobileSMS".into()
 			})]
 		);
+		assert_eq!(
+			shown(&tester, "capture-add-app"),
+			"",
+			"the submitted field is visibly empty"
+		);
+		// Enter again with the field empty sends no second exclusion.
+		press_enter(&mut tester, "capture-add-app");
+		assert_eq!(sent.lock().unwrap().len(), 1);
 		assert_eq!(state.capture.get_untracked().typed, "");
 		// Locking forgets the settings and what was typed.
 		state.snapshot.set(ready());
@@ -2892,6 +3740,7 @@ mod tests {
 		tester
 			.enter_text(&Finder::test_id("rename-title"), "Budget agreed")
 			.unwrap();
+		assert_eq!(shown(&tester, "rename-title"), "Budget agreed");
 		tester.tap(&Finder::test_id("rename-save")).unwrap();
 		assert_eq!(
 			sent.lock().unwrap().as_slice(),
@@ -3011,6 +3860,20 @@ mod tests {
 		tester
 			.get_by_text("Last used Today 13:30 · key a1b2c3d4e5f6a7b8")
 			.unwrap();
+	}
+
+	#[test]
+	fn the_locked_devices_card_offers_an_inline_unlock() {
+		let (mut tester, state, _) = harness(ready());
+		tester.tap(&Finder::test_id("tab-Devices")).unwrap();
+		tester
+			.get_by_text("Unlock to manage owner devices.")
+			.unwrap();
+		tester.tap(&Finder::test_id("devices-unlock")).unwrap();
+		tester.get_by_text("Quant is locked").unwrap();
+		tester.tap(&Finder::test_id("unlock-cancel")).unwrap();
+		assert_eq!(state.tab.get(), Tab::Devices);
+		tester.get_by_text("Connect a phone").unwrap();
 	}
 
 	#[test]
@@ -3220,5 +4083,125 @@ mod tests {
 			sent.lock().unwrap().as_slice(),
 			[Command::Approve { .. }]
 		));
+	}
+
+	#[test]
+	fn enter_saves_a_rename_once_and_leaves_the_editor() {
+		let (mut tester, state, sent) = harness(ready());
+		tester.tap(&Finder::test_id("tab-Clips")).unwrap();
+		tester.tap(&Finder::test_id("rename-m1")).unwrap();
+		assert_eq!(
+			shown(&tester, "rename-title"),
+			"Budget call",
+			"the editor starts from the title it is changing"
+		);
+		tester
+			.enter_text(&Finder::test_id("rename-title"), "Budget agreed")
+			.unwrap();
+		assert_eq!(
+			shown(&tester, "rename-title"),
+			"Budget agreed",
+			"the field commits the edit rather than keeping the old title"
+		);
+		// An unrelated snapshot refresh keeps the edit on screen.
+		let mut refreshed = ready();
+		refreshed.version += 1;
+		state.snapshot.set(refreshed);
+		tester.pump();
+		assert_eq!(shown(&tester, "rename-title"), "Budget agreed");
+		press_enter(&mut tester, "rename-title");
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[Command::Rename {
+				id: "m1".into(),
+				title: "Budget agreed".into()
+			}]
+		);
+		assert!(tester.query_by_test_id("rename-title").unwrap().is_none());
+	}
+
+	#[test]
+	fn enter_unlocks_once_and_clears_the_passphrase() {
+		let (mut tester, state, sent) = harness(ready());
+		tester.tap(&Finder::test_id("unlock-open")).unwrap();
+		// An empty submission keeps the button's guard: nothing is sent.
+		press_enter(&mut tester, "passphrase");
+		assert!(sent.lock().unwrap().is_empty());
+		tester
+			.enter_text(&Finder::test_id("passphrase"), "correct horse")
+			.unwrap();
+		assert_eq!(
+			shown(&tester, "passphrase"),
+			"correct horse",
+			"the field commits what was typed, so a redraw restores it"
+		);
+		// An unrelated refresh while typing keeps the passphrase on screen.
+		state.snapshot.set(Snapshot {
+			version: 9,
+			..ready()
+		});
+		tester.pump();
+		assert_eq!(shown(&tester, "passphrase"), "correct horse");
+		press_enter(&mut tester, "passphrase");
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[Command::Unlock {
+				passphrase: "correct horse".into()
+			}]
+		);
+		// Submission empties the field at once, before any reply.
+		assert_eq!(shown(&tester, "passphrase"), "");
+		assert_eq!(state.passphrase.get(), "");
+
+		// A refused passphrase leaves the page asking, with nothing to send
+		// again: no old passphrase and no empty unlock on the next Enter. A
+		// refresh that redraws the page keeps the field empty too.
+		state.problem.set(Some("Wrong passphrase.".into()));
+		tester.pump();
+		state.snapshot.set(Snapshot {
+			version: 10,
+			..ready()
+		});
+		tester.pump();
+		assert_eq!(shown(&tester, "passphrase"), "");
+		press_enter(&mut tester, "passphrase");
+		assert_eq!(sent.lock().unwrap().len(), 1);
+	}
+
+	#[test]
+	fn an_audit_date_keeps_its_whole_day_and_time() {
+		let mut snapshot = unlocked();
+		snapshot.owner.as_mut().unwrap().audit[0].at = "Wed 21 Aug 13:23".into();
+		let (mut tester, ..) = harness(snapshot);
+		tester.tap(&Finder::test_id("tab-Audit")).unwrap();
+		let day = tester.get_by_text("Wed 21 Aug").unwrap();
+		assert!(
+			day.frame.width > 52.0,
+			"the old 52 point gutter clipped full dates, got {}",
+			day.frame.width
+		);
+		assert!(tester.get_by_test_id("audit-at-7").unwrap().frame.width >= 84.0);
+		tester.get_by_text("13:23").unwrap();
+		assert_eq!(at_parts("Today 11:58"), ("Today", Some("11:58")));
+		assert_eq!(at_parts("11:58"), ("11:58", None));
+	}
+
+	#[test]
+	fn a_grant_reads_as_history_access_for_any_lookback() {
+		let (mut tester, ..) = harness(unlocked());
+		tester.tap(&Finder::test_id("tab-Agents")).unwrap();
+		tester
+			.get_by_text("History access · No limit · until you remove it")
+			.unwrap();
+
+		let mut bounded = unlocked();
+		let grant = &mut bounded.owner.as_mut().unwrap().grants[0];
+		grant.lookback = "7 days".into();
+		grant.expires = Some("Tomorrow".into());
+		let (mut tester, ..) = harness(bounded);
+		tester.tap(&Finder::test_id("tab-Agents")).unwrap();
+		tester
+			.get_by_text("History access · 7 days · access ends tomorrow")
+			.unwrap();
 	}
 }
