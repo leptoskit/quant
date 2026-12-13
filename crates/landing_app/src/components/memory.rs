@@ -216,9 +216,9 @@ fn HeldClaim() -> Element {
 							.seed(71)
 							.theme(ink.skribble)
 							.on_change(move |text: &str| {
-								super::focus::with_input_focus("claim-field", || {
-									typing.set_claim_draft(text.to_owned());
-								});
+								// The field keeps its node and caret while
+								// typing, so no timer needs to restore them.
+								typing.set_claim_draft(text.to_owned());
 							})
 							.build(),
 					),

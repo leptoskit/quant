@@ -67,6 +67,40 @@ const { chromium } = require('playwright');
     await input.press('Delete');
     await input.pressSequentially('t');
     assert.equal(await input.inputValue(), 'Hot tea only on trains');
+    // Typing keeps the field's own node and caret, so a caret restore queued
+    // by one key must never replay over the visitor's next selection. Holding
+    // zero-delay timers puts that restore after the select-all, the order a
+    // busy main thread can produce on its own.
+    await page.evaluate(() => {
+      window.__heldTimers = [];
+      window.__setTimeout = window.setTimeout;
+      window.setTimeout = (callback, delay, ...args) => {
+        if (delay === 0 && typeof callback === 'function') {
+          window.__heldTimers.push(() => callback(...args));
+          return 0;
+        }
+        return window.__setTimeout(callback, delay, ...args);
+      };
+    });
+    for (let i = 0; i < 3; i++) await input.press('ArrowLeft');
+    await input.press('X');
+    assert.equal(await input.inputValue(), 'HoXt tea only on trains');
+    const selection = () => page.evaluate(() => {
+      const field = document.querySelector('#claim-field input');
+      return [field.selectionStart, field.selectionEnd];
+    });
+    await input.press('ControlOrMeta+A');
+    assert.deepEqual(await selection(), [0, 23]);
+    const afterRestore = await page.evaluate(() => {
+      const held = window.__heldTimers.splice(0);
+      window.setTimeout = window.__setTimeout;
+      for (const callback of held) callback();
+      const field = document.querySelector('#claim-field input');
+      return [field.selectionStart, field.selectionEnd];
+    });
+    assert.deepEqual(afterRestore, [0, 23], 'a queued caret restore must not override the select-all');
+    await input.press('Z');
+    assert.equal(await input.inputValue(), 'Z', 'typing replaces the selection the visitor made');
     await input.press('ControlOrMeta+A');
     await input.pressSequentially('Tea only on trains', { delay: 30 });
     assert.equal(await input.inputValue(), 'Tea only on trains');
