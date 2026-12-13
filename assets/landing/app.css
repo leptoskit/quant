@@ -256,7 +256,6 @@ body {
 }
 
 /* hand-lettered asides */
-.hand,
 #hero-eyebrow,
 #daypage-sub,
 #daypage-heart-label,
@@ -266,7 +265,6 @@ body {
 #grant-agent,
 #audit-sub,
 #profile-sub,
-#profile-margin > span,
 #node-relay-note,
 #relay-tunnel-label,
 #privacy-note,
@@ -953,6 +951,11 @@ li[id^="audit-"] > span:nth-child(4) {
 	margin-top: 2px;
 	opacity: 0.7;
 }
+#claim-held-text-struck {
+	text-decoration: line-through;
+	text-decoration-color: var(--coral);
+	text-decoration-thickness: 2px;
+}
 #claim-actions {
 	gap: 14px;
 	margin-top: 10px;
@@ -1501,18 +1504,10 @@ section[id^="topic-"] h2 {
 		clip-path: inset(0 0 0 0);
 	}
 }
-@keyframes rule-in {
-	from {
-		clip-path: inset(0 100% 0 0);
-	}
-	to {
-		clip-path: inset(0 0 0 0);
-	}
-}
 @supports (animation-timeline: view()) {
 	@media (prefers-reduced-motion: no-preference) {
 		[id$="-rule"] > div {
-			animation: rule-in linear both;
+			animation: ink-in linear both;
 			animation-timeline: view();
 			animation-range: entry 10% entry 90%;
 		}

@@ -12,7 +12,9 @@ crate-type = ["staticlib"]
 # The Windows window: the Win32 runner for the `quant_app` guest, and the
 # window's capability from `quant_service`, which talks to the daemon.
 [target.'cfg(target_os = "windows")'.dependencies]
-leptoskit = { workspace = true, features = ["wasm", "rive", "windows", "codepush-http"] }
+# Include `canvas-renderer` so the workspace lockfile pins `gpu-allocator` to
+# `windows 0.62` alongside `wgpu-hal` when the Windows desktop runner builds.
+leptoskit = { workspace = true, features = ["wasm", "rive", "windows", "codepush-http", "canvas-renderer"] }
 leptoskit_bridge_ffi = { workspace = true, features = ["app", "async-host"] }
 quant_service = { workspace = true }
 windows = { workspace = true }

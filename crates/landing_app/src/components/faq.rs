@@ -9,7 +9,6 @@ use leptoskit_skribble::Sketch;
 use leptoskit_skribble::WiredHighlight;
 
 use crate::components::Section;
-use crate::components::restore_focus;
 use crate::store::Store;
 use crate::theme;
 
@@ -167,7 +166,6 @@ fn question_button(index: usize, question: &'static str, open: bool) -> Element 
 	let store = Store::current();
 	let ink = theme::ink();
 	let id = format!("faq-{index}-button");
-	let focus = id.clone();
 	let shapes = if open {
 		vec![Shape::line((5.0, 13.0), (21.0, 13.0))]
 	} else {
@@ -183,7 +181,6 @@ fn question_button(index: usize, question: &'static str, open: bool) -> Element 
 		.aria_expanded(open)
 		.on_press(move || {
 			store.toggle_faq(index);
-			restore_focus(focus.clone());
 		})
 		.child(Text(question).id(format!("faq-{index}-question")))
 		.child(

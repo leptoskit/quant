@@ -6,7 +6,6 @@ use leptoskit_skribble::HighlightKind;
 use leptoskit_skribble::WiredHighlight;
 
 use crate::components::Lockup;
-use crate::components::restore_focus;
 use crate::routes::Navigation;
 use crate::routes::Route;
 use crate::store::Store;
@@ -52,8 +51,6 @@ pub fn Nav(navigation: &Navigation) -> Element {
 								.accessibility_label(theme::name())
 								.on_press(move || {
 									toggle_theme.cycle_appearance();
-									toggle_theme.apply_to_document();
-									restore_focus("theme-toggle".to_owned());
 								}),
 						)
 						.child(
@@ -106,9 +103,7 @@ pub fn Nav(navigation: &Navigation) -> Element {
 		})
 }
 
-/// The menu button in one state. It is drawn again when the menu opens or
-/// closes, because its `aria-expanded` is part of the element, and focus is
-/// put back on it.
+/// The menu button in one state.
 fn menu_button(store: &Store, open: bool) -> Element {
 	let store = store.clone();
 
@@ -118,7 +113,6 @@ fn menu_button(store: &Store, open: bool) -> Element {
 		.aria_expanded(open)
 		.on_press(move || {
 			store.toggle_nav();
-			restore_focus("menu-toggle".to_owned());
 		})
 }
 
