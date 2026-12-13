@@ -6251,6 +6251,8 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "dispatch2",
+ "getrandom 0.4.3",
+ "http",
  "jiff",
  "leptoskit_bridge",
  "leptoskit_bridge_ffi",
@@ -6269,8 +6271,12 @@ dependencies = [
  "quant_core",
  "quant_model",
  "quant_relay",
+ "reqwest",
  "rqrr",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "zeroize",
 ]

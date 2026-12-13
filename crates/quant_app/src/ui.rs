@@ -821,7 +821,7 @@ fn link_card(link: &Link, daemon: Option<&str>) -> Element {
 					|| "Connected".to_owned(),
 					|v| format!("Your private vault · {v}"),
 				),
-				"Your memory stays on this computer. Only the agents you approve can read it."
+				"Your vault stays on this computer. Only the agents you approve can read it."
 					.to_owned(),
 			)
 		}
@@ -860,7 +860,7 @@ fn phone_card_for(state: &State, panel: PhonePanel) -> Element {
 						.child(
 							Text(
 								"Pair the Quant app on your phone with this computer. The phone \
-								 sends what it notices here; your memory stays on this computer.",
+								 sends what it notices here; your vault stays on this computer.",
 							)
 							.class(MUTED),
 						),
@@ -1000,7 +1000,7 @@ fn moments_tab(state: &State) -> Element {
 	let state = state.clone();
 	For(
 		move || {
-			let (live, note, open, moments) = snapshot.with(|s| {
+			let (live, note, open, moments, drive) = snapshot.with(|s| {
 				// Clips saves whatever the daemon already buffered, so only a
 				// ready link gates its keys; paused or stopped Rewind still
 				// leaves earlier audio to save.
@@ -1020,13 +1020,22 @@ fn moments_tab(state: &State) -> Element {
 					},
 					s.owner.is_some(),
 					s.moments.clone(),
+					s.drive.clone(),
 				)
 			});
-			vec![(live, note, open, moments, renaming.get())]
+			vec![(live, note, open, moments, renaming.get(), drive)]
 		},
 		Clone::clone,
-		move |(live, note, open, moments, renaming)| {
-			moments_view(&state, live, note, open, &moments, renaming.as_deref())
+		move |(live, note, open, moments, renaming, drive)| {
+			moments_view(
+				&state,
+				live,
+				note,
+				open,
+				&moments,
+				renaming.as_deref(),
+				&drive,
+			)
 		},
 	)
 }
@@ -1063,6 +1072,87 @@ fn save_row(state: &State, live: bool, note: Option<&'static str>) -> Element {
 	strip
 }
 
+fn drive_button(state: &State, label: &str, id: &str, action: quant_model::DriveAction) -> Element {
+	let state = state.clone();
+	Button(label.to_owned())
+		.class(QUIET)
+		.test_id(id.to_owned())
+		.on_press(move || state.send(Command::Drive(action.clone())))
+}
+
+fn drive_panel(state: &State, drive: &quant_model::DriveView) -> Element {
+	use quant_model::DriveAction;
+	let mut card = View()
+		.class(CARD)
+		.child(Text("Google Drive backup").class(CARD_TITLE))
+		.child(
+			Text(
+				"Only clips you choose are sent as playable originals outside vault encryption. \
+				 Get everyone’s permission. Local audio stays here.",
+			)
+			.class(MUTED),
+		);
+	if !drive.message.is_empty() {
+		card = card.child(Text(drive.message.clone()).class(MUTED));
+	}
+	if !drive.connected && !drive.busy {
+		return card
+			.child(
+				Text(
+					"Off. Connect to check existing backups and move expired copies to Drive \
+					 trash using your saved period (180 days by default, or 30).",
+				)
+				.class(MUTED),
+			)
+			.child(drive_button(
+				state,
+				"Connect Google Drive",
+				"drive-connect",
+				DriveAction::Connect,
+			));
+	}
+	if drive.connected {
+		let days = if drive.short { 30 } else { 180 };
+		card = card.child(
+			Text(format!(
+				"Trash after {days} days from verification. Changes apply to existing copies \
+				 immediately. Cleanup pauses when disconnected or locked."
+			))
+			.class(MUTED),
+		);
+		if !drive.busy {
+			card = card.child(
+				View()
+					.class("flex-row gap-2")
+					.child(drive_button(
+						state,
+						if drive.short {
+							"Use 180 days"
+						} else {
+							"Use 30 days"
+						},
+						"drive-period",
+						DriveAction::Retention {
+							short: !drive.short,
+						},
+					))
+					.child(drive_button(
+						state,
+						"Check now",
+						"drive-check",
+						DriveAction::Check,
+					)),
+			);
+		}
+	}
+	card.child(drive_button(
+		state,
+		"Disconnect",
+		"drive-stop",
+		DriveAction::Disconnect,
+	))
+}
+
 fn moments_view(
 	state: &State,
 	live: bool,
@@ -1070,6 +1160,7 @@ fn moments_view(
 	open: bool,
 	moments: &[Moment],
 	renaming: Option<&str>,
+	drive: &quant_model::DriveView,
 ) -> Element {
 	let calls = moments
 		.iter()
@@ -1086,6 +1177,12 @@ fn moments_view(
 		.class("gap-4")
 		.child(kit::page("Clips", summary, None))
 		.child(save_row(state, live, note));
+
+	if open && live {
+		view = view.child(drive_panel(state, drive));
+	} else if live {
+		view = view.child(Text("Unlock to back up individual clips to Google Drive.").class(MUTED));
+	}
 	if moments.is_empty() {
 		return view.child(kit::empty(
 			Icon::Clip,
@@ -1103,6 +1200,30 @@ fn moments_view(
 			open,
 			renaming == Some(&moment.id),
 		));
+		if open && live && drive.connected && moment.playable {
+			use quant_model::BackupStatus;
+			let status = drive.clips.get(&moment.id);
+			if let Some(status) = status {
+				list = list.child(
+					Text(match status {
+						BackupStatus::Pending => "Verification pending",
+						BackupStatus::Verified => "Verified on Drive",
+						BackupStatus::Trashed => "Moved to Drive trash",
+					})
+					.class(MUTED),
+				);
+			}
+			if !drive.busy && matches!(status, None | Some(BackupStatus::Pending)) {
+				list = list.child(drive_button(
+					state,
+					"Back up original to Drive",
+					&format!("drive-{}", moment.id),
+					quant_model::DriveAction::Backup {
+						id: moment.id.clone(),
+					},
+				));
+			}
+		}
 	}
 	view = view.child(list);
 	view
@@ -3726,6 +3847,41 @@ mod tests {
 		state.snapshot.set(ready());
 		tester.pump();
 		assert_eq!(state.capture.get_untracked(), CapturePanel::default());
+	}
+
+	#[test]
+	fn drive_requires_unlock_connection_and_individual_selection() {
+		use quant_model::DriveAction;
+		let (mut tester, state, sent) = harness(ready());
+		tester.tap(&Finder::test_id("tab-Clips")).unwrap();
+		assert!(tester.get_by_text("Connect Google Drive").is_err());
+		state.snapshot.set(unlocked());
+		tester.pump();
+		tester.tap(&Finder::test_id("drive-connect")).unwrap();
+		assert!(tester.get_by_text("Back up original to Drive").is_err());
+		let mut snap = unlocked();
+		snap.drive.connected = true;
+		state.snapshot.set(snap.clone());
+		tester.pump();
+		tester.tap(&Finder::test_id("drive-m1")).unwrap();
+		snap.drive
+			.clips
+			.insert("m1".into(), quant_model::BackupStatus::Verified);
+		state.snapshot.set(snap);
+		tester.pump();
+		tester.get_by_text("Verified on Drive").unwrap();
+		assert!(tester.get_by_text("Back up original to Drive").is_err());
+		tester.tap(&Finder::test_id("drive-period")).unwrap();
+		tester.tap(&Finder::test_id("drive-stop")).unwrap();
+		assert_eq!(
+			sent.lock().unwrap().as_slice(),
+			[
+				Command::Drive(DriveAction::Connect),
+				Command::Drive(DriveAction::Backup { id: "m1".into() }),
+				Command::Drive(DriveAction::Retention { short: true }),
+				Command::Drive(DriveAction::Disconnect)
+			]
+		);
 	}
 
 	#[test]

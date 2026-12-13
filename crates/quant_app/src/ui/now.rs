@@ -155,8 +155,8 @@ fn view(state: &State, part: &NowPart) -> Element {
 				.child(theme::icon(Icon::Shield, "w-3.5 h-3.5 text-[#9A93D0]"))
 				.child(
 					Text(
-						"Everything Quant keeps is encrypted and stays on this computer. Only \
-						 agents you approve can read it.",
+						"Your vault is encrypted on this computer. Only agents you approve can \
+						 read it.",
 					)
 					.class(META),
 				),

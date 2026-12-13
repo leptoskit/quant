@@ -29,6 +29,9 @@ pub const DESKTOP_SCOPES: [&str; 3] = ["audio:write", "audio:read", "audio:raw"]
 /// Everything the window shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
+	/// Session-only desktop backup controls.
+	#[serde(default)]
+	pub drive: DriveView,
 	/// Bumped whenever anything below changes.
 	pub version: u64,
 	/// The status line, as the tray shows it.
@@ -279,10 +282,61 @@ pub struct Notice {
 	pub error: bool,
 }
 
+/// Last confirmed state of one selected original.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupStatus {
+	/// Reconcile on next check or retry this clip.
+	Pending,
+	/// The remote checksum matched.
+	Verified,
+	/// Drive acknowledged moving this copy to trash.
+	Trashed,
+}
+
+/// Only display data crosses the bridge. Credentials stay native.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct DriveView {
+	/// A Google account is connected for this unlock.
+	pub connected: bool,
+	/// Authorization or a transfer is running.
+	pub busy: bool,
+	/// Use 30 days instead of the default 180.
+	pub short: bool,
+	/// Progress or a safe diagnostic.
+	pub message: String,
+	/// Clip ids and verification state.
+	pub clips: std::collections::BTreeMap<String, BackupStatus>,
+}
+
+/// Explicit actions on saved originals.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum DriveAction {
+	/// Authorize and check retention, without selecting anything.
+	Connect,
+	/// Cancel and discard the session.
+	Disconnect,
+	/// Change the period for all verified backups.
+	Retention {
+		/// Use 30 days instead of 180.
+		short: bool,
+	},
+	/// Check expired copies now.
+	Check,
+	/// Copy this one saved clip.
+	Backup {
+		/// Id from the current Clips list.
+		id: String,
+	},
+}
+
 /// Something the window asks the service to do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
+	/// Manage backups during an owner session.
+	Drive(DriveAction),
 	/// Look again now.
 	Refresh,
 	/// Open an owner session. The service keeps only the session token, in

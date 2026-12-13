@@ -1,0 +1,529 @@
+//! Installed-app OAuth and Drive v3. Never surface request URLs or provider
+//! bodies.
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use reqwest::Client;
+use reqwest::RequestBuilder;
+use reqwest::Response;
+use reqwest::Url;
+use serde_json::Value;
+use serde_json::json;
+use sha2::Digest;
+use sha2::Sha256;
+use tokio::io::AsyncReadExt;
+use tokio::io::AsyncWriteExt;
+use zeroize::Zeroizing;
+
+use super::Result;
+
+const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
+const API: &str = "https://www.googleapis.com/drive/v3";
+const UPLOAD: &str = "https://www.googleapis.com/upload/drive/v3/files";
+const FAILED: &str = "Drive request failed. Check connectivity, quota and access, then retry.";
+const AUTH: &str = "Could not authorize Drive. Disconnect and try again.";
+const SETUP: &str =
+	"Set QUANT_DRIVE_CLIENT to a Google Desktop client JSON file and restart Quant.";
+const CHUNK: usize = 4 * 1024 * 1024;
+
+pub(super) fn nonce() -> Result<String> {
+	let mut bytes = [0; 32];
+	getrandom::fill(&mut bytes).map_err(|_| AUTH)?;
+	Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn callback(line: &str, state: &str) -> Result<String> {
+	let url = Url::parse(&format!(
+		"http://127.0.0.1/{}",
+		line.strip_prefix("GET /")
+			.and_then(|s| s.split_once(' '))
+			.ok_or(AUTH)?
+			.0
+	))
+	.map_err(|_| AUTH)?;
+	if url.path() != "/" || !url.query_pairs().any(|(k, v)| k == "state" && v == state) {
+		return Err(AUTH);
+	}
+	url.query_pairs()
+		.find(|(k, v)| k == "code" && !v.is_empty())
+		.map(|(_, v)| v.into_owned())
+		.ok_or(AUTH)
+}
+
+async fn authorize(http: &Client) -> Result<String> {
+	let path = std::env::var_os("QUANT_DRIVE_CLIENT").ok_or(SETUP)?;
+	let config: Value =
+		serde_json::from_slice(&std::fs::read(path).map_err(|_| SETUP)?).map_err(|_| SETUP)?;
+	let client = &config["installed"];
+	let id = client["client_id"].as_str().ok_or(SETUP)?;
+	let secret = client["client_secret"].as_str().ok_or(SETUP)?;
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+		.await
+		.map_err(|_| AUTH)?;
+	let redirect = format!("http://{}/", listener.local_addr().map_err(|_| AUTH)?);
+	let state = nonce()?;
+	let verifier = nonce()?;
+	let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+	let url = Url::parse_with_params(
+		"https://accounts.google.com/o/oauth2/v2/auth",
+		[
+			("client_id", id),
+			("redirect_uri", &redirect),
+			("response_type", "code"),
+			("scope", SCOPE),
+			("state", &state),
+			("code_challenge", &challenge),
+			("code_challenge_method", "S256"),
+			("access_type", "online"),
+			("prompt", "select_account"),
+		],
+	)
+	.map_err(|_| AUTH)?;
+	crate::desktop::open_url(url.as_str());
+	let (socket, _) = listener.accept().await.map_err(|_| AUTH)?;
+	let mut request = Vec::new();
+	let mut input = tokio::io::BufReader::new(socket.take(8192));
+	tokio::io::AsyncBufReadExt::read_until(&mut input, b'\n', &mut request)
+		.await
+		.map_err(|_| AUTH)?;
+	let code = callback(std::str::from_utf8(&request).map_err(|_| AUTH)?, &state)?;
+	let confirmation = b"HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nReturn to Quant to check connection status.";
+	let _ = input
+		.into_inner()
+		.into_inner()
+		.write_all(confirmation)
+		.await;
+	let response = http
+		.post("https://oauth2.googleapis.com/token")
+		.form(&[
+			("client_id", id),
+			("client_secret", secret),
+			("redirect_uri", &redirect),
+			("code", &code),
+			("grant_type", "authorization_code"),
+			("code_verifier", &verifier),
+		])
+		.send()
+		.await
+		.map_err(|_| AUTH)?;
+	let data = response.json::<Value>().await.map_err(|_| AUTH)?;
+	if data["scope"] != SCOPE {
+		return Err(AUTH);
+	}
+	Ok(data["access_token"].as_str().ok_or(AUTH)?.to_owned())
+}
+
+pub(super) struct Google {
+	http: Client,
+	token: Zeroizing<String>,
+	pub account: String,
+	#[cfg(test)]
+	pub mock: Option<Box<dyn Fn(reqwest::Request) -> Response + Send + Sync>>,
+}
+
+impl Google {
+	pub async fn connect() -> Result<Self> {
+		let http = Client::builder()
+			.https_only(true)
+			.redirect(reqwest::redirect::Policy::none())
+			.no_proxy()
+			.timeout(Duration::from_secs(60))
+			.build()
+			.map_err(|_| FAILED)?;
+		let token = Zeroizing::new(
+			tokio::time::timeout(Duration::from_secs(180), authorize(&http))
+				.await
+				.map_err(|_| AUTH)??,
+		);
+		let mut g = Self {
+			http,
+			token,
+			account: String::new(),
+			#[cfg(test)]
+			mock: None,
+		};
+		let about = g
+			.json(g.http.get(format!("{API}/about?fields=user(permissionId)")))
+			.await?;
+		let account = about["user"]["permissionId"]
+			.as_str()
+			.filter(|id| !id.is_empty())
+			.ok_or(AUTH)?
+			.to_owned();
+		g.account = account;
+		Ok(g)
+	}
+
+	async fn send(&self, request: RequestBuilder) -> Result<Response> {
+		#[cfg(test)]
+		if let Some(mock) = &self.mock {
+			return Ok(mock(request.build().unwrap()));
+		}
+		let reply = request
+			.bearer_auth(self.token.as_str())
+			.send()
+			.await
+			.map_err(|_| FAILED)?;
+		match reply.status().as_u16() {
+			401 => Err(AUTH),
+			403 => Err("Drive denied access. Check quota and permissions."),
+			429 => Err("Drive is busy. Try again later."),
+			_ => Ok(reply),
+		}
+	}
+
+	async fn json(&self, request: RequestBuilder) -> Result<Value> {
+		let reply = self.send(request).await?;
+		if !reply.status().is_success() {
+			return Err(FAILED);
+		}
+		reply.json().await.map_err(|_| FAILED)
+	}
+
+	pub async fn allocate(&self) -> Result<String> {
+		let data = self
+			.json(self.http.get(format!("{API}/files/generateIds")))
+			.await?;
+		Ok(data["ids"][0].as_str().ok_or(FAILED)?.to_owned())
+	}
+
+	pub async fn get(&self, id: &str) -> Result<Option<Value>> {
+		let response = self
+			.send(self.http.get(format!("{API}/files/{id}")).query(&[(
+				"fields",
+				"id,name,ownedByMe,shared,trashed,parents,mimeType,appProperties,version,size,\
+				 sha256Checksum",
+			)]))
+			.await?;
+		if response.status().as_u16() == 404 {
+			return Ok(None);
+		}
+		if !response.status().is_success() {
+			return Err(FAILED);
+		}
+		Ok(Some(response.json().await.map_err(|_| FAILED)?))
+	}
+
+	pub async fn folder(&self, metadata: &Value) -> Result<()> {
+		self.json(self.http.post(format!("{API}/files")).json(metadata))
+			.await?;
+		Ok(())
+	}
+
+	pub async fn trash(&self, id: &str) -> Result<()> {
+		let data = self
+			.json(
+				self.http
+					.patch(format!("{API}/files/{id}?fields=id,trashed"))
+					.json(&json!({"trashed":true})),
+			)
+			.await?;
+		if data["id"] != id || data["trashed"] != true {
+			return Err(FAILED);
+		}
+		Ok(())
+	}
+
+	pub async fn upload(&self, meta: &Value, bytes: &[u8]) -> Result<()> {
+		let mime = meta["mimeType"].as_str().ok_or(FAILED)?;
+		let start = self
+			.send(
+				self.http
+					.post(format!("{UPLOAD}?uploadType=resumable"))
+					.json(meta)
+					.header("X-Upload-Content-Type", mime)
+					.header("X-Upload-Content-Length", bytes.len()),
+			)
+			.await?;
+		if !start.status().is_success() {
+			return Err(FAILED);
+		}
+		let session = start
+			.headers()
+			.get("Location")
+			.and_then(|s| s.to_str().ok())
+			.ok_or(FAILED)?;
+		if !session.starts_with(&format!("{UPLOAD}?")) {
+			return Err(FAILED);
+		}
+		let mut offset = 0;
+		let mut retries = 0;
+		while offset < bytes.len() {
+			let end = (offset + CHUNK).min(bytes.len());
+			let sent = self
+				.send(
+					self.http
+						.put(session)
+						.header("Content-Type", mime)
+						.header(
+							"Content-Range",
+							format!("bytes {offset}-{}/{}", end - 1, bytes.len()),
+						)
+						.body(bytes[offset..end].to_vec()),
+				)
+				.await;
+			// Probe the server's committed prefix before replaying an uncertain
+			// PUT.
+			let reply = match sent {
+				Ok(r) if !r.status().is_server_error() => r,
+				Err(e) if e != FAILED => return Err(e),
+				_ if retries < 2 => {
+					retries += 1;
+					tokio::time::sleep(Duration::from_secs(retries)).await;
+					self.send(
+						self.http
+							.put(session)
+							.header("Content-Length", 0)
+							.header("Content-Range", format!("bytes */{}", bytes.len())),
+					)
+					.await?
+				}
+				_ => return Err(FAILED),
+			};
+			if reply.status().is_success() {
+				let obj = reply.json::<Value>().await.map_err(|_| FAILED)?;
+				return if obj["id"] == meta["id"] {
+					Ok(())
+				} else {
+					Err(FAILED)
+				};
+			}
+			if reply.status().as_u16() != 308 {
+				return Err(FAILED);
+			}
+			let range = reply
+				.headers()
+				.get("Range")
+				.map(|v| v.to_str().map_err(|_| FAILED))
+				.transpose()?;
+			let next = acknowledged(range, end)?;
+			if next < offset || (next == offset && retries == 0) {
+				return Err(FAILED);
+			}
+			if next > offset {
+				retries = 0;
+			} else {
+				retries += 1;
+				if retries > 3 {
+					return Err(FAILED);
+				}
+			}
+			offset = next;
+		}
+		Err(FAILED)
+	}
+}
+
+fn acknowledged(range: Option<&str>, end: usize) -> Result<usize> {
+	let Some(range) = range else { return Ok(0) };
+	range
+		.strip_prefix("bytes=0-")
+		.and_then(|n| n.parse::<usize>().ok())
+		.and_then(|n| n.checked_add(1))
+		.filter(|n| *n <= end)
+		.ok_or(FAILED)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	#[test]
+	fn validates_callback_and_resume_offsets() {
+		assert_eq!(
+			callback("GET /?state=one&code=a%2Bb HTTP/1.1", "one").unwrap(),
+			"a+b"
+		);
+		assert!(callback("GET /?state=other&code=a HTTP/1.1", "one").is_err());
+		assert_eq!(acknowledged(Some("bytes=0-255"), 512), Ok(256));
+		assert!(acknowledged(Some("bytes=1-255"), 512).is_err());
+		assert!(acknowledged(Some("bytes=0-512"), 512).is_err());
+	}
+}
+
+#[cfg(test)]
+mod synthetic {
+	use std::sync::Arc;
+	use std::sync::Mutex;
+
+	use quant_core::MediaRef;
+
+	use super::*;
+	use crate::drive::Book;
+	use crate::drive::CHANGED;
+	use crate::drive::lock;
+
+	#[derive(Default)]
+	struct Remote {
+		folder: Value,
+		metadata: Value,
+		content: Vec<u8>,
+		complete: bool,
+		uploads: usize,
+		trash: usize,
+		hide_completion: bool,
+	}
+
+	impl Remote {
+		fn respond(&mut self, req: &reqwest::Request) -> Response {
+			let body = req
+				.body()
+				.and_then(reqwest::Body::as_bytes)
+				.unwrap_or_default();
+			let mut reply = http::Response::builder();
+			let data = match (req.method().as_str(), req.url().path()) {
+				("GET", "/drive/v3/files/generateIds") => {
+					json!({"ids":[if self.folder.is_null(){"dir"}else{"copy"}]})
+				}
+				("POST", "/drive/v3/files") => {
+					self.folder = serde_json::from_slice(body).unwrap();
+					self.folder["ownedByMe"] = json!(true);
+					self.folder["shared"] = json!(false);
+					self.folder["trashed"] = json!(false);
+					self.folder["parents"] = json!(["root"]);
+					self.folder.clone()
+				}
+				("GET", "/drive/v3/files/dir") => self.folder.clone(),
+				("GET", "/drive/v3/files/copy") if !self.complete => {
+					reply = reply.status(404);
+					Value::Null
+				}
+				("GET", "/drive/v3/files/copy") => self.metadata.clone(),
+				("POST", "/upload/drive/v3/files") => {
+					self.uploads += 1;
+					self.metadata = serde_json::from_slice(body).unwrap();
+					assert_eq!(self.metadata["parents"], json!(["dir"]));
+					assert!(!self.metadata.to_string().contains("selected-id"));
+					reply = reply.header("Location", format!("{UPLOAD}?session=synthetic"));
+					json!({})
+				}
+				("PUT", "/upload/drive/v3/files") => {
+					if self.content.is_empty() {
+						// Simulate losing the first acknowledgement after a
+						// partial chunk.
+						self.content.extend_from_slice(&body[..262_144]);
+						reply = reply.status(503);
+					} else if body.is_empty() {
+						assert!(
+							req.headers()["content-range"]
+								.to_str()
+								.unwrap()
+								.starts_with("bytes */")
+						);
+						reply = reply.status(308).header("Range", "bytes=0-262143");
+					} else {
+						assert!(
+							req.headers()["content-range"]
+								.to_str()
+								.unwrap()
+								.starts_with("bytes 262144-")
+						);
+						self.content.extend_from_slice(body);
+						self.complete = true;
+						self.metadata["ownedByMe"] = json!(true);
+						self.metadata["shared"] = json!(false);
+						self.metadata["trashed"] = json!(false);
+						self.metadata["size"] = json!(self.content.len().to_string());
+						self.metadata["version"] = json!("1");
+						self.metadata["sha256Checksum"] =
+							json!(format!("{:x}", Sha256::digest(&self.content)));
+						if self.hide_completion {
+							reply = reply.status(403);
+						}
+					}
+					self.metadata.clone()
+				}
+				("PATCH", "/drive/v3/files/copy") => {
+					assert_eq!(
+						serde_json::from_slice::<Value>(body).unwrap(),
+						json!({"trashed":true})
+					);
+					self.trash += 1;
+					json!({"id":"copy","trashed":true})
+				}
+				_ => panic!("unexpected operation"),
+			};
+			reply.body(data.to_string()).unwrap().into()
+		}
+	}
+
+	fn fake(remote: &Arc<Mutex<Remote>>) -> Google {
+		let state = Arc::clone(remote);
+		Google {
+			http: Client::new(),
+			token: Zeroizing::new(String::new()),
+			account: "test".into(),
+			mock: Some(Box::new(move |req| state.lock().unwrap().respond(&req))),
+		}
+	}
+
+	#[tokio::test]
+	async fn selected_original_resumes_reconciles_and_expires_once() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("history");
+		let _lock = lock(&path).unwrap();
+		assert!(lock(&path).is_err());
+		let remote = Arc::new(Mutex::new(Remote {
+			hide_completion: true,
+			..Remote::default()
+		}));
+		let mut g = fake(&remote);
+		let mut book = Book::open(&path, &g).await.unwrap();
+		assert!(!book.short);
+		book.cleanup(&path, &g).await.unwrap();
+		assert_eq!(remote.lock().unwrap().uploads, 0);
+		let bytes = vec![41; CHUNK + 128];
+		let media = MediaRef::of(&bytes, "audio/mp4");
+		assert!(
+			book.upload(&path, &g, "selected-id", &media, &bytes)
+				.await
+				.is_err()
+		);
+		assert_eq!(remote.lock().unwrap().content, bytes);
+		g.account = "other".into();
+		assert!(Book::open(&path, &g).await.is_err());
+		g.account = "test".into();
+		let mut book = Book::open(&path, &g).await.unwrap();
+		book.cleanup(&path, &g).await.unwrap();
+		assert!(
+			book.upload(&path, &g, "selected-id", &media, &bytes)
+				.await
+				.is_err()
+		);
+		assert_eq!(remote.lock().unwrap().uploads, 1);
+		let f = book.files.get_mut("selected-id").unwrap();
+		let when = f.verified.as_ref().unwrap().0;
+		for (short, days) in [(true, 30), (false, 180)] {
+			assert!(!f.due(short, when + days * 86_400 - 1));
+			assert!(f.due(short, when + days * 86_400));
+		}
+		f.verified.as_mut().unwrap().0 -= 31 * 86_400;
+		book.cleanup(&path, &g).await.unwrap();
+		assert_eq!(remote.lock().unwrap().trash, 0);
+		book.short = true;
+		remote.lock().unwrap().folder["shared"] = json!(true);
+		assert_eq!(book.cleanup(&path, &g).await, Err(CHANGED));
+		remote.lock().unwrap().folder["shared"] = json!(false);
+		let original = remote.lock().unwrap().metadata.clone();
+		for (key, value) in [
+			("shared", json!(true)),
+			("ownedByMe", json!(false)),
+			("parents", json!(["other"])),
+			("appProperties", json!({})),
+			("version", json!("2")),
+			("sha256Checksum", json!("changed")),
+			("name", json!("changed")),
+			("id", json!("other")),
+			("size", json!("0")),
+		] {
+			remote.lock().unwrap().metadata[key] = value;
+			book.cleanup(&path, &g).await.unwrap();
+			assert_eq!(remote.lock().unwrap().trash, 0);
+			remote.lock().unwrap().metadata = original.clone();
+		}
+		book.cleanup(&path, &g).await.unwrap();
+		let mut reopened = Book::open(&path, &g).await.unwrap();
+		reopened.cleanup(&path, &g).await.unwrap();
+		assert_eq!(remote.lock().unwrap().trash, 1);
+	}
+}
