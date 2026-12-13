@@ -23,12 +23,15 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::time::Duration;
 
+#[cfg(feature = "watch")]
 use base64::Engine;
+#[cfg(feature = "watch")]
 use base64::engine::general_purpose::STANDARD;
 use leptoskit::guest::sleep;
 use leptoskit::guest::spawn;
 use leptoskit::prelude::GetUntracked;
 use leptoskit::prelude::Set;
+use leptoskit::prelude::Update;
 use leptoskit::prelude::WithUntracked;
 use leptoskit_bridge::Error;
 #[cfg(any(feature = "android", feature = "ios"))]
@@ -57,26 +60,35 @@ use leptoskit_plugin_thermal as thermal;
 use leptoskit_plugin_thermal::guest::Thermal;
 use leptoskit_plugin_watch_sync::SyncStatus;
 use leptoskit_plugin_watch_sync::guest::WatchSync;
+#[cfg(feature = "watch")]
 use leptoskit_plugin_wearable as wearable;
+#[cfg(feature = "watch")]
 use leptoskit_plugin_wearable::guest::Wearable;
 use quant_model::phone::Command;
+#[cfg(companion_ui)]
 use quant_model::phone::CompanionAgentsReply;
+#[cfg(companion_ui)]
 use quant_model::phone::CompanionMessageReply;
+#[cfg(companion_ui)]
 use quant_model::phone::CompanionMessagesReply;
 use quant_model::phone::HEALTH_SECONDS;
 #[cfg(any(feature = "android", feature = "ios"))]
 use quant_model::phone::LINK_NEXT;
 #[cfg(any(feature = "android", feature = "ios"))]
 use quant_model::phone::LINK_PLUGIN;
+#[cfg(feature = "watch")]
 use quant_model::phone::Link;
 use quant_model::phone::MAX_EVENT_PAGES;
+#[cfg(companion_ui)]
 use quant_model::phone::MAX_STATS_STREAMS;
 use quant_model::phone::Reading;
 use quant_model::phone::ReplyData;
-#[cfg(not(feature = "watch"))]
+#[cfg(companion_ui)]
 use quant_model::phone::StatsAccess;
+#[cfg(companion_ui)]
 use quant_model::phone::StatsReply;
 use quant_model::phone::Storage;
+#[cfg(companion_ui)]
 use quant_model::phone::StreamDetailReply;
 use quant_model::phone::TICK_SECONDS;
 use quant_model::phone::USAGE_SECONDS;
@@ -85,7 +97,7 @@ use super::Action;
 use super::Grant;
 #[cfg(any(feature = "android", feature = "ios"))]
 use super::Invite;
-#[cfg(not(feature = "watch"))]
+#[cfg(companion_ui)]
 use super::Segment;
 use super::State;
 use super::Step;
@@ -116,6 +128,7 @@ const WATCH: bool = cfg!(feature = "watch");
 /// Companion topic for pushing the vault pairing link from phone to watch.
 const TOPIC_PAIR_LINK: &str = "/quant/pair";
 /// Companion topic for ferrying a watch reading through a paired phone.
+#[cfg(feature = "watch")]
 const TOPIC_READING_FRAME: &str = "/quant/reading";
 
 thread_local! {
@@ -140,10 +153,14 @@ struct Running {
 	/// Whether a health-store read is under way.
 	health: Cell<bool>,
 	/// Whether on-watch passive sensor monitoring is running.
+	#[cfg(feature = "watch")]
 	wearable: Cell<bool>,
 	/// Whether a high-frequency live wrist-sensor / workout session is active.
+	#[cfg(feature = "watch")]
 	live_workout: Cell<bool>,
 	/// Whether the wearable batch drainer task is running.
+	#[cfg(feature = "watch")]
+	#[allow(clippy::struct_field_names)]
 	wearable_loop_running: Cell<bool>,
 	/// Whether BLE GATT notification draining is running.
 	ble: Cell<bool>,
@@ -151,6 +168,7 @@ struct Running {
 	/// disconnection on pause/stop.
 	ble_connected: RefCell<Vec<String>>,
 	/// Monotonic counter for durable watch companion transfer IDs.
+	#[cfg(feature = "watch")]
 	ferry_seq: Cell<u64>,
 	/// Whether plugins are being started or stopped, and whether that needs
 	/// doing again once it finishes.
@@ -170,11 +188,15 @@ impl Running {
 			generation: Cell::new(0),
 			usage: Cell::new(false),
 			health: Cell::new(false),
+			#[cfg(feature = "watch")]
 			wearable: Cell::new(false),
+			#[cfg(feature = "watch")]
 			live_workout: Cell::new(false),
+			#[cfg(feature = "watch")]
 			wearable_loop_running: Cell::new(false),
 			ble: Cell::new(false),
 			ble_connected: RefCell::new(Vec::new()),
+			#[cfg(feature = "watch")]
 			ferry_seq: Cell::new(0),
 			syncing: Cell::new(false),
 			again: Cell::new(false),
@@ -186,7 +208,7 @@ impl Running {
 
 /// How often the visible Ask segment polls for replies while a message is
 /// waiting for an agent.
-#[cfg(not(feature = "watch"))]
+#[cfg(companion_ui)]
 const ASK_REFRESH: Duration = Duration::from_secs(10);
 
 /// Start following the service and collecting.
@@ -195,7 +217,7 @@ pub fn start(state: &State) {
 	crate::watch::complication::update(state);
 	spawn(follow(state.clone()));
 	spawn(run(state.clone()));
-	#[cfg(not(feature = "watch"))]
+	#[cfg(companion_ui)]
 	spawn(ask_autorefresh(state.clone()));
 	#[cfg(any(feature = "android", feature = "ios"))]
 	spawn(watch_links(state.clone()));
@@ -204,7 +226,7 @@ pub fn start(state: &State) {
 /// Automatically refresh the visible Ask conversation while at least one
 /// message is waiting for an agent reply. Stops querying whenever Ask is not
 /// visible or Ask access is not Ready.
-#[cfg(not(feature = "watch"))]
+#[cfg(companion_ui)]
 async fn ask_autorefresh(state: State) {
 	loop {
 		if sleep(ASK_REFRESH).await.is_err() {
@@ -255,8 +277,10 @@ pub fn act(state: &State, action: Action) {
 				scan_and_subscribe_ble(&state).await;
 			}
 			Action::ToggleLiveWorkout => {
+				#[cfg(feature = "watch")]
 				toggle_live_workout(&state).await;
 			}
+			#[cfg(companion_ui)]
 			Action::LoadVaultCatalog {
 				window,
 				offset,
@@ -284,6 +308,7 @@ pub fn act(state: &State, action: Action) {
 				};
 				state.apply_vault_catalog(request_id, append, stats);
 			}
+			#[cfg(companion_ui)]
 			Action::LoadStreamDetail {
 				stream,
 				window,
@@ -328,6 +353,7 @@ pub fn act(state: &State, action: Action) {
 				};
 				state.apply_stream_detail(request_id, append_channels, append_groups, detail);
 			}
+			#[cfg(companion_ui)]
 			Action::LoadAskAgents { request_id } => {
 				let reply = bridge::send(&Command::CompanionAgents).await;
 				let agents = match reply.data {
@@ -345,6 +371,7 @@ pub fn act(state: &State, action: Action) {
 				};
 				state.apply_ask_agents(request_id, agents);
 			}
+			#[cfg(companion_ui)]
 			Action::LoadAskMessages { limit, request_id } => {
 				let reply = bridge::send(&Command::CompanionMessages { limit: Some(limit) }).await;
 				let messages = match reply.data {
@@ -363,6 +390,7 @@ pub fn act(state: &State, action: Action) {
 				};
 				state.apply_ask_messages(request_id, messages);
 			}
+			#[cfg(companion_ui)]
 			Action::SendAskMessage {
 				to,
 				question,
@@ -390,6 +418,7 @@ pub fn act(state: &State, action: Action) {
 				};
 				state.apply_ask_send(request_id, sent);
 			}
+			#[cfg(companion_ui)]
 			Action::CheckAskMessage { id, request_id } => {
 				let reply = bridge::send(&Command::CompanionMessage { id }).await;
 				let msg = match reply.data {
@@ -444,7 +473,7 @@ async fn watch_links(state: State) {
 						state.problem.set(Some(
 							"That link can't be used. Paste the link `quant link` shows instead."
 								.to_owned(),
-						))
+						));
 					}
 				}
 			}
@@ -602,18 +631,7 @@ async fn refresh(state: &State) {
 			}
 		}
 	};
-	permissions.usage = match AppUsage::new() {
-		Err(_) => Grant::Unavailable,
-		Ok(plugin) => {
-			match plugin.usage_access_status().await {
-				Ok(app_usage::UsageAccessStatus::Granted) => Grant::Granted,
-				Ok(app_usage::UsageAccessStatus::Denied) => Grant::Needed,
-				Ok(app_usage::UsageAccessStatus::Unknown) => Grant::Unknown,
-				Err(Error::Unavailable) => Grant::Unavailable,
-				Err(_) => permissions.usage,
-			}
-		}
-	};
+	permissions.usage = usage_grant(permissions.usage).await;
 	permissions.battery = match Background::new() {
 		Err(_) => Grant::Unavailable,
 		Ok(plugin) => {
@@ -652,30 +670,7 @@ async fn refresh(state: &State) {
 			}
 		}
 	};
-	permissions.wearable = match Wearable::new() {
-		Err(_) => Grant::Unavailable,
-		Ok(plugin) => {
-			match plugin.permission().await {
-				Ok(
-					wearable::Permission::GrantedForeground
-					| wearable::Permission::GrantedBackground,
-				) => Grant::Granted,
-				// watchOS HealthKit hides read authorization status.
-				Ok(wearable::Permission::Unknown) => {
-					if permissions.wearable == Grant::Granted {
-						Grant::Granted
-					} else {
-						Grant::Unknown
-					}
-				}
-				Ok(wearable::Permission::Unsupported) | Err(Error::Unavailable) => {
-					Grant::Unavailable
-				}
-				Ok(_) => Grant::Needed,
-				Err(_) => permissions.wearable,
-			}
-		}
-	};
+	permissions.wearable = wearable_grant(permissions.wearable).await;
 	permissions.bluetooth = match Ble::new() {
 		Err(_) => Grant::Unavailable,
 		Ok(plugin) => {
@@ -696,6 +691,58 @@ async fn refresh(state: &State) {
 	}
 	#[cfg(feature = "watchos")]
 	crate::watch::complication::update(state);
+}
+
+/// Where the on-watch sensor permission stands.
+#[cfg(feature = "watch")]
+async fn wearable_grant(current: Grant) -> Grant {
+	match Wearable::new() {
+		Err(_) => Grant::Unavailable,
+		Ok(plugin) => {
+			match plugin.permission().await {
+				Ok(
+					wearable::Permission::GrantedForeground
+					| wearable::Permission::GrantedBackground,
+				) => Grant::Granted,
+				// watchOS HealthKit hides read authorization status.
+				Ok(wearable::Permission::Unknown) => {
+					if current == Grant::Granted {
+						Grant::Granted
+					} else {
+						Grant::Unknown
+					}
+				}
+				Ok(wearable::Permission::Unsupported) | Err(Error::Unavailable) => {
+					Grant::Unavailable
+				}
+				Ok(_) => Grant::Needed,
+				Err(_) => current,
+			}
+		}
+	}
+}
+
+/// Phones have no wrist sensors.
+#[cfg(not(feature = "watch"))]
+#[allow(clippy::unused_async, reason = "matches the watch signature")]
+async fn wearable_grant(_current: Grant) -> Grant {
+	Grant::Unavailable
+}
+
+/// Where Usage Access stands, keeping `current` when the plugin can't say.
+async fn usage_grant(current: Grant) -> Grant {
+	match AppUsage::new() {
+		Err(_) => Grant::Unavailable,
+		Ok(plugin) => {
+			match plugin.usage_access_status().await {
+				Ok(app_usage::UsageAccessStatus::Granted) => Grant::Granted,
+				Ok(app_usage::UsageAccessStatus::Denied) => Grant::Needed,
+				Ok(app_usage::UsageAccessStatus::Unknown) => Grant::Unknown,
+				Err(Error::Unavailable) => Grant::Unavailable,
+				Err(_) => current,
+			}
+		}
+	}
 }
 
 fn battery_grant(optimization: background::BatteryOptimization) -> Grant {
@@ -780,6 +827,9 @@ async fn allow(state: &State, step: Step) {
 				Err(error) => Err(error),
 			}
 		}
+		#[cfg(not(feature = "watch"))]
+		Step::Wearable => Ok(Some(Grant::Unavailable)),
+		#[cfg(feature = "watch")]
 		Step::Wearable => {
 			match Wearable::new() {
 				Ok(plugin) => {
@@ -788,14 +838,14 @@ async fn allow(state: &State, step: Step) {
 						.await
 						.map(|perm| {
 							Some(match perm {
+								// On watchOS HealthKit keeps read status Unknown after
+								// prompting; mark Granted for this session so sensors start
+								// immediately.
 								wearable::Permission::GrantedForeground
-								| wearable::Permission::GrantedBackground => Grant::Granted,
-								// On watchOS HealthKit keeps read status
-								// Unknown after prompting; mark Granted for
-								// this session so sensors start immediately.
-								wearable::Permission::Unknown => Grant::Granted,
+								| wearable::Permission::GrantedBackground
+								| wearable::Permission::Unknown => Grant::Granted,
 								wearable::Permission::Unsupported => Grant::Unavailable,
-								_ => Grant::Needed,
+								wearable::Permission::Denied => Grant::Needed,
 							})
 						})
 				}
@@ -845,8 +895,13 @@ async fn allow(state: &State, step: Step) {
 			if sleep(Duration::from_secs(2)).await.is_err() {
 				break;
 			}
-			refresh(state).await;
-			if state.permissions.get_untracked().usage == Grant::Granted {
+			// Only Usage Access can change here; asking every plugin again
+			// would cost seven host calls per poll.
+			let usage = usage_grant(state.permissions.get_untracked().usage).await;
+			if usage != state.permissions.with_untracked(|p| p.usage) {
+				state.permissions.update(|p| p.usage = usage);
+			}
+			if usage == Grant::Granted {
 				read_usage(state);
 				break;
 			}
@@ -896,29 +951,28 @@ async fn sync_once(state: &State) {
 	// Start the foreground / background service whenever collecting is active,
 	// decoupled from Location so watches (and health/BLE-only users) still keep
 	// collecting in the background using the appropriate service type.
-	let desired_types = desired_background_types(perms.location == Grant::Granted);
-	if let Some(types) = desired_types {
-		let needs_start =
-			RUN.with(|run| !run.background.get() || run.background_types.get() != types.bits());
-		if needs_start {
-			match start_background(types).await {
-				Ok(()) => {
-					RUN.with(|run| {
-						run.background.set(true);
-						run.background_types.set(types.bits());
-					});
-				}
-				Err(Error::Unavailable) => {}
-				Err(_) if IOS => {}
-				Err(error) => {
-					problem = Some(format!(
-						"Quant can't keep collecting in the background on this device: {error}"
-					));
-				}
+	let types = desired_background_types(perms.location == Grant::Granted);
+	let needs_start =
+		RUN.with(|run| !run.background.get() || run.background_types.get() != types.bits());
+	if needs_start {
+		match start_background(types).await {
+			Ok(()) => {
+				RUN.with(|run| {
+					run.background.set(true);
+					run.background_types.set(types.bits());
+				});
+			}
+			Err(Error::Unavailable) => {}
+			Err(_) if IOS => {}
+			Err(error) => {
+				problem = Some(format!(
+					"Quant can't keep collecting in the background on this device: {error}"
+				));
 			}
 		}
 	}
 
+	#[cfg(feature = "watch")]
 	start_wearable_if_ready(state).await;
 
 	match perms.location {
@@ -973,13 +1027,13 @@ async fn sync_once(state: &State) {
 	state.collector.set(problem);
 }
 
-fn desired_background_types(location_granted: bool) -> Option<background::ForegroundServiceTypes> {
+fn desired_background_types(location_granted: bool) -> background::ForegroundServiceTypes {
 	if WATCH {
-		Some(background::ForegroundServiceTypes::HEALTH)
+		background::ForegroundServiceTypes::HEALTH
 	} else if location_granted {
-		Some(background::ForegroundServiceTypes::LOCATION)
+		background::ForegroundServiceTypes::LOCATION
 	} else {
-		Some(background::ForegroundServiceTypes::DATA_SYNC)
+		background::ForegroundServiceTypes::DATA_SYNC
 	}
 }
 
@@ -1059,18 +1113,11 @@ async fn start_location(background: bool) -> Result<(), Error> {
 }
 
 async fn stop(state: &State) {
+	#[cfg(not(feature = "watch"))]
+	let _ = state;
 	stop_location().await;
-	if RUN.with(|run| run.live_workout.replace(false)) {
-		state.live_workout.set(false);
-		if let Ok(plugin) = Wearable::new() {
-			let _ = plugin.stop_live().await;
-		}
-	}
-	if RUN.with(|run| run.wearable.replace(false))
-		&& let Ok(plugin) = Wearable::new()
-	{
-		let _ = plugin.stop_passive().await;
-	}
+	#[cfg(feature = "watch")]
+	stop_wearable(state).await;
 	if RUN.with(|run| run.ble.replace(false)) {
 		let ids = RUN.with(|run| std::mem::take(&mut *run.ble_connected.borrow_mut()));
 		if let Ok(plugin) = Ble::new() {
@@ -1084,6 +1131,21 @@ async fn stop(state: &State) {
 		if let Ok(plugin) = Background::new() {
 			let _ = plugin.stop().await;
 		}
+	}
+}
+
+#[cfg(feature = "watch")]
+async fn stop_wearable(state: &State) {
+	if RUN.with(|run| run.live_workout.replace(false)) {
+		state.live_workout.set(false);
+		if let Ok(plugin) = Wearable::new() {
+			let _ = plugin.stop_live().await;
+		}
+	}
+	if RUN.with(|run| run.wearable.replace(false))
+		&& let Ok(plugin) = Wearable::new()
+	{
+		let _ = plugin.stop_passive().await;
 	}
 }
 
@@ -1319,8 +1381,8 @@ async fn hand_over(state: &State, reading: &Reading<'_>) {
 	// paired phone over `watch-sync` as a companion fallback. Deterministic
 	// BLAKE3 record IDs and series content hashes deduplicate cleanly when the
 	// watch later reaches the vault directly.
-	if WATCH
-		&& !matches!(reading, Reading::WatchSync(_))
+	#[cfg(feature = "watch")]
+	if !matches!(reading, Reading::WatchSync(_))
 		&& state
 			.snapshot
 			.with_untracked(|s| matches!(s.link, Link::Unreachable { .. } | Link::Unpaired))
@@ -1330,7 +1392,8 @@ async fn hand_over(state: &State, reading: &Reading<'_>) {
 }
 
 /// Start on-watch passive wrist biometric monitoring when permitted (or when
-/// watchOS HealthKit keeps read authorization status `Unknown`).
+/// watchOS `HealthKit` keeps read authorization status `Unknown`).
+#[cfg(feature = "watch")]
 async fn start_wearable_if_ready(state: &State) {
 	let grant = state.permissions.get_untracked().wearable;
 	if !matches!(grant, Grant::Granted | Grant::Unknown) {
@@ -1355,6 +1418,7 @@ async fn start_wearable_if_ready(state: &State) {
 }
 
 /// Start or stop a live continuous wrist-sensor / workout session on a watch.
+#[cfg(feature = "watch")]
 async fn toggle_live_workout(state: &State) {
 	let Ok(plugin) = Wearable::new() else {
 		state.problem.set(Some(
@@ -1410,12 +1474,14 @@ async fn toggle_live_workout(state: &State) {
 	}
 }
 
+#[cfg(feature = "watch")]
 fn ensure_wearable_loop(state: &State) {
 	if !RUN.with(|run| run.wearable_loop_running.replace(true)) {
 		spawn(wearable_loop(state.clone()));
 	}
 }
 
+#[cfg(feature = "watch")]
 async fn wearable_loop(state: State) {
 	let Ok(client) = Client::new(wearable::NAME) else {
 		RUN.with(|run| run.wearable_loop_running.set(false));
@@ -1691,11 +1757,7 @@ async fn push_pair_link_to_watch(state: &State) {
 		));
 		return;
 	};
-	let payload = serde_json::json!({
-		"kind": "pair_link",
-		"link": link,
-	})
-	.to_string();
+	let payload = pair_link_payload(&link);
 	if let Err(error) = plugin
 		.queue_transfer("quant-pair-link", TOPIC_PAIR_LINK, payload.as_bytes())
 		.await
@@ -1706,6 +1768,17 @@ async fn push_pair_link_to_watch(state: &State) {
 	}
 }
 
+/// The `pair_link` message the watch reads.
+fn pair_link_payload(link: &str) -> String {
+	format!("{{\"kind\":\"pair_link\",\"link\":{}}}", json_string(link))
+}
+
+/// `value` as a JSON string literal, without building a `serde_json::Value`.
+fn json_string(value: &str) -> String {
+	serde_json::to_string(value).unwrap_or_default()
+}
+
+#[cfg(feature = "watch")]
 async fn ferry_reading_to_phone(state: &State, frame: &[u8]) {
 	let Ok(plugin) = WatchSync::new() else {
 		return;
@@ -1718,13 +1791,14 @@ async fn ferry_reading_to_phone(state: &State, frame: &[u8]) {
 	} else {
 		"Wear OS watch"
 	};
-	let payload = serde_json::json!({
-		"kind": "reading_frame",
-		"device_id": device_id,
-		"watch_name": watch_name,
-		"frame_b64": STANDARD.encode(frame),
-	})
-	.to_string();
+	let payload = format!(
+		"{{\"kind\":\"reading_frame\",\"device_id\":{},\"watch_name\":\"{watch_name}\",\"\
+		 frame_b64\":\"{}\"}}",
+		device_id
+			.as_deref()
+			.map_or_else(|| "null".to_owned(), json_string),
+		STANDARD.encode(frame),
+	);
 	if plugin
 		.send_message(TOPIC_READING_FRAME, payload.as_bytes())
 		.await

@@ -5,7 +5,6 @@
 //! for an owner passphrase or owner token, and never blocks or alters
 //! write-only collection.
 
-use leptoskit::native::reactive::For;
 use leptoskit::prelude::ActivityIndicator;
 use leptoskit::prelude::Button;
 use leptoskit::prelude::Element;
@@ -23,18 +22,39 @@ use quant_model::phone::StatsAccess;
 use quant_model::phone::StatsState;
 
 use super::State;
+use crate::slot;
 use crate::theme;
 use crate::theme::Icon;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct AccessPart {
+struct AccessView<'a> {
 	focus: CompanionCapability,
-	this_state: StatsState,
-	other_state: StatsState,
-	change: Option<CompanionChange>,
+	this_state: &'a StatsState,
+	other_state: &'a StatsState,
+	change: Option<&'a CompanionChange>,
 	cap_stats: bool,
 	cap_ask: bool,
-	manage: bool,
+}
+
+fn access_key(part: &AccessView<'_>) -> u64 {
+	if part.change.is_some() {
+		return 1;
+	}
+	match part.this_state.access {
+		StatsAccess::Unpaired => 2,
+		StatsAccess::Checking => 3,
+		StatsAccess::Pending { .. } => 4,
+		StatsAccess::NotRequested => {
+			if matches!(part.other_state.access, StatsAccess::Pending { .. }) {
+				5
+			} else {
+				6
+			}
+		}
+		StatsAccess::Restricted => 7,
+		StatsAccess::Revoked => 8,
+		StatsAccess::Unreachable { .. } => 9,
+		StatsAccess::Ready => 10,
+	}
 }
 
 /// Companion access request, approval, pending capability update, restricted,
@@ -45,40 +65,33 @@ pub(crate) fn access_card(state: &State, focus: CompanionCapability) -> Element 
 	let cap_ask = state.cap_ask;
 	let manage = state.manage_access;
 	let state = state.clone();
-	For(
-		move || {
-			let cap_stats = cap_stats.get();
-			let cap_ask = cap_ask.get();
-			let manage = manage.get();
-			vec![snapshot.with(|s| {
-				let (this_state, other_state) = match focus {
-					CompanionCapability::StatsSummary => (s.stats.clone(), s.ask.clone()),
-					CompanionCapability::AskAgents => (s.ask.clone(), s.stats.clone()),
-				};
-				AccessPart {
-					focus,
-					this_state,
-					other_state,
-					change: s.companion_change.clone(),
-					cap_stats,
-					cap_ask,
-					manage,
-				}
-			})]
-		},
-		Clone::clone,
-		move |part| render_access(&state, &part),
-	)
+	slot::dyn_keyed(move || {
+		let manage = manage.get();
+		snapshot.with(|s| {
+			let (this_state, other_state) = match focus {
+				CompanionCapability::StatsSummary => (&s.stats, &s.ask),
+				CompanionCapability::AskAgents => (&s.ask, &s.stats),
+			};
+			// When the focused capability is already Ready, only render this
+			// card if the owner opened Manage Access or has a pending change.
+			if this_state.access == StatsAccess::Ready && !manage && s.companion_change.is_none() {
+				return None;
+			}
+			let part = AccessView {
+				focus,
+				this_state,
+				other_state,
+				change: s.companion_change.as_ref(),
+				cap_stats: cap_stats.get(),
+				cap_ask: cap_ask.get(),
+			};
+			Some((access_key(&part), render_access(&state, &part)))
+		})
+	})
 }
 
-fn render_access(state: &State, part: &AccessPart) -> Element {
-	// When the focused capability is already Ready, only render this card if
-	// the owner opened Manage Access or has a pending capability change.
-	if part.this_state.access == StatsAccess::Ready && !part.manage && part.change.is_none() {
-		return View();
-	}
-
-	if let Some(change) = &part.change {
+fn render_access(state: &State, part: &AccessView<'_>) -> Element {
+	if let Some(change) = part.change {
 		return pending_change_card(state, change, part);
 	}
 
@@ -94,6 +107,10 @@ fn render_access(state: &State, part: &AccessPart) -> Element {
 		}
 		StatsAccess::Checking => {
 			let refresh = state.clone();
+			let test_id = match part.focus {
+				CompanionCapability::StatsSummary => "companion-checking-stats",
+				CompanionCapability::AskAgents => "companion-checking-ask",
+			};
 			View()
 				.class(theme::CARD)
 				.child(
@@ -103,7 +120,7 @@ fn render_access(state: &State, part: &AccessPart) -> Element {
 						.child(
 							Text("Checking access…")
 								.class(theme::HEADING)
-								.test_id(format!("companion-checking-{}", cap_id(part.focus))),
+								.test_id(test_id),
 						),
 				)
 				.child(Text("Confirming what this phone can use.").class(theme::MUTED))
@@ -131,6 +148,10 @@ fn render_access(state: &State, part: &AccessPart) -> Element {
 		StatsAccess::Unreachable { reason } => {
 			let retry = state.clone();
 			let focus = part.focus;
+			let test_id = match focus {
+				CompanionCapability::StatsSummary => "companion-offline-stats",
+				CompanionCapability::AskAgents => "companion-offline-ask",
+			};
 			View()
 				.class(theme::CARD)
 				.child(
@@ -143,7 +164,7 @@ fn render_access(state: &State, part: &AccessPart) -> Element {
 								.child(
 									Text("Vault out of reach")
 										.class(theme::HEADING)
-										.test_id(format!("companion-offline-{}", cap_id(focus))),
+										.test_id(test_id),
 								)
 								.child(Text(reason.clone()).class(theme::MUTED)),
 						),
@@ -171,7 +192,7 @@ fn render_access(state: &State, part: &AccessPart) -> Element {
 	}
 }
 
-fn capability_toggles(state: &State, part: &AccessPart) -> Element {
+fn capability_toggles(state: &State, part: &AccessView<'_>) -> Element {
 	let stats_sig = state.cap_stats;
 	let ask_sig = state.cap_ask;
 	View()
@@ -237,7 +258,7 @@ fn selected_capabilities(state: &State) -> Vec<CompanionCapability> {
 	caps
 }
 
-fn request_card(state: &State, part: &AccessPart, managing: bool) -> Element {
+fn request_card(state: &State, part: &AccessView<'_>, managing: bool) -> Element {
 	let request = state.clone();
 	let close = state.clone();
 	let forget = state.clone();
@@ -366,7 +387,7 @@ fn pending_other_card(
 	state: &State,
 	code: &str,
 	approve: Option<&str>,
-	part: &AccessPart,
+	part: &AccessView<'_>,
 ) -> Element {
 	let update = state.clone();
 	let check = state.clone();
@@ -413,7 +434,7 @@ fn pending_other_card(
 		)
 }
 
-fn pending_change_card(state: &State, change: &CompanionChange, part: &AccessPart) -> Element {
+fn pending_change_card(state: &State, change: &CompanionChange, part: &AccessView<'_>) -> Element {
 	let check = state.clone();
 	let cancel = state.clone();
 	let focus = part.focus;
@@ -470,7 +491,7 @@ fn pending_change_card(state: &State, change: &CompanionChange, part: &AccessPar
 		)
 }
 
-fn restricted_card(state: &State, part: &AccessPart) -> Element {
+fn restricted_card(state: &State, part: &AccessView<'_>) -> Element {
 	let request = state.clone();
 	let forget = state.clone();
 	let (heading, detail) = match part.focus {
@@ -548,7 +569,7 @@ fn restricted_card(state: &State, part: &AccessPart) -> Element {
 		)
 }
 
-fn revoked_card(state: &State, part: &AccessPart) -> Element {
+fn revoked_card(state: &State, part: &AccessView<'_>) -> Element {
 	let request = state.clone();
 	let reason = part.this_state.problem.clone().unwrap_or_else(|| {
 		"This phone's access was denied, revoked, or expired. Recording keeps working.".to_owned()

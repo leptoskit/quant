@@ -194,7 +194,6 @@ fn Diagram() -> Element {
 			View()
 				.id("relay-tunnel")
 				.aria_hidden(true)
-				.child(View().id("relay-tunnel-line"))
 				.child(
 					View()
 						.id("relay-tunnel-lock")

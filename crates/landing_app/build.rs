@@ -8,12 +8,14 @@ use std::path::PathBuf;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
 	leptoskit_build::platforms()?;
 
-	let css_path = Path::new("../../assets/landing/app.css");
-	println!("cargo:rerun-if-changed={}", css_path.display());
-	let raw = fs::read_to_string(css_path)?;
-	let minified = minify_css(&raw);
-	let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is set"));
-	fs::write(out_dir.join("app.min.css"), minified)?;
+	if std::env::var_os("CARGO_FEATURE_SSR").is_some() {
+		let css_path = Path::new("../../assets/landing/app.css");
+		println!("cargo:rerun-if-changed={}", css_path.display());
+		let raw = fs::read_to_string(css_path)?;
+		let minified = minify_css(&raw);
+		let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is set"));
+		fs::write(out_dir.join("app.min.css"), minified)?;
+	}
 	Ok(())
 }
 

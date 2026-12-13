@@ -4,10 +4,6 @@
 //! Each field has its own signal. The app also reads the appearance so the
 //! hand-drawn ink is rebuilt when the palette changes.
 
-#[cfg(all(target_arch = "wasm32", feature = "web"))]
-use leptoskit::prelude::Get;
-#[cfg(all(target_arch = "wasm32", feature = "web"))]
-use leptoskit::prelude::GetUntracked;
 use leptoskit::prelude::Set;
 use leptoskit::prelude::Update;
 use leptoskit::prelude::With;
@@ -16,7 +12,7 @@ use leptoskit::store::ArcField;
 use leptoskit::store::ArcStore;
 
 /// Which palette the page wears.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 pub enum Appearance {
 	/// Follow the system preference: warm paper or chalk on charcoal, live.
 	#[default]
@@ -70,13 +66,6 @@ impl Default for State {
 #[derive(Clone, Default)]
 pub struct Store {
 	state: ArcStore<State>,
-	/// Whether the browser-only state has been restored and its listeners
-	/// installed. The app renders many times; this happens once.
-	#[cfg_attr(
-		not(all(target_arch = "wasm32", feature = "web")),
-		allow(dead_code, reason = "only the browser restores its state")
-	)]
-	initialized: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Store {
@@ -181,88 +170,6 @@ impl Store {
 	pub fn approve_claim(&self) {
 		self.state.clone().claim_approved().set(true);
 	}
-}
-
-/// The key the chosen palette is remembered under in the browser.
-#[cfg(all(target_arch = "wasm32", feature = "web"))]
-const STORAGE_KEY: &str = "quant-landing-appearance";
-
-#[cfg(all(target_arch = "wasm32", feature = "web"))]
-impl Store {
-	/// Restores the visitor's palette, applies it, and closes the menu when
-	/// the route changes. Runs once per page, after hydration, and leaves the
-	/// signals alone afterwards.
-	pub fn install_browser_state(&self, navigation: &crate::routes::Navigation) {
-		if self
-			.initialized
-			.swap(true, std::sync::atomic::Ordering::AcqRel)
-		{
-			return;
-		}
-		self.restore_appearance();
-		self.apply_to_document();
-		let store = self.clone();
-		let current = navigation.clone();
-		leptoskit::reactive::Effect::new(move |_previous: Option<()>| {
-			current.current();
-			if store.nav_open().get_untracked() {
-				store.nav_open().set(false);
-			}
-		});
-	}
-
-	/// Reads the palette the visitor chose last time, once, after the page
-	/// has hydrated so the first paint always matches the server's.
-	pub fn restore_appearance(&self) {
-		let saved = web_sys::window()
-			.and_then(|window| window.local_storage().ok().flatten())
-			.and_then(|storage| storage.get_item(STORAGE_KEY).ok().flatten());
-		match saved.as_deref() {
-			Some("light") => self.appearance().set(Appearance::Light),
-			Some("dark") => self.appearance().set(Appearance::Dark),
-			_ => {}
-		}
-	}
-
-	/// Writes the palette onto the document, where the page's stylesheet
-	/// reads it, and remembers it. Reads the appearance, so an effect that
-	/// calls this runs again whenever the palette changes.
-	pub fn apply_to_document(&self) {
-		let appearance = self.appearance().get();
-		let value = match appearance {
-			Appearance::System => None,
-			Appearance::Light => Some("light"),
-			Appearance::Dark => Some("dark"),
-		};
-		if let Some(root) = web_sys::window()
-			.and_then(|window| window.document())
-			.and_then(|document| document.document_element())
-		{
-			match value {
-				Some(value) => {
-					let _ = root.set_attribute("data-theme", value);
-				}
-				None => {
-					let _ = root.remove_attribute("data-theme");
-				}
-			}
-		}
-		if let Some(storage) =
-			web_sys::window().and_then(|window| window.local_storage().ok().flatten())
-		{
-			let _ = match value {
-				Some(value) => storage.set_item(STORAGE_KEY, value),
-				None => storage.remove_item(STORAGE_KEY),
-			};
-		}
-	}
-}
-
-/// Native/SSR construction has no document to paint.
-#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
-impl Store {
-	/// Nothing to write outside a browser.
-	pub fn apply_to_document(&self) {}
 }
 
 #[cfg(test)]

@@ -10,53 +10,89 @@
 //! it shows, so a new snapshot rebuilds only what changed and the pairing
 //! link being typed keeps its text.
 
+#[cfg(companion_ui)]
 pub mod ask;
 pub mod bridge;
 #[cfg(all(target_arch = "wasm32", feature = "phone"))]
 pub mod collect;
+#[cfg(companion_ui)]
 pub mod companion;
+#[cfg(companion_ui)]
 pub mod splash;
+#[cfg(companion_ui)]
 pub mod vault;
 
 use std::sync::Arc;
 
+#[cfg(companion_ui)]
 use leptoskit::native::animation::Presence;
+#[cfg(companion_ui)]
 use leptoskit::native::animation::Spring;
+#[cfg(companion_ui)]
 use leptoskit::native::reactive::For;
+#[cfg(companion_ui)]
 use leptoskit::native::reactive::Show;
+#[cfg(companion_ui)]
 use leptoskit::prelude::ActivityIndicator;
+#[cfg(companion_ui)]
 use leptoskit::prelude::Button;
+#[cfg(companion_ui)]
 use leptoskit::prelude::Element;
+#[cfg(companion_ui)]
 use leptoskit::prelude::Get;
+#[cfg(companion_ui)]
 use leptoskit::prelude::GetUntracked;
 use leptoskit::prelude::RwSignal;
+#[cfg(companion_ui)]
 use leptoskit::prelude::ScrollView;
 use leptoskit::prelude::Set;
+#[cfg(companion_ui)]
 use leptoskit::prelude::Switch;
+#[cfg(companion_ui)]
 use leptoskit::prelude::Text;
+#[cfg(companion_ui)]
 use leptoskit::prelude::TextInput;
+#[cfg(companion_ui)]
 use leptoskit::prelude::Update;
+#[cfg(companion_ui)]
 use leptoskit::prelude::View;
+#[cfg(companion_ui)]
 use leptoskit::prelude::With;
 use leptoskit::prelude::WithUntracked;
+#[cfg(companion_ui)]
 use leptoskit::prelude::component;
 use quant_model::phone::Command;
+#[cfg(companion_ui)]
 use quant_model::phone::CompanionAgentsReply;
+#[cfg(companion_ui)]
 use quant_model::phone::CompanionCapability;
+#[cfg(companion_ui)]
 use quant_model::phone::CompanionMessageReply;
+#[cfg(companion_ui)]
 use quant_model::phone::CompanionMessagesReply;
+#[cfg(companion_ui)]
 use quant_model::phone::Link;
 use quant_model::phone::Snapshot;
+#[cfg(companion_ui)]
 use quant_model::phone::Source;
+#[cfg(companion_ui)]
 use quant_model::phone::SourceRow;
+#[cfg(companion_ui)]
 use quant_model::phone::StatsAccess;
+#[cfg(companion_ui)]
 use quant_model::phone::StatsDetail;
+#[cfg(companion_ui)]
 use quant_model::phone::StatsReply;
+#[cfg(companion_ui)]
 use quant_model::phone::StatsWindow;
+#[cfg(companion_ui)]
 use quant_model::phone::Storage;
+#[cfg(companion_ui)]
 use quant_model::phone::StreamDetailReply;
 
+#[cfg(companion_ui)]
 use crate::theme;
+#[cfg(companion_ui)]
 use crate::theme::Icon;
 
 /// Where one thing the owner has to allow stands.
@@ -87,6 +123,7 @@ pub enum LoadState {
 	Refreshing,
 }
 
+#[cfg(companion_ui)]
 impl LoadState {
 	/// Whether a read is in flight.
 	pub(crate) fn loading(self) -> bool {
@@ -325,7 +362,10 @@ impl Step {
 		Step::Wearable,
 		Step::Bluetooth,
 	];
+}
 
+#[cfg(companion_ui)]
+impl Step {
 	fn title(self) -> &'static str {
 		match self {
 			Step::Location => "Location",
@@ -468,6 +508,7 @@ impl Permissions {
 }
 
 /// The three top-level segments of the paired phone companion.
+#[cfg(companion_ui)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Segment {
 	/// Collection status, permissions, delivery, wearables, and sources.
@@ -479,6 +520,7 @@ pub enum Segment {
 	Ask,
 }
 
+#[cfg(companion_ui)]
 impl Segment {
 	/// Every segment in navigation order.
 	pub const ALL: [Segment; 3] = [Segment::Phone, Segment::Vault, Segment::Ask];
@@ -519,6 +561,7 @@ pub enum Action {
 	/// watch target.
 	ToggleLiveWorkout,
 	/// Fetch one bounded page of the Vault stream catalog.
+	#[cfg(companion_ui)]
 	LoadVaultCatalog {
 		/// Window to summarise.
 		window: StatsWindow,
@@ -530,6 +573,7 @@ pub enum Action {
 		request_id: u64,
 	},
 	/// Fetch on-demand detail for one Vault stream.
+	#[cfg(companion_ui)]
 	LoadStreamDetail {
 		/// Stream id.
 		stream: String,
@@ -547,11 +591,13 @@ pub enum Action {
 		request_id: u64,
 	},
 	/// Fetch approved agents from the companion directory.
+	#[cfg(companion_ui)]
 	LoadAskAgents {
 		/// Request sequence number used to discard stale replies.
 		request_id: u64,
 	},
 	/// Fetch this phone's own companion messages and actual replies.
+	#[cfg(companion_ui)]
 	LoadAskMessages {
 		/// Maximum messages to fetch.
 		limit: usize,
@@ -559,6 +605,7 @@ pub enum Action {
 		request_id: u64,
 	},
 	/// Submit a question to an approved agent with a stable idempotency key.
+	#[cfg(companion_ui)]
 	SendAskMessage {
 		/// Recipient agent id.
 		to: String,
@@ -570,6 +617,7 @@ pub enum Action {
 		request_id: u64,
 	},
 	/// Refresh one companion message and any actual reply.
+	#[cfg(companion_ui)]
 	CheckAskMessage {
 		/// Message id.
 		id: String,
@@ -604,21 +652,31 @@ pub struct State {
 	/// Whether the owner has left the welcome screen to pair this phone.
 	pub pairing: RwSignal<bool>,
 	/// Which of the three companion segments is active.
+	#[cfg(companion_ui)]
 	pub segment: RwSignal<Segment>,
 	/// In-memory Vault stats session state (cleared on vault/access change).
+	#[cfg(companion_ui)]
 	pub vault_ui: RwSignal<vault::VaultUiState>,
 	/// In-memory Ask session state (cleared on vault/access change).
+	#[cfg(companion_ui)]
 	pub ask_ui: RwSignal<ask::AskUiState>,
 	/// Selected Vault stats toggle when requesting or updating companion
 	/// access.
+	#[cfg(companion_ui)]
 	pub cap_stats: RwSignal<bool>,
 	/// Selected Ask toggle when requesting or updating companion access.
+	#[cfg(companion_ui)]
 	pub cap_ask: RwSignal<bool>,
 	/// Whether the inline companion access card is open while Ready.
+	#[cfg(companion_ui)]
 	pub manage_access: RwSignal<bool>,
+	#[cfg(companion_ui)]
 	last_vault_gen: RwSignal<u64>,
+	#[cfg(companion_ui)]
 	last_vault: RwSignal<Option<String>>,
+	#[cfg(companion_ui)]
 	last_stats_access: RwSignal<StatsAccess>,
+	#[cfg(companion_ui)]
 	last_ask_access: RwSignal<StatsAccess>,
 	act: Act,
 }
@@ -636,18 +694,28 @@ impl State {
 			live_workout: RwSignal::new(false),
 			splash: RwSignal::new(false),
 			pairing: RwSignal::new(false),
+			#[cfg(companion_ui)]
 			segment: RwSignal::new(Segment::Phone),
+			#[cfg(companion_ui)]
 			vault_ui: RwSignal::new(vault::VaultUiState::default()),
+			#[cfg(companion_ui)]
 			ask_ui: RwSignal::new(ask::AskUiState {
 				message_limit: 50,
 				..ask::AskUiState::default()
 			}),
+			#[cfg(companion_ui)]
 			cap_stats: RwSignal::new(true),
+			#[cfg(companion_ui)]
 			cap_ask: RwSignal::new(false),
+			#[cfg(companion_ui)]
 			manage_access: RwSignal::new(false),
+			#[cfg(companion_ui)]
 			last_vault_gen: RwSignal::new(0),
+			#[cfg(companion_ui)]
 			last_vault: RwSignal::new(None),
+			#[cfg(companion_ui)]
 			last_stats_access: RwSignal::new(StatsAccess::NotRequested),
+			#[cfg(companion_ui)]
 			last_ask_access: RwSignal::new(StatsAccess::NotRequested),
 			act,
 		}
@@ -664,8 +732,16 @@ impl State {
 		self.act(Action::Command(command));
 	}
 
+	/// Apply a fresh service [`Snapshot`], skipping notifications when
+	/// nothing changed.
+	#[cfg(not(companion_ui))]
+	pub fn apply_snapshot(&self, snapshot: Snapshot) {
+		crate::slot::set_if_changed(self.snapshot, snapshot);
+	}
+
 	/// Apply a fresh service [`Snapshot`], clearing in-memory Vault and Ask
 	/// session data whenever the vault identity or companion access changes.
+	#[cfg(companion_ui)]
 	pub fn apply_snapshot(&self, snapshot: Snapshot) {
 		let prev_gen = self.last_vault_gen.get_untracked();
 		let vault_eq = self
@@ -763,7 +839,10 @@ impl State {
 			self.reload_ask();
 		}
 	}
+}
 
+#[cfg(companion_ui)]
+impl State {
 	/// Align the capability selection switches with what is already enabled
 	/// plus the focused segment's capability.
 	pub(crate) fn sync_capability_toggles(&self, focus: CompanionCapability) {
@@ -1414,6 +1493,7 @@ impl State {
 	}
 }
 
+#[cfg(companion_ui)]
 /// The whole screen. One stage is built at a time, keyed so a pairing step
 /// keeps its typed link and a snapshot does not rebuild the stage beneath it.
 ///
@@ -1441,6 +1521,7 @@ pub fn Screen(state: State) -> Element {
 		.children(splash.get().then(splash::splash))
 }
 
+#[cfg(companion_ui)]
 /// Pinned header shown only in [`Stage::Home`]: brand mark, recording pill,
 /// and the three-segment `Phone · Vault · Ask` navigation bar.
 fn home_header(state: &State) -> Element {
@@ -1463,6 +1544,7 @@ fn home_header(state: &State) -> Element {
 	)
 }
 
+#[cfg(companion_ui)]
 /// Three-segment navigation (`Phone · Vault · Ask`), sized to fit cleanly at
 /// 390px wide without clipping or wrapping.
 fn segment_bar(state: &State) -> Element {
@@ -1494,6 +1576,7 @@ fn segment_bar(state: &State) -> Element {
 	)
 }
 
+#[cfg(companion_ui)]
 /// Which stage the screen shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Stage {
@@ -1505,6 +1588,7 @@ enum Stage {
 	Home,
 }
 
+#[cfg(companion_ui)]
 /// The stage a link and the owner's choice lead to.
 fn stage(link: &Link, pairing: bool) -> Stage {
 	match link {
@@ -1514,6 +1598,7 @@ fn stage(link: &Link, pairing: bool) -> Stage {
 	}
 }
 
+#[cfg(companion_ui)]
 fn stage_view(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let pairing = state.pairing;
@@ -1534,6 +1619,7 @@ fn stage_view(state: &State) -> Element {
 	)
 }
 
+#[cfg(companion_ui)]
 /// The card for one link the operating system delivered.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct InvitePart {
@@ -1541,6 +1627,7 @@ struct InvitePart {
 	replace: bool,
 }
 
+#[cfg(companion_ui)]
 /// Shows a link the app received, above whichever stage is open.
 ///
 /// Receiving a link only fills this card. The vault is replaced or paired
@@ -1621,6 +1708,7 @@ fn invite_card(state: &State) -> Element {
 	)
 }
 
+#[cfg(companion_ui)]
 /// The first thing a new owner sees: connecting to desktop Quant and the three
 /// promises that make it worth handing over a phone.
 fn welcome_view(state: &State) -> Element {
@@ -1691,6 +1779,7 @@ fn welcome_view(state: &State) -> Element {
 		)
 }
 
+#[cfg(companion_ui)]
 /// One of the welcome screen's three promises, rising into place in turn.
 fn promise(n: u8, icon: Icon, title: &'static str, text: &'static str) -> Element {
 	View()
@@ -1710,6 +1799,7 @@ fn promise(n: u8, icon: Icon, title: &'static str, text: &'static str) -> Elemen
 		)
 }
 
+#[cfg(companion_ui)]
 /// Pairing: the link, then the code the owner approves.
 fn pair_stage(state: &State) -> Element {
 	let snapshot = state.snapshot;
@@ -1748,6 +1838,7 @@ fn pair_stage(state: &State) -> Element {
 		))
 }
 
+#[cfg(companion_ui)]
 /// Paired: switches cleanly between Phone, Vault, and Ask.
 fn home_view(state: &State) -> Element {
 	let segment = state.segment;
@@ -1765,6 +1856,7 @@ fn home_view(state: &State) -> Element {
 	)
 }
 
+#[cfg(companion_ui)]
 /// The Phone segment: recording status, vault connection, permissions,
 /// delivery, wearables, and local sources.
 fn phone_segment(state: &State) -> Element {
@@ -1782,6 +1874,7 @@ fn phone_segment(state: &State) -> Element {
 		.child(collecting_card(state))
 }
 
+#[cfg(companion_ui)]
 /// The mark and wordmark on the left, whether the phone is recording on the
 /// right.
 fn top_bar(state: &State) -> Element {
@@ -1801,6 +1894,7 @@ fn top_bar(state: &State) -> Element {
 		))
 }
 
+#[cfg(companion_ui)]
 /// The recording or paused pill.
 fn status_pill(collecting: bool) -> Element {
 	let (pill, dot, label, ink) = if collecting {
@@ -1824,6 +1918,7 @@ fn status_pill(collecting: bool) -> Element {
 		.child(Text(label).class(ink))
 }
 
+#[cfg(companion_ui)]
 /// What the phone is doing now, and the switch that starts or stops it.
 fn hero(state: &State) -> Element {
 	let snapshot = state.snapshot;
@@ -1882,6 +1977,7 @@ fn hero(state: &State) -> Element {
 		))
 }
 
+#[cfg(companion_ui)]
 /// Shown only when the encrypted spool can't be opened.
 fn storage_card(state: &State) -> Element {
 	let snapshot = state.snapshot;
@@ -1926,6 +2022,7 @@ fn storage_card(state: &State) -> Element {
 	)
 }
 
+#[cfg(companion_ui)]
 /// What the vault card shows, as a region key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct VaultPart {
@@ -1934,6 +2031,7 @@ struct VaultPart {
 	approve: Option<String>,
 }
 
+#[cfg(companion_ui)]
 fn vault_card(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let state = state.clone();
@@ -1952,6 +2050,7 @@ fn vault_card(state: &State) -> Element {
 	)
 }
 
+#[cfg(companion_ui)]
 fn vault_view(state: &State, part: &VaultPart) -> Element {
 	let place = part.vault.clone().unwrap_or_default();
 	match &part.link {
@@ -2109,6 +2208,7 @@ fn vault_view(state: &State, part: &VaultPart) -> Element {
 	}
 }
 
+#[cfg(companion_ui)]
 /// Connecting: scan desktop Quant's QR code or open a Quant link first, with
 /// paste always available as a fallback.
 fn pair_view(state: &State) -> Element {
@@ -2170,6 +2270,7 @@ fn pair_view(state: &State) -> Element {
 		)
 }
 
+#[cfg(companion_ui)]
 /// One numbered step in the pairing instructions.
 fn step(n: u8, text: &'static str) -> Element {
 	View()
@@ -2182,6 +2283,7 @@ fn step(n: u8, text: &'static str) -> Element {
 		.child(Text(text).class(theme::BODY).class("flex-1"))
 }
 
+#[cfg(companion_ui)]
 fn forget_button(state: &State, label: &'static str, class: &'static str) -> Element {
 	let state = state.clone();
 	Button(label)
@@ -2193,6 +2295,7 @@ fn forget_button(state: &State, label: &'static str, class: &'static str) -> Ele
 		})
 }
 
+#[cfg(companion_ui)]
 /// What the collecting card shows, as a region key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct CollectingPart {
@@ -2200,6 +2303,7 @@ struct CollectingPart {
 	collector: Option<String>,
 }
 
+#[cfg(companion_ui)]
 fn collecting_card(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let collector = state.collector;
@@ -2238,6 +2342,7 @@ fn collecting_card(state: &State) -> Element {
 	)
 }
 
+#[cfg(companion_ui)]
 fn source_row(row: &SourceRow) -> Element {
 	let count = match (row.readings, &row.last) {
 		(0, _) => "Nothing yet".to_owned(),
@@ -2261,6 +2366,7 @@ fn source_row(row: &SourceRow) -> Element {
 		)
 }
 
+#[cfg(companion_ui)]
 /// The line icon that names a source in its row.
 fn source_icon(source: Source) -> Icon {
 	match source {
@@ -2275,6 +2381,7 @@ fn source_icon(source: Source) -> Icon {
 	}
 }
 
+#[cfg(companion_ui)]
 fn permissions_card(state: &State) -> Element {
 	let permissions = state.permissions;
 	let state = state.clone();
@@ -2314,6 +2421,7 @@ fn permissions_card(state: &State) -> Element {
 	)
 }
 
+#[cfg(companion_ui)]
 fn permission_row(state: &State, step: Step, grant: Grant) -> Element {
 	let state = state.clone();
 	let granted = grant == Grant::Granted;
@@ -2355,6 +2463,7 @@ fn permission_row(state: &State, step: Step, grant: Grant) -> Element {
 		}))
 }
 
+#[cfg(companion_ui)]
 fn delivery_card(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let upload = state.clone();
@@ -2415,6 +2524,7 @@ fn delivery_card(state: &State) -> Element {
 		))
 }
 
+#[cfg(companion_ui)]
 fn wearables_card(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let push = state.clone();
