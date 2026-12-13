@@ -122,7 +122,9 @@ pub fn keep(state: &Arc<State>, call: &Record) {
 			if let Ok(clip) = &saved {
 				stored.data.insert("clip".into(), json!(clip.id));
 			}
-			if let Err(error) = state.vault.store.replace_records(&[stored]) {
+			// Only a call still in the history is annotated; a forgotten
+			// call stays forgotten.
+			if let Err(error) = state.vault.store.replace_existing_records(&[stored]) {
 				tracing::warn!(%error, "could not note the call's clip");
 			}
 		}
