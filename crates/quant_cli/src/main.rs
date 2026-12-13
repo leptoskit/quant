@@ -2,6 +2,7 @@
 
 mod capture;
 mod daemon;
+mod drive;
 mod hardware;
 mod import;
 mod print;
@@ -300,6 +301,15 @@ enum Command {
 	/// Point the daemon at a relay so clients reach it from anywhere
 	/// (asks for the passphrase).
 	Relay(relay::RelayArgs),
+	/// Back up selected original audio to Google Drive (opt-in, Python 3).
+	#[command(disable_help_flag = true)]
+	Drive {
+		/// Run with --help for setup, selection and sync commands.
+		#[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+		args: Vec<String>,
+	},
+	#[command(hide = true)]
+	DriveSource(drive::Source),
 	/// Save moments from the rolling audio buffer, and see what it holds.
 	Rewind {
 		#[command(subcommand)]
@@ -941,6 +951,8 @@ async fn run_cli() -> Result<()> {
 		Command::Stream { action } => hardware::stream(&cx, action).await,
 		Command::Capture { action } => capture::run(&cx, action).await,
 		Command::Relay(args) => relay::run(&cx, args).await,
+		Command::Drive { args } => drive::run(&cli.profile, cli.vault, cli.addr, &args),
+		Command::DriveSource(source) => drive::source(&cx, source).await,
 		Command::Rewind { action } => rewind::run(&cx, action).await,
 		Command::Derive { action } => hardware::derive(&cx, action).await,
 		Command::Learn { action } => learn(&cx, action).await,
