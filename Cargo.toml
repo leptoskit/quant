@@ -145,7 +145,7 @@ webpki-roots = "0.26"
 whisper-rs = "0.16"
 # Windows: app focus and idle time from Win32, and the registry for the
 # sign-in programs and which apps hold the microphone.
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 windows-registry = "0.6"
 zeroize = { version = "1", features = ["derive"] }
 

@@ -16,7 +16,13 @@ default = []
 # Synthetic, disconnected UI for design review. Never enable in a release.
 ui-preview = []
 # The native Wasm guest. The window talks only to the app's own service.
-native = ["leptoskit/guest", "leptoskit_bridge/guest"]
+native = [
+	"dep:leptoskit",
+	"dep:quant_model",
+	"dep:serde_json",
+	"leptoskit/guest",
+	"leptoskit_bridge/guest",
+]
 macos = ["native", "leptoskit/macos", "dep:leptoskit_plugin_device_keys"]
 # The same window on Linux, drawn with GTK; no Touch ID there.
 linux = ["native"]
@@ -49,31 +55,28 @@ watchos = ["watch", "leptoskit/watchos"]
 harmonyos = ["phone"]
 harmonyos-watch = ["watch", "harmonyos"]
 # The DevTools agents; `leptoskit dev` turns this on, `leptoskit build` never does.
-devtools = ["leptoskit/devtools"]
-# The browser guest uses the owner gateway, with no native bridge.
+devtools = ["leptoskit?/devtools"]
+# The browser guest uses the owner gateway directly through web-sys, with no
+# native bridge or UI framework runtime.
 web = [
-	"leptoskit/web",
-	"dep:gloo-net",
-	"dep:jiff",
-	"dep:serde",
+	"dep:js-sys",
 	"dep:wasm-bindgen",
+	"dep:wasm-bindgen-futures",
 	"dep:web-sys",
 	"dep:zeroize",
 ]
-csr = ["web", "leptoskit/csr"]
+csr = ["web"]
 
-[dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 leptoskit = { workspace = true }
+leptoskit_watch = { workspace = true }
 quant_model = { workspace = true }
 serde_json = { workspace = true }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-leptoskit_watch = { workspace = true }
-
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 base64 = { workspace = true, optional = true }
-gloo-net = { version = "0.7", default-features = false, features = ["http", "json"], optional = true }
-jiff = { workspace = true, features = ["js"], optional = true }
+js-sys = { version = "0.3", optional = true }
+leptoskit = { workspace = true, optional = true }
 leptoskit_bridge = { workspace = true, optional = true }
 leptoskit_plugin_app_usage = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_background = { workspace = true, features = ["guest"], optional = true }
@@ -89,10 +92,33 @@ leptoskit_plugin_thermal = { workspace = true, features = ["guest"], optional = 
 leptoskit_plugin_watch_sync = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_wearable = { workspace = true, features = ["guest"], optional = true }
 leptoskit_watch = { workspace = true, optional = true }
-serde = { workspace = true, optional = true }
+quant_model = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 # Match the CLI's embedded wasm-bindgen.
 wasm-bindgen = { version = "=0.2.129", optional = true }
-web-sys = { version = "0.3", features = ["Document", "Element", "HtmlInputElement", "Window"], optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+web-sys = { version = "0.3", features = [
+	"Document",
+	"Element",
+	"Event",
+	"EventTarget",
+	"Headers",
+	"HtmlButtonElement",
+	"HtmlElement",
+	"HtmlFormElement",
+	"HtmlImageElement",
+	"HtmlInputElement",
+	"HtmlLabelElement",
+	"Node",
+	"Request",
+	"RequestCache",
+	"RequestCredentials",
+	"RequestInit",
+	"RequestMode",
+	"RequestRedirect",
+	"Response",
+	"Window",
+], optional = true }
 zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]

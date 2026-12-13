@@ -3,24 +3,36 @@
 //! Routes live in `routes/` (the file router writes `routes.rs`), the drawn
 //! interface in `components/`, and the page's state in one Leptoskit store.
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod components;
 // The file router emits compatibility conversions redundant with this SDK.
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(missing_docs, clippy::useless_conversion)]
 pub mod routes;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod store;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod theme;
 
-pub use landing_shared::Health;
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+mod hydrate;
+
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+pub use hydrate::hydrate;
+#[cfg(not(target_arch = "wasm32"))]
 use leptoskit::prelude::Element;
+#[cfg(not(target_arch = "wasm32"))]
 use leptoskit_router::Routable;
 
 /// Whether `path` is a page of this site, as opposed to the not-found page.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn is_page(path: &str) -> bool {
 	matches!(routes::Route::parse(path), Ok(route) if !matches!(route, routes::Route::NotFound(_)))
 }
 
 /// Renders the portable application tree for any host.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn screen(route: routes::Route) -> Element {
 	if leptoskit::reactive::use_context::<store::Store>().is_none() {
 		leptoskit::reactive::provide_context(store::Store::default());
@@ -28,89 +40,32 @@ pub fn screen(route: routes::Route) -> Element {
 	routes::Navigation::new(route).render()
 }
 
-/// The router a fresh render starts from: the browser's address, or on the
-/// server the path the request asked for.
-#[cfg(feature = "web")]
+/// The router a fresh render starts from on the server.
+#[cfg(all(not(target_arch = "wasm32"), feature = "ssr"))]
 fn boot_navigation() -> routes::Navigation {
-	#[cfg(all(target_arch = "wasm32", feature = "web"))]
-	{
-		thread_local! {
-			static BOOT_NAVIGATION: std::cell::RefCell<Option<routes::Navigation>> =
-				const { std::cell::RefCell::new(None) };
-		}
-		BOOT_NAVIGATION.with(|slot| {
-			slot.borrow_mut()
-				.get_or_insert_with(|| {
-					routes::Navigation::from_browser()
-						.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Home))
-				})
-				.clone()
-		})
-	}
-	#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
-	{
-		#[cfg(feature = "ssr")]
-		{
-			leptoskit_router::ssr::navigation_from_request::<routes::Route>()
-				.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Home))
-		}
-		#[cfg(not(feature = "ssr"))]
-		{
-			routes::Navigation::new(routes::Route::Home)
-		}
-	}
+	leptoskit_router::ssr::navigation_from_request::<routes::Route>()
+		.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Home))
 }
 
-/// The browser and server adapter for the same application tree.
-///
-/// Palette changes rebuild the hand-drawn ink with its new colours. The
-/// same store holds the menu, FAQ, and memory demo state across redraws.
-#[cfg(feature = "web")]
+/// Builds the reactive root `Element` for SSR.
+#[cfg(all(not(target_arch = "wasm32"), feature = "ssr"))]
+fn app_element() -> Element {
+	let store = leptoskit::reactive::use_context::<store::Store>().unwrap_or_default();
+	let navigation = boot_navigation();
+	leptoskit::reactive::provide_context(store);
+	leptoskit::reactive::provide_context(navigation.clone());
+	navigation.render()
+}
+
+/// The server adapter for the application tree.
+#[cfg(all(not(target_arch = "wasm32"), feature = "ssr"))]
 #[allow(non_snake_case)]
 pub fn App() -> leptoskit::web::HtmlNode {
-	use leptoskit::prelude::Get;
-
-	let store = boot_store();
-	let navigation = boot_navigation();
-	// Every render pass gets its own owner inside the web renderer, so the
-	// contexts are provided again for each one. Regions expanded during the
-	// pass look them up from the same owner.
-	leptoskit::reactive::provide_context(store.clone());
-	leptoskit::reactive::provide_context(navigation.clone());
-
-	let appearance = store.appearance();
-	leptoskit::web::screen(move || {
-		// Subscribe this render pass to the palette, so a new appearance
-		// rebuilds the page's ink.
-		appearance.get();
-		navigation.render()
-	})
-}
-
-/// The store one browser page keeps for its whole lifetime, so a redraw
-/// keeps the menu, FAQ answers, and the correction the visitor typed.
-#[cfg(feature = "web")]
-fn boot_store() -> store::Store {
-	#[cfg(all(target_arch = "wasm32", feature = "web"))]
-	{
-		thread_local! {
-			static BOOT_STORE: std::cell::RefCell<Option<store::Store>> =
-				const { std::cell::RefCell::new(None) };
-		}
-		BOOT_STORE.with(|slot| {
-			slot.borrow_mut()
-				.get_or_insert_with(store::Store::default)
-				.clone()
-		})
-	}
-	#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
-	{
-		leptoskit::reactive::use_context::<store::Store>().unwrap_or_default()
-	}
+	leptoskit::web::screen(app_element)
 }
 
 /// The complete HTML document sent by the SSR server.
-#[cfg(feature = "web")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "ssr"))]
 pub fn shell() -> leptoskit::web::HtmlNode {
 	use leptoskit::web::RawHtml;
 	use leptoskit::web::html;
@@ -158,54 +113,6 @@ pub fn shell() -> leptoskit::web::HtmlNode {
 	}
 
 	App()
-}
-
-/// Installs the one-time browser state after hydration: the saved palette,
-/// and the listener that closes the small-screen menu on a route change.
-///
-/// It runs after hydration rather than during the first render, so the
-/// browser's first tree matches the server's; restoring a saved palette then
-/// redraws the ink through the ordinary reactive path.
-#[cfg(all(target_arch = "wasm32", feature = "web"))]
-pub fn install_browser_state() {
-	thread_local! {
-		static BROWSER_OWNER: std::cell::RefCell<Option<leptoskit::reactive::Owner>> =
-			const { std::cell::RefCell::new(None) };
-	}
-
-	let store = boot_store();
-	let navigation = boot_navigation();
-	BROWSER_OWNER.with(|slot| {
-		let mut slot = slot.borrow_mut();
-		let owner = slot.get_or_insert_with(|| leptoskit::reactive::Owner::new_root(None));
-		owner.with(|| store.install_browser_state(&navigation));
-	});
-}
-
-/// Hydrates the server-rendered document when its bootstrap script calls it.
-#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
-#[wasm_bindgen::prelude::wasm_bindgen]
-pub fn hydrate() {
-	#[cfg(feature = "devtools")]
-	leptoskit::devtools::install(env!("CARGO_PKG_NAME"));
-	leptoskit::web::hydrate_html_body(App).forget();
-	install_browser_state();
-	if let Some(root) = web_sys::window()
-		.and_then(|window| window.document())
-		.and_then(|document| document.document_element())
-	{
-		let _ = root.set_attribute("data-hydrated", "true");
-	}
-}
-
-/// Mounts the CSR application when the browser loads its Wasm module.
-#[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "hydrate")))]
-#[wasm_bindgen::prelude::wasm_bindgen(start)]
-pub fn start_csr() {
-	#[cfg(feature = "devtools")]
-	leptoskit::devtools::install(env!("CARGO_PKG_NAME"));
-	leptoskit::web::mount_html_to_body(App).forget();
-	install_browser_state();
 }
 
 #[cfg(all(test, feature = "ssr"))]
