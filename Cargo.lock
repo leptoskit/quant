@@ -5604,7 +5604,6 @@ dependencies = [
  "hex",
  "jiff",
  "quant_core",
- "regex",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -6621,7 +6620,6 @@ dependencies = [
  "fallible-streaming-iterator",
  "hashlink",
  "libsqlite3-sys",
- "serde_json",
  "smallvec",
  "sqlite-wasm-rs",
 ]
