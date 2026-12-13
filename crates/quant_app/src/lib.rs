@@ -13,16 +13,18 @@
 
 #[cfg(any(
 	not(target_arch = "wasm32"),
-	all(feature = "native", not(feature = "phone"))
+	all(feature = "desktop", not(feature = "phone"))
 ))]
 pub mod bridge;
 #[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
 pub mod phone;
 #[cfg(any(not(target_arch = "wasm32"), feature = "native"))]
+pub(crate) mod slot;
+#[cfg(any(not(target_arch = "wasm32"), feature = "native"))]
 pub mod theme;
 #[cfg(any(
 	not(target_arch = "wasm32"),
-	all(feature = "native", not(feature = "phone"))
+	all(feature = "desktop", not(feature = "phone"))
 ))]
 pub mod ui;
 #[cfg(any(not(target_arch = "wasm32"), feature = "watch"))]
@@ -34,21 +36,21 @@ mod web;
 #[cfg(all(
 	feature = "ui-preview",
 	target_arch = "wasm32",
-	feature = "native",
+	feature = "desktop",
 	not(feature = "phone")
 ))]
 mod preview;
 
 #[cfg(any(
 	not(target_arch = "wasm32"),
-	all(feature = "native", not(feature = "phone"))
+	all(feature = "desktop", not(feature = "phone"))
 ))]
 pub use ui::State;
 
 /// Follow the service's snapshots for as long as the guest runs.
 #[cfg(any(
 	not(target_arch = "wasm32"),
-	all(feature = "native", not(feature = "phone"))
+	all(feature = "desktop", not(feature = "phone"))
 ))]
 pub async fn follow(state: State) {
 	let mut seen = 0;

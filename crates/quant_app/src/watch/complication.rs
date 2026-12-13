@@ -1,7 +1,7 @@
+use quant_model::phone::Link;
 use quant_model::phone::Snapshot;
 use quant_model::phone::Storage;
 
-use super::status_from_snapshot;
 use crate::phone::Grant;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,11 +18,10 @@ struct Projection {
 
 impl Projection {
 	fn update(&mut self, snapshot: &Snapshot, permission: Grant) -> Option<Reading> {
-		let status = status_from_snapshot(snapshot);
 		if permission != Grant::Granted
 			|| snapshot.storage != Storage::Open
-			|| !status.paired
-			|| !status.recording
+			|| snapshot.link != Link::Ready
+			|| !snapshot.collecting
 		{
 			// Re-enabling the surface must not revive a sample that was already
 			// hidden.
@@ -34,7 +33,7 @@ impl Projection {
 		}
 
 		let time_ms = snapshot.latest_heart_rate_time_ms?;
-		let bpm = status.heart_rate_bpm?;
+		let bpm = snapshot.latest_heart_rate_bpm?;
 		if self.hidden_through.is_some_and(|hidden| time_ms <= hidden) {
 			return None;
 		}
@@ -45,6 +44,7 @@ impl Projection {
 
 #[cfg(all(target_arch = "wasm32", feature = "watchos"))]
 mod guest {
+	use std::borrow::Cow;
 	use std::cell::RefCell;
 
 	use leptoskit::guest::spawn;
@@ -63,6 +63,7 @@ mod guest {
 	struct Publisher {
 		projection: Projection,
 		desired: Option<Reading>,
+		#[allow(clippy::option_option)]
 		published: Option<Option<Reading>>,
 		publishing: bool,
 		service_failed: bool,
@@ -111,17 +112,17 @@ mod guest {
 		while let Some(next) = PUBLISHER.with_borrow(|publisher| {
 			(publisher.published != Some(publisher.desired)).then_some(publisher.desired)
 		}) {
-			let payload = match next {
+			let payload: Cow<'static, str> = match next {
 				Some(reading) => {
-					serde_json::json!({
-						"bpm": reading.bpm,
-						"measuredAtMs": reading.time_ms,
-					})
+					Cow::Owned(format!(
+						"{{\"bpm\":{},\"measuredAtMs\":{}}}",
+						reading.bpm, reading.time_ms
+					))
 				}
-				None => serde_json::Value::Null,
+				None => Cow::Borrowed("null"),
 			};
-			let call = Client::new(PLUGIN)
-				.and_then(|client| client.call(MethodId(1), payload.to_string().as_bytes()));
+			let call =
+				Client::new(PLUGIN).and_then(|client| client.call(MethodId(1), payload.as_bytes()));
 			let Ok(call) = call else { break };
 			if call.await.is_err() {
 				if PUBLISHER.with_borrow(|publisher| publisher.desired == next) {
@@ -142,8 +143,6 @@ pub(crate) use guest::update;
 
 #[cfg(test)]
 mod tests {
-	use quant_model::phone::Link;
-
 	use super::*;
 
 	#[test]

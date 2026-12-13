@@ -23,17 +23,22 @@ native = [
 	"leptoskit/guest",
 	"leptoskit_bridge/guest",
 ]
-macos = ["native", "leptoskit/macos", "dep:leptoskit_plugin_device_keys"]
+# Desktop window targets (macOS, Linux, Windows).
+desktop = ["native", "quant_model/desktop"]
+macos = ["desktop", "dep:leptoskit_plugin_device_keys"]
 # The same window on Linux, drawn with GTK; no Touch ID there.
-linux = ["native"]
+linux = ["desktop"]
 # And on Windows, drawn with Win32.
-windows = ["native"]
-# The phone screen and its collector, in place of the desktop window. The
-# guest drives the plugins that record location, app usage, battery and
-# thermal state, and hands what they report to the `quant-phone` service.
+windows = ["desktop"]
+# Opt-in Vault stats & Ask companion screens (phone targets only, never watches).
+companion = ["quant_model/companion"]
+# The phone or watch collector. The guest drives the plugins that record
+# location, app usage, battery and thermal state, and hands what they report
+# to the `quant-phone` service. Each host answers `Unavailable` for a plugin
+# it doesn't ship.
 phone = [
 	"native",
-	"dep:base64",
+	"quant_model/phone",
 	"dep:leptoskit_plugin_app_usage",
 	"dep:leptoskit_plugin_background",
 	"dep:leptoskit_plugin_battery",
@@ -45,15 +50,16 @@ phone = [
 	"dep:leptoskit_plugin_secure_store",
 	"dep:leptoskit_plugin_thermal",
 	"dep:leptoskit_plugin_watch_sync",
-	"dep:leptoskit_plugin_wearable",
 ]
-android = ["phone", "leptoskit/android"]
-ios = ["phone", "leptoskit/ios"]
-watch = ["phone", "leptoskit/watch", "dep:leptoskit_watch"]
-wearos = ["watch", "leptoskit/wearos"]
-watchos = ["watch", "leptoskit/watchos"]
-harmonyos = ["phone"]
-harmonyos-watch = ["watch", "harmonyos"]
+android = ["phone", "companion"]
+ios = ["phone", "companion"]
+harmonyos = ["phone", "companion"]
+# Watches skip the companion screens; only they read wrist sensors and
+# ferry readings to the phone.
+watch = ["phone", "dep:leptoskit_plugin_wearable", "dep:base64"]
+wearos = ["watch"]
+watchos = ["watch"]
+harmonyos-watch = ["watch"]
 # The DevTools agents; `leptoskit dev` turns this on, `leptoskit build` never does.
 devtools = ["leptoskit?/devtools"]
 # The browser guest uses the owner gateway directly through web-sys, with no
@@ -91,8 +97,7 @@ leptoskit_plugin_secure_store = { workspace = true, features = ["guest"], option
 leptoskit_plugin_thermal = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_watch_sync = { workspace = true, features = ["guest"], optional = true }
 leptoskit_plugin_wearable = { workspace = true, features = ["guest"], optional = true }
-leptoskit_watch = { workspace = true, optional = true }
-quant_model = { workspace = true, optional = true }
+quant_model = { workspace = true, default-features = false, optional = true }
 serde_json = { workspace = true, optional = true }
 # Match the CLI's embedded wasm-bindgen.
 wasm-bindgen = { version = "=0.2.129", optional = true }
