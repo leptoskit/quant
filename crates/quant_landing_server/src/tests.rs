@@ -2,6 +2,8 @@ use std::fs;
 use std::time::Duration;
 use std::time::SystemTime;
 
+use leptoskit::server::tower::ServiceExt;
+
 use super::*;
 
 type RequestHeaders<'a> = &'a [(HeaderName, &'a str)];

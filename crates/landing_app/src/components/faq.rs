@@ -78,48 +78,56 @@ const QUESTIONS: [(&str, &str); 5] = [
 pub fn Faq() -> Element {
 	let ink = theme::ink();
 
-	view! {
-		<Section
-			id="principles"
-			number="06"
-			kicker="the small print, kept short"
-			heading="Principles, and the questions people ask."
-			seed=131
-		>
-			<View id="principles-list" role=Role::List>
-				{PRINCIPLES
-					.iter()
-					.enumerate()
-					.map(|(index, (name, body))| {
-						view! {
-							<View id=format!("principle-{index}") role=Role::ListItem>
-								<Heading aria_level=3>
-									<WiredHighlight
-										kind=HighlightKind::Underline
-										seed=132 + i64::try_from(index).expect("small fixed list")
-										theme=ink.skribble
-										color=ink.violet
-									>
-										<Text>{*name}</Text>
-									</WiredHighlight>
-								</Heading>
-								<View role=Role::Paragraph>
-									<Text>{*body}</Text>
-								</View>
-							</View>
-						}
-					})
-					.collect::<Vec<_>>()}
-			</View>
-			<View id="faq" role=Role::List aria_label="Questions">
-				{QUESTIONS
-					.iter()
-					.enumerate()
-					.map(|(index, (question, answer))| item(index, question, answer))
-					.collect::<Vec<_>>()}
-			</View>
-		</Section>
-	}
+	let principles = PRINCIPLES
+		.iter()
+		.enumerate()
+		.map(|(index, (name, body))| {
+			View()
+				.id(format!("principle-{index}"))
+				.role(Role::ListItem)
+				.child(
+					Heading::builder().aria_level(3).child(
+						WiredHighlight::builder()
+							.kind(HighlightKind::Underline)
+							.seed(132 + i64::try_from(index).expect("small fixed list"))
+							.theme(ink.skribble)
+							.color(ink.violet)
+							.children(Fragment::new().with(Text(*name)))
+							.build(),
+					),
+				)
+				.child(View().role(Role::Paragraph).child(Text(*body)))
+		})
+		.collect::<Vec<_>>();
+	let questions = QUESTIONS
+		.iter()
+		.enumerate()
+		.map(|(index, (question, answer))| item(index, question, answer))
+		.collect::<Vec<_>>();
+
+	Section::builder()
+		.id("principles")
+		.number("06")
+		.kicker("the small print, kept short")
+		.heading("Principles, and the questions people ask.")
+		.seed(131)
+		.children(
+			Fragment::new()
+				.with(
+					View()
+						.id("principles-list")
+						.role(Role::List)
+						.children(principles),
+				)
+				.with(
+					View()
+						.id("faq")
+						.role(Role::List)
+						.aria_label("Questions")
+						.children(questions),
+				),
+		)
+		.build()
 }
 
 /// One question: a button that folds its answer open and shut. The button is
@@ -131,32 +139,27 @@ fn item(index: usize, question: &'static str, answer: &'static str) -> Element {
 	let opened = store.clone();
 	let body = store;
 
-	view! {
-		<View id=format!("faq-{index}") role=Role::ListItem>
-			{Show(
-				move || !closed.faq(index),
-				move || question_button(index, question, false),
-			)}
-			{Show(
-				move || opened.faq(index),
-				move || question_button(index, question, true),
-			)}
-			{Show(
-				move || body.faq(index),
-				move || {
-					view! {
-						<View
-							id=format!("faq-{index}-answer")
-							role=Role::Region
-							aria_label=question
-						>
-							<Text>{answer}</Text>
-						</View>
-					}
-				},
-			)}
-		</View>
-	}
+	View()
+		.id(format!("faq-{index}"))
+		.role(Role::ListItem)
+		.child(Show(
+			move || !closed.faq(index),
+			move || question_button(index, question, false),
+		))
+		.child(Show(
+			move || opened.faq(index),
+			move || question_button(index, question, true),
+		))
+		.child(Show(
+			move || body.faq(index),
+			move || {
+				View()
+					.id(format!("faq-{index}-answer"))
+					.role(Role::Region)
+					.aria_label(question)
+					.child(Text(answer))
+			},
+		))
 }
 
 /// The button of one question, in one state, with its drawn plus or minus.
@@ -174,27 +177,28 @@ fn question_button(index: usize, question: &'static str, open: bool) -> Element 
 		]
 	};
 
-	view! {
-		<Button
-			id=id
-			accessibility_label=question
-			aria_expanded=open
-			on:press=move || {
-				store.toggle_faq(index);
-				restore_focus(focus.clone());
-			}
-		>
-			<Text id=format!("faq-{index}-question")>{question}</Text>
-			<View id=format!("faq-{index}-marker") aria_hidden=true>
-				<Sketch
-					width=26.0
-					height=26.0
-					seed=140 + i64::try_from(index).expect("small fixed list")
-					pen=RoughPen::UNIFORM
-					theme=ink.skribble
-					shapes=shapes
-				/>
-			</View>
-		</Button>
-	}
+	Button(question)
+		.id(id)
+		.accessibility_label(question)
+		.aria_expanded(open)
+		.on_press(move || {
+			store.toggle_faq(index);
+			restore_focus(focus.clone());
+		})
+		.child(Text(question).id(format!("faq-{index}-question")))
+		.child(
+			View()
+				.id(format!("faq-{index}-marker"))
+				.aria_hidden(true)
+				.child(
+					Sketch::builder()
+						.width(26.0)
+						.height(26.0)
+						.seed(140 + i64::try_from(index).expect("small fixed list"))
+						.pen(RoughPen::UNIFORM)
+						.theme(ink.skribble)
+						.shapes(shapes)
+						.build(),
+				),
+		)
 }

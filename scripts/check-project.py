@@ -7,6 +7,8 @@ import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import leptoskit_sdk
+
 
 def main():
     root = Path(__file__).resolve().parent.parent
@@ -54,23 +56,65 @@ def main():
             assert assets == "assets/app", (
                 f"Target {name} overrides [build] without preserving assets/app: {assets!r}"
             )
-    sdk = "https://github.com/leptoskit/leptoskit"
-    pins = {
-        value["rev"]
-        for section in (manifest["workspace"]["dependencies"], manifest["patch"]["crates-io"])
-        for value in section.values()
-        if isinstance(value, dict) and value.get("git") == sdk
+    # One SDK, one published release, one source. A second source (a Git pin, a
+    # path, or a `[patch]`) would put two runtimes in the tree.
+    dependencies = manifest["workspace"]["dependencies"]
+    sdk = {
+        name: value
+        for name, value in dependencies.items()
+        if name == "leptoskit" or name.startswith("leptoskit_")
     }
-    assert len(pins) == 1, f"SDK pins disagree: {pins}"
-    revision = pins.pop()
+    assert sdk, "The workspace declares no Leptoskit crates"
+    for name, value in sdk.items():
+        assert isinstance(value, dict), f"{name} must be a table with an exact version"
+        for field in ("git", "path", "rev", "branch", "tag"):
+            assert field not in value, f"{name} must come from crates.io, not {field}: {value!r}"
+        assert re.fullmatch(r"=\d+\.\d+\.\d+", value.get("version", "")), (
+            f"{name} must pin an exact published version: {value!r}"
+        )
+    versions = {value["version"] for value in sdk.values()}
+    assert len(versions) == 1, f"SDK pins disagree: {sorted(versions)}"
+    patched = manifest.get("patch", {}).get("crates-io", {})
+    assert not set(patched) & set(sdk), (
+        f"The SDK must not be patched away from crates.io: {sorted(set(patched) & set(sdk))}"
+    )
+    version = leptoskit_sdk.pinned_version((root / "Cargo.toml").read_text())
+    for path in paths:
+        if Path(path).name != "Cargo.toml" or not path.startswith("crates/"):
+            continue
+        member = tomllib.loads((root / path).read_text())
+        for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+            for name, value in member.get(section, {}).items():
+                if isinstance(value, dict) and "git" in value and "leptoskit" in value["git"]:
+                    raise AssertionError(f"{path} pins the SDK from Git: {name}")
+    # The CLI a deployment builds is the release the app compiles against. The
+    # root Dockerfile is LeptosKit Cloud's copy of the relay's, so it is the
+    # relay's ARG that has to match.
     for name in ("landing", "relay"):
         docker = (root / "deploy" / name / "Dockerfile").read_text()
-        assert re.search(rf"(?m)^ARG LEPTOSKIT_REV={revision}$", docker)
+        assert leptoskit_sdk.dockerfile_version(docker) == version, (
+            f"deploy/{name}/Dockerfile installs a different CLI version"
+        )
+        assert "cargo install --git" not in docker, (
+            f"deploy/{name}/Dockerfile must install the published CLI, not a Git revision"
+        )
+    for managed in leptoskit_sdk.MANAGED_FILES:
+        assert (root / managed).is_file(), f"Managed SDK file is missing: {managed}"
+    # A local checkout is patched over every crate the workspace declares, or a
+    # `LEPTOSKIT_SDK` build silently mixes a local crate with published ones.
+    local = (root / "scripts" / "local-sdk.sh").read_text()
+    patched_local = set(re.findall(r"leptoskit[a-z0-9_]*", local.split("for crate in", 1)[1].split("; do", 1)[0]))
+    assert set(sdk) <= patched_local, (
+        f"scripts/local-sdk.sh does not patch: {sorted(set(sdk) - patched_local)}"
+    )
     # LeptosKit Cloud builds only the root Dockerfile: it is the relay's.
     assert (root / "Dockerfile").read_text() == (root / "deploy" / "relay" / "Dockerfile").read_text(), (
         "Dockerfile must be a copy of deploy/relay/Dockerfile: cp deploy/relay/Dockerfile Dockerfile"
     )
-    print(f"One application, {len(packages)} Cargo packages, {len(config['targets'])} named targets; SDK {revision}.")
+    print(
+        f"One application, {len(packages)} Cargo packages, {len(config['targets'])} named "
+        f"targets; SDK {version} from crates.io ({len(sdk)} crates)."
+    )
 
 
 if __name__ == "__main__":

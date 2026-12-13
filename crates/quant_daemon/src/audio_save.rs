@@ -190,7 +190,10 @@ pub async fn rename(AxumState(state): Shared, request: Signed<RenameClip>) -> Ap
 		Some(rest) => format!("{title}\n\n{rest}"),
 		None => title.to_owned(),
 	});
-	state.vault.store.replace_records(&[record])?;
+	// A clip the owner forgot between the read and this write stays gone.
+	if state.vault.store.replace_existing_records(&[record])? == 0 {
+		return Err(Error::NotFound);
+	}
 	state.vault.store.audit(
 		AuditEvent::new(
 			caller.actor(),
@@ -361,7 +364,7 @@ fn transcribe_later(state: Arc<State>, id: RecordId) {
 				})
 				.map_err(|error| tracing::warn!(%error, "could not read the capture settings"));
 			let Ok(settings) = settings else { return };
-			let Some(mut record) = state.vault.store.record(id).unwrap_or(None) else {
+			let Some(record) = state.vault.store.record(id).unwrap_or(None) else {
 				return;
 			};
 			let Some(media) = record.media.clone() else {
@@ -371,35 +374,119 @@ fn transcribe_later(state: Arc<State>, id: RecordId) {
 				return;
 			};
 			let outcome = quant_capture_macos::transcribe(&bytes, &settings);
-			match outcome {
-				Ok(text) if !text.trim().is_empty() => {
-					// Search finds the clip by its title or by what was said.
-					let title = record.data.get("title").and_then(|v| v.as_str());
-					record.text = Some(match title {
-						Some(title) => format!("{title}\n\n{}", text.trim()),
-						None => text.trim().to_owned(),
-					});
-					record
-						.data
-						.insert("transcript_status".into(), json!("done"));
-				}
-				Ok(_) => {
-					record
-						.data
-						.insert("transcript_status".into(), json!("no speech found"));
-				}
-				Err(reason) => {
-					tracing::warn!(%reason, "clip transcription failed");
-					record.data.insert(
-						"transcript_status".into(),
-						json!(format!("unavailable: {reason}")),
-					);
-				}
-			}
-			if let Err(error) = state.vault.store.replace_records(&[record]) {
-				tracing::warn!(%error, "could not store the clip transcript");
-			}
+			note_transcript(&state.vault.store, record, outcome);
 		})
 		.map_err(|error| tracing::warn!(%error, "could not start transcription"))
 		.ok();
+}
+
+/// Put what transcribing found on the clip, if the clip is still there.
+/// Transcription runs in the background, so the owner may forget the clip
+/// while it runs; the write must not bring it back.
+fn note_transcript(
+	store: &quant_store::Store,
+	mut record: Record,
+	outcome: Result<String, String>,
+) {
+	match outcome {
+		Ok(text) if !text.trim().is_empty() => {
+			// Search finds the clip by its title or by what was said.
+			let title = record.data.get("title").and_then(|v| v.as_str());
+			record.text = Some(match title {
+				Some(title) => format!("{title}\n\n{}", text.trim()),
+				None => text.trim().to_owned(),
+			});
+			record
+				.data
+				.insert("transcript_status".into(), json!("done"));
+		}
+		Ok(_) => {
+			record
+				.data
+				.insert("transcript_status".into(), json!("no speech found"));
+		}
+		Err(reason) => {
+			tracing::warn!(%reason, "clip transcription failed");
+			record.data.insert(
+				"transcript_status".into(),
+				json!(format!("unavailable: {reason}")),
+			);
+		}
+	}
+	if let Err(error) = store.replace_existing_records(&[record]) {
+		tracing::warn!(%error, "could not store the clip transcript");
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use jiff::SignedDuration;
+	use jiff::Timestamp;
+	use quant_core::DeviceId;
+	use quant_core::MediaRef;
+	use quant_crypto::VaultKey;
+	use quant_store::Store;
+
+	use super::*;
+
+	/// A saved call clip and the call pointing at it, with the clip's media
+	/// held in the store, as saving one leaves them.
+	fn call_clip(store: &Store) -> (Record, Record) {
+		let at = Timestamp::now();
+		let media = MediaRef::of(b"call audio", "audio/mp4");
+		store.note_media(&media, None).unwrap();
+		let clip = Record::new("audio.clip".parse().unwrap(), DeviceId::new())
+			.starting(at - SignedDuration::from_secs(120))
+			.ending(at)
+			.with("title", "Call on Zoom")
+			.with("transcript_status", "pending")
+			.with_media(media);
+		let call = Record::new("comms.call".parse().unwrap(), DeviceId::new())
+			.starting(at - SignedDuration::from_secs(60))
+			.ending(at)
+			.with("app", "Zoom")
+			.with("clip", json!(clip.id));
+		store.insert_records(&[call.clone(), clip.clone()]).unwrap();
+		(call, clip)
+	}
+
+	#[test]
+	fn a_transcript_finishing_after_forget_cannot_resurrect_the_clip() {
+		let store = Store::open_in_memory(&VaultKey::generate()).unwrap();
+		let (call, clip) = call_clip(&store);
+		// Transcription reads the clip, then the owner forgets the call
+		// before the transcript is written back.
+		let stale = store.record(clip.id).unwrap().unwrap();
+		store.forget(&[call.id]).unwrap();
+		assert!(store.record(clip.id).unwrap().is_none());
+		let media = clip.media.clone().expect("clip media");
+		assert_eq!(
+			store.expired_media(Timestamp::now()).unwrap(),
+			vec![media.hash.clone()]
+		);
+
+		// The write the transcription thread makes when it finishes late.
+		note_transcript(&store, stale, Ok("the launch slips a week".into()));
+
+		assert!(store.record(clip.id).unwrap().is_none());
+		assert_eq!(
+			store.expired_media(Timestamp::now()).unwrap(),
+			vec![media.hash]
+		);
+	}
+
+	#[test]
+	fn a_finished_transcript_still_updates_its_clip() {
+		let store = Store::open_in_memory(&VaultKey::generate()).unwrap();
+		let (_call, clip) = call_clip(&store);
+
+		note_transcript(&store, clip.clone(), Ok("the launch slips a week".into()));
+
+		let stored = store.record(clip.id).unwrap().unwrap();
+		assert_eq!(stored.data["transcript_status"], "done");
+		assert_eq!(
+			stored.text.as_deref(),
+			Some("Call on Zoom\n\nthe launch slips a week")
+		);
+	}
 }

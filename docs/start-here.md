@@ -37,11 +37,11 @@ macOS asks once for **Microphone** (Rewind and calls) and **Screen Recording**
 (screenshots and window titles); allow both for `quant` in System Settings,
 Privacy & Security.
 
-Then the window. It needs the Leptoskit CLI from the commit `Cargo.toml` pins
-(`grep -m1 'rev =' Cargo.toml` shows it):
+Then the window. It needs the Leptoskit CLI from the release that `Cargo.toml` pins:
 
 ```sh
-cargo install --git https://github.com/leptoskit/leptoskit --rev REV leptoskit_cli
+version=$(sed -n 's/^leptoskit = { version = "=\([0-9][0-9.]*\)".*/\1/p' Cargo.toml)
+cargo install --locked leptoskit_cli --version "=$version"
 scripts/build-macos.sh desktop
 open .leptoskit/macos/App.app
 ```
@@ -62,7 +62,7 @@ quant status
 If `quant init` says no keyring answered, unlock or start your keyring and run
 `quant remember-key`.
 
-The window (GTK 4), with the Leptoskit CLI from the pinned commit as above:
+The window (GTK 4), with the Leptoskit CLI from the pinned release as above:
 
 ```sh
 scripts/build-linux.sh linux
@@ -101,7 +101,7 @@ runs without a console and logs to `logs\quantd.log` in the vault
 from sign-in.
 
 The window needs the Visual Studio C++ build tools and the Leptoskit CLI from
-the pinned commit as above:
+the pinned release as above:
 
 ```powershell
 scripts\build-windows.ps1 windows

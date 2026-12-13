@@ -59,12 +59,16 @@ const PAPER_MARKER: Rgba = Rgba::new(0xff, 0xd4, 0x3b, 0xff);
 const CHALK_MARKER: Rgba = Rgba::new(0xe3, 0xb6, 0x2f, 0xff);
 
 /// The warm page's palette, keeping skribble's warm paper and dark ink.
+///
+/// Skribble 0.2 split switch and progress fills out of `marker` into
+/// `active`, so both roles keep the page's highlighter.
 const PAPER_PALETTE: Palette = Palette {
 	ink: PAPER_INK,
 	paper: PAPER,
 	muted_ink: Rgba::new(0x1f, 0x1d, 0x1a, 0x99),
 	marker: PAPER_MARKER,
 	accent: PAPER_MARKER,
+	active: PAPER_MARKER,
 	washes: &[VIOLET.light, CORAL.light, PAPER_MARKER],
 };
 
@@ -75,6 +79,7 @@ const CHALK_PALETTE: Palette = Palette {
 	muted_ink: Rgba::new(0xf2, 0xef, 0xe6, 0x99),
 	marker: CHALK_MARKER,
 	accent: CHALK_MARKER,
+	active: CHALK_MARKER,
 	washes: &[VIOLET.dark, CORAL.dark, CHALK_MARKER],
 };
 

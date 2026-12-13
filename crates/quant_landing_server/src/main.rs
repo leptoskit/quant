@@ -12,10 +12,7 @@ use std::sync::Arc;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use landing_app::App;
-use landing_app::InitialPath;
 use landing_app::shell;
-use leptoskit::leptos::prelude::provide_context;
 use leptoskit::server::GracefulShutdown;
 use leptoskit::server::Readiness;
 use leptoskit::server::axum::Router;
@@ -35,12 +32,11 @@ use leptoskit::server::axum::middleware::from_fn;
 use leptoskit::server::axum::response::IntoResponse;
 use leptoskit::server::axum::response::Response;
 use leptoskit::server::axum::routing::get;
-use leptoskit::server::leptos_axum::LeptosRoutes;
-use leptoskit::server::leptos_axum::generate_route_list;
-use leptoskit::server::leptos_axum::render_app_to_stream_with_context;
 use leptoskit::server::tokio;
-use leptoskit::server::tower::ServiceExt;
 use leptoskit::server::tower_http::set_header::SetResponseHeaderLayer;
+use leptoskit::web::ShellOptions;
+use leptoskit::web::SsrOptions;
+use leptoskit::web::render_app_async_with_parts;
 
 /// Maximum bytes accepted while collecting a pre-rendered SSR page at startup.
 const MAX_PRERENDER_BYTES: usize = 8 * 1024 * 1024;
@@ -185,13 +181,14 @@ fn accepts_gzip(headers: &HeaderMap) -> bool {
 }
 
 async fn prerender_page(
-	ssr: &Router,
+	ssr: &SsrOptions,
 	path: &str,
 	status: StatusCode,
 	cache_control: HeaderValue,
 ) -> Result<CachedPage, Box<dyn std::error::Error>> {
 	let request = Request::builder().uri(path).body(Body::empty())?;
-	let response = ssr.clone().oneshot(request).await?;
+	let (parts, _body) = request.into_parts();
+	let response = render_app_async_with_parts(ssr.clone(), parts, || {}, shell).await;
 	let html = to_bytes(response.into_body(), MAX_PRERENDER_BYTES).await?;
 	Ok(CachedPage::from_html(status, cache_control, html))
 }
@@ -281,42 +278,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// port. Otherwise it checks that no two functions share a route.
 	leptoskit::rpc::spec::export_if_requested();
 
-	let mut options = leptoskit::leptos::config::get_configuration(None)?.leptos_options;
-	options.output_name = "landing_app".into();
-
-	if std::env::var_os("LEPTOS_SITE_ROOT").is_none() {
-		options.site_root = "dist/landing".into();
+	let mut shell_options = ShellOptions::from_env();
+	if std::env::var_os("LEPTOSKIT_OUTPUT_NAME").is_none()
+		&& std::env::var_os("LEPTOS_OUTPUT_NAME").is_none()
+	{
+		shell_options.output_name = "landing_app".into();
 	}
 
-	let address = options.site_addr;
-	let package_dir = format!("{}/{}", options.site_root, options.site_pkg_dir);
-	let assets_dir = format!("{}/assets", options.site_root);
+	let site_root = std::env::var("LEPTOSKIT_SITE_ROOT")
+		.or_else(|_| std::env::var("LEPTOS_SITE_ROOT"))
+		.unwrap_or_else(|_| "dist/landing".to_owned());
+	let address: std::net::SocketAddr = std::env::var("LEPTOSKIT_SITE_ADDR")
+		.or_else(|_| std::env::var("LEPTOS_SITE_ADDR"))
+		.unwrap_or_else(|_| "127.0.0.1:3000".to_owned())
+		.parse()?;
+	let package_dir = format!("{site_root}/{}", shell_options.site_pkg_dir);
+	let assets_dir = format!("{site_root}/assets");
+	let ssr = SsrOptions::new(shell_options);
 	// `/readyz` answers 200 once every check passes, so a load balancer only
 	// sends traffic to an instance that can serve it. Add a check with
 	// `readiness.check("name")` for work that has to finish first.
 	let readiness = Readiness::new();
 
-	// Pre-render the three static pages once through the real Leptos SSR router
-	// so the cached markup and hydration scripts stay byte-for-byte identical
-	// to live SSR while serving straight from memory.
-	let routes = generate_route_list(App);
-	let app_options = options.clone();
-	let page_options = options.clone();
-	let ssr = Router::new()
-		.leptos_routes(&options, routes, move || shell(app_options.clone()))
-		.fallback(move |request: Request<Body>| {
-			let options = page_options.clone();
-			async move {
-				let path = request.uri().path().to_owned();
-				render_app_to_stream_with_context(
-					move || provide_context(InitialPath(path.clone())),
-					move || shell(options.clone()),
-				)(request)
-				.await
-			}
-		})
-		.with_state(options.clone());
-
+	// Pre-render the three static pages once through the real SSR path so the
+	// cached markup and hydration scripts stay byte-for-byte identical to live
+	// SSR while serving straight from memory.
 	let cache = Arc::new(PageCache {
 		home: prerender_page(&ssr, "/", StatusCode::OK, HTML_CACHE_CONTROL).await?,
 		privacy: prerender_page(&ssr, "/privacy", StatusCode::OK, HTML_CACHE_CONTROL).await?,
@@ -338,22 +324,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		.fallback(serve_not_found)
 		.with_state(cache);
 
-	// `leptos_routes` is also what registers every server function the app
-	// publishes, such as the deploy checks' `GET /api/health`. The cached pages
-	// replace its page routes, but the published API still belongs on the live
-	// router, so register the server functions with an empty page listing.
-	let api_options = options.clone();
-	let api = Router::new()
-		.leptos_routes(&options, Vec::new(), move || shell(api_options.clone()))
-		.with_state(options);
-
-	// The built files are served with their precompressed brotli and gzip
-	// copies when the browser accepts them.
+	// The backend mounts the published API, such as the deploy checks'
+	// `GET /api/health`, in front of the cached pages.
 	let app = landing_backend::router()
 		.nest_service("/pkg", package_router(Path::new(&package_dir)))
 		.nest_service("/assets", assets_service)
 		.merge(readiness.routes())
-		.merge(api)
 		.merge(pages);
 	let listener = tokio::net::TcpListener::bind(address).await?;
 

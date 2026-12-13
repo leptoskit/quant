@@ -23,18 +23,18 @@
 ARG RUST_VERSION=1.100.0
 ARG RUST_IMAGE_DIGEST=sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
 ARG DEBIAN_IMAGE_DIGEST=sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
-# The CLI and SDK use the same main commit. Updated by scripts/update-leptoskit.py.
-ARG LEPTOSKIT_REV=53bc831f18612affb2723f5b810f136eda4e94e8
+# The CLI and the SDK crates are the same published release. Updated by
+# scripts/update-leptoskit.py.
+ARG LEPTOSKIT_VERSION=0.5.0
 
 FROM rust:${RUST_VERSION}-bookworm@${RUST_IMAGE_DIGEST} AS build
-ARG LEPTOSKIT_REV
+ARG LEPTOSKIT_VERSION
 WORKDIR /src
 # Install the project's pinned toolchain before building the CLI so both use it.
 COPY rust-toolchain.toml ./
 RUN rustup show active-toolchain || rustup toolchain install
 RUN cargo --version
-RUN cargo install --git https://github.com/leptoskit/leptoskit \
-    --rev "${LEPTOSKIT_REV}" --locked leptoskit_cli
+RUN cargo install --locked leptoskit_cli --version "=${LEPTOSKIT_VERSION}"
 COPY . .
 # The cache mounts keep downloaded crates and compiled dependencies between
 # builds. The server is copied out, since the target directory is a cache.

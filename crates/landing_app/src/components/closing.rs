@@ -10,28 +10,33 @@ use crate::components::REPOSITORY;
 /// starts being kept.
 #[component]
 pub fn Closing() -> Element {
-	view! {
-		<View id="closing" role=Role::Region aria_label="Get started">
-			<Text id="closing-note" aria_hidden=true>"turn the page"</Text>
-			<Heading aria_level=2 id="closing-title">"Start with your Mac."</Heading>
-			<View id="closing-copy" role=Role::Paragraph>
-				<Text>
-					"Install the CLI, choose a passphrase, and the daemon starts keeping the notebook. Connect an agent when you are ready, and approve only what it needs."
-				</Text>
-			</View>
-			<View id="closing-actions">
-				<Pressable id="closing-primary" accessibility_label="Get Quant" href=QUICK_START>
-					<Text>"Get Quant"</Text>
-				</Pressable>
-				<Pressable
-					id="closing-secondary"
-					accessibility_label="Read the source"
-					href=REPOSITORY
-				>
-					<Text>"Read the source"</Text>
-					<Text aria_hidden=true>" ↗"</Text>
-				</Pressable>
-			</View>
-		</View>
-	}
+	View()
+		.id("closing")
+		.role(Role::Region)
+		.aria_label("Get started")
+		.child(Text("turn the page").id("closing-note").aria_hidden(true))
+		.child(Heading(2, "Start with your Mac.").id("closing-title"))
+		.child(View().id("closing-copy").role(Role::Paragraph).child(Text(
+			"Install the CLI, choose a passphrase, and the daemon starts keeping the notebook. \
+			 Connect an agent when you are ready, and approve only what it needs.",
+		)))
+		.child(
+			View()
+				.id("closing-actions")
+				.child(
+					Pressable("Get Quant")
+						.id("closing-primary")
+						.accessibility_label("Get Quant")
+						.href(QUICK_START)
+						.child(Text("Get Quant")),
+				)
+				.child(
+					Pressable("Read the source")
+						.id("closing-secondary")
+						.accessibility_label("Read the source")
+						.href(REPOSITORY)
+						.child(Text("Read the source"))
+						.child(Text(" ↗").aria_hidden(true)),
+				),
+		)
 }

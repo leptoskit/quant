@@ -125,15 +125,15 @@ need_device() {
 	esac
 }
 
-# The Leptoskit revision the workspace pins, so the CLI matches the crates.
-pinned_revision() {
-	sed -n 's/^leptoskit = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' "$ROOT/Cargo.toml" | head -n 1
+# The Leptoskit release the workspace pins, so the CLI matches the crates.
+pinned_version() {
+	sed -n 's/^leptoskit = { version = "=\([0-9][0-9.]*\)".*/\1/p' "$ROOT/Cargo.toml" | head -n 1
 }
 
 need_cli() {
 	if ! command -v leptoskit >/dev/null 2>&1; then
 		fail "The leptoskit CLI was not found. Install the pinned one:
-  cargo install --git https://github.com/leptoskit/leptoskit --rev $(pinned_revision) --locked leptoskit_cli"
+  cargo install --locked leptoskit_cli --version \"=$(pinned_version)\""
 	fi
 }
 
@@ -315,7 +315,7 @@ doctor() {
 		fi
 	}
 	CHECKING="cargo (https://rustup.rs)" check command -v cargo
-	CHECKING="leptoskit CLI at $(pinned_revision | cut -c1-8) (cargo install --git https://github.com/leptoskit/leptoskit --rev $(pinned_revision) --locked leptoskit_cli)" check command -v leptoskit
+	CHECKING="leptoskit CLI at $(pinned_version) (cargo install --locked leptoskit_cli --version \"=$(pinned_version)\")" check command -v leptoskit
 	CHECKING="Android SDK (ANDROID_HOME=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-unset}})" check test -n "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 	CHECKING="Android NDK (Android Studio, SDK Manager, SDK Tools, NDK)" check test -n "${ANDROID_NDK_HOME:-$(ls -d "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/nonexistent}}"/ndk/* 2>/dev/null | head -n 1)}"
 	CHECKING="Java 17 or later, for Gradle" check command -v java

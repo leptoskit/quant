@@ -99,7 +99,7 @@ Capture tab stops recording and still lists each call in History.
 
 You need:
 
-- [Rust](https://rustup.rs) and the Leptoskit CLI at the revision `Cargo.toml`
+- [Rust](https://rustup.rs) and the Leptoskit CLI at the release `Cargo.toml`
   pins. `scripts/android-device.sh doctor` prints the exact install command.
 - [Android Studio](https://developer.android.com/studio) or its command-line
   tools, with an SDK platform and an NDK (SDK Manager, SDK Tools, NDK). Set
@@ -162,7 +162,7 @@ You need a Mac with:
 
 - [Xcode](https://developer.apple.com/xcode/) and an iOS simulator runtime
   (Xcode, Settings, Components).
-- [Rust](https://rustup.rs) and the Leptoskit CLI at the revision `Cargo.toml`
+- [Rust](https://rustup.rs) and the Leptoskit CLI at the release `Cargo.toml`
   pins. `scripts/ios-device.sh doctor` prints the exact install command.
 - `perl` and `make`, which come with Xcode's command line tools.
 - For an iPhone: [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)

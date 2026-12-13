@@ -390,6 +390,30 @@ impl Store {
 		Ok(report)
 	}
 
+	/// Replace only the records that are still stored, skipping ids deleted
+	/// since they were read. Background work — a transcript finishing, a note
+	/// on a call — uses this so a record the owner forgot while it ran cannot
+	/// be written back. Returns how many records were replaced.
+	pub fn replace_existing_records(&self, records: &[Record]) -> Result<usize> {
+		if records.is_empty() {
+			return Ok(0);
+		}
+		let mut conn = self.conn();
+		let tx = conn.transaction()?;
+		let mut present = Vec::with_capacity(records.len());
+		{
+			let mut delete = tx.prepare_cached("DELETE FROM records WHERE id = ?1")?;
+			for record in records {
+				if delete.execute([record.id.0.as_bytes().as_slice()])? > 0 {
+					present.push(record.clone());
+				}
+			}
+		}
+		insert_records_in_tx(&tx, &present)?;
+		tx.commit()?;
+		Ok(present.len())
+	}
+
 	/// Delete records Quant derived itself (from the nil device) in `stream`
 	/// starting at or after `from`, whose `derived_from` attribute is
 	/// `source`. Used before recomputing a stretch.
@@ -1542,6 +1566,33 @@ mod tests {
 			.search(&RecordQuery::new(Selector::all(), range(0, 600)).search("launch"))
 			.unwrap();
 		assert!(hits.is_empty());
+	}
+
+	#[test]
+	fn replacing_existing_records_never_creates_a_forgotten_one() {
+		let store = store();
+		let kept = frame(1, "a page");
+		store.insert_records(std::slice::from_ref(&kept)).unwrap();
+		// A correction to a live record still lands.
+		let mut corrected = kept.clone();
+		corrected
+			.data
+			.insert("app".into(), serde_json::json!("Safari"));
+		assert_eq!(
+			store
+				.replace_existing_records(&[corrected.clone()])
+				.unwrap(),
+			1
+		);
+		assert_eq!(store.record(kept.id).unwrap(), Some(corrected));
+		// Work that read the record before the owner forgot it cannot write
+		// it back.
+		let mut stale = kept.clone();
+		stale.text = Some("written back after the fact".into());
+		assert_eq!(store.forget(&[kept.id]).unwrap(), (1, 0));
+		assert_eq!(store.replace_existing_records(&[stale]).unwrap(), 0);
+		assert_eq!(store.record(kept.id).unwrap(), None);
+		assert_eq!(store.replace_existing_records(&[]).unwrap(), 0);
 	}
 
 	#[test]

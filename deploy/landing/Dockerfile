@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 #
 # The container for the landing page, written by `leptoskit generate deploy`
-# and edited once: the CLI is installed from the same leptoskit commit the app
-# pins, not from crates.io. Build it from this directory:
+# and edited once: the CLI is installed from the same published leptoskit
+# release the app pins. Build it from this directory:
 #
 #   docker build -f deploy/landing/Dockerfile -t landing .
 #
@@ -15,8 +15,9 @@
 ARG RUST_VERSION=1.100.0
 ARG RUST_IMAGE_DIGEST=sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
 ARG DEBIAN_IMAGE_DIGEST=sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
-# The CLI and SDK use the same main commit. Updated by scripts/update-leptoskit.py.
-ARG LEPTOSKIT_REV=53bc831f18612affb2723f5b810f136eda4e94e8
+# The CLI and the SDK crates are the same published release. Updated by
+# scripts/update-leptoskit.py.
+ARG LEPTOSKIT_VERSION=0.5.0
 # binaryen's wasm-opt shrinks the release client, and esbuild minifies its
 # JavaScript glue.
 ARG BINARYEN_VERSION=132
@@ -27,14 +28,13 @@ ARG ESBUILD_SHA256_X86_64=9573bb2233aab0f9ea7647d5cca9726113cc1768de61d66b17267f
 ARG ESBUILD_SHA256_AARCH64=a96dbfa41d3ef5dbd1ef22b1c10d5187be9267e86093a870f06402a7ec931596
 
 FROM rust:${RUST_VERSION}-bookworm@${RUST_IMAGE_DIGEST} AS build
-ARG LEPTOSKIT_REV
+ARG LEPTOSKIT_VERSION
 WORKDIR /src
 # Install the project's pinned toolchain before building the CLI so both use it.
 COPY rust-toolchain.toml ./
 RUN rustup show active-toolchain || rustup toolchain install
 RUN cargo --version
-RUN cargo install --git https://github.com/leptoskit/leptoskit \
-    --rev "${LEPTOSKIT_REV}" --locked leptoskit_cli
+RUN cargo install --locked leptoskit_cli --version "=${LEPTOSKIT_VERSION}"
 ARG BINARYEN_VERSION
 ARG BINARYEN_SHA256_X86_64
 ARG BINARYEN_SHA256_AARCH64

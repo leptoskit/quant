@@ -32,21 +32,36 @@ pub fn Section(
 ) -> Element {
 	let ink = theme::ink();
 
-	view! {
-		<View id=id.clone() role=Role::Region aria_label=heading.clone()>
-			<View id=format!("{id}-rule") aria_hidden=true>
-				<WiredDivider seed=seed theme=ink.skribble />
-			</View>
-			<View id=format!("{id}-head")>
-				<View id=format!("{id}-note") aria_hidden=true>
-					<Text id=format!("{id}-number")>{number}</Text>
-					<Text id=format!("{id}-kicker")>{kicker}</Text>
-				</View>
-				<Heading aria_level=2 id=format!("{id}-title")>{heading}</Heading>
-			</View>
-			<View id=format!("{id}-body")>{children}</View>
-		</View>
-	}
+	View()
+		.id(id.clone())
+		.role(Role::Region)
+		.aria_label(heading.clone())
+		.child(
+			View().id(format!("{id}-rule")).aria_hidden(true).child(
+				WiredDivider::builder()
+					.seed(seed)
+					.theme(ink.skribble)
+					.build(),
+			),
+		)
+		.child(
+			View()
+				.id(format!("{id}-head"))
+				.child(
+					View()
+						.id(format!("{id}-note"))
+						.aria_hidden(true)
+						.child(Text(number).id(format!("{id}-number")))
+						.child(Text(kicker).id(format!("{id}-kicker"))),
+				)
+				.child(
+					Heading::builder()
+						.aria_level(2)
+						.id(format!("{id}-title"))
+						.child(Text(heading)),
+				),
+		)
+		.child(View().id(format!("{id}-body")).children(children))
 }
 
 /// A paragraph in the page's body copy: a real paragraph element, on a
@@ -55,12 +70,7 @@ pub fn Section(
 #[component]
 pub fn Para(
 	/// The paragraph's text.
-	#[prop(into)]
-	text: String,
+	text: impl Into<String>,
 ) -> Element {
-	view! {
-		<View role=Role::Paragraph>
-			<Text>{text}</Text>
-		</View>
-	}
+	View().role(Role::Paragraph).child(Text(text.into()))
 }

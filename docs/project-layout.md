@@ -7,7 +7,7 @@ Individual crates have manifests but never independent workspaces or lockfiles.
 ```text
 quant/
   leptoskit.toml        identity, frontends, named platform/deployment targets
-  Cargo.toml           one workspace and shared SDK revision
+  Cargo.toml           one workspace and shared SDK release
   Cargo.lock
   crates/
     quant_app/         product UI: the desktop window and the phone screen

@@ -2,12 +2,12 @@ name: sync-leptoskit
 
 on:
   schedule:
-    # Check every 30 minutes for newer commits on leptoskit/leptoskit main.
+    # Check every 30 minutes for a newer complete Leptoskit release.
     - cron: '*/30 * * * *'
   workflow_dispatch:
     inputs:
       force:
-        description: Re-run verification even if an open sync PR already targets this Leptoskit revision
+        description: Re-run verification even if an open sync PR already targets this release
         required: false
         type: boolean
         default: false
@@ -27,14 +27,13 @@ jobs:
       changed: ${{ steps.push.outputs.changed || 'false' }}
       head_sha: ${{ steps.push.outputs.head_sha }}
       pr_number: ${{ steps.push.outputs.pr_number }}
-      leptoskit_rev: ${{ steps.check.outputs.latest_rev }}
-      short_rev: ${{ steps.check.outputs.short_rev }}
+      leptoskit_version: ${{ steps.check.outputs.target_version }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
-      - name: Check whether Leptoskit main has advanced
+      - name: Select the newest published release
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -43,125 +42,31 @@ jobs:
           set -euo pipefail
           git fetch --quiet origin main
           git fetch --quiet origin chore/sync-leptoskit || true
-
-          python3 - <<'PY'
-          import os
-          import re
-          import subprocess
-          import tomllib
-          from pathlib import Path
-
-          repo_url = "https://github.com/leptoskit/leptoskit"
-          branch = "chore/sync-leptoskit"
-          force = os.environ.get("FORCE", "false").lower() == "true"
-
-          def write_output(values: dict[str, str]) -> None:
-              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-                  for key, value in values.items():
-                      out.write(f"{key}={value}\n")
-
-          def pinned_rev_from_toml(text: str) -> str:
-              manifest = tomllib.loads(text)
-              rev = manifest["workspace"]["dependencies"]["leptoskit"]["rev"]
-              assert re.fullmatch(r"[0-9a-f]{40}", rev), f"Unexpected pinned rev: {rev!r}"
-              return rev
-
-          current_rev = pinned_rev_from_toml(Path("Cargo.toml").read_text())
-          latest_rev = subprocess.check_output(
-              ["git", "ls-remote", "--exit-code", repo_url, "refs/heads/main"],
-              text=True,
-          ).split()[0]
-          assert re.fullmatch(r"[0-9a-f]{40}", latest_rev), f"Unexpected upstream rev: {latest_rev!r}"
-          short_rev = latest_rev[:12]
-
-          print(f"Pinned Leptoskit rev: {current_rev}")
-          print(f"Latest Leptoskit rev: {latest_rev}")
-
-          open_pr = subprocess.check_output(
-              [
-                  "gh", "pr", "list",
-                  "--head", branch,
-                  "--base", "main",
-                  "--state", "open",
-                  "--json", "number",
-                  "--jq", ".[0].number // empty",
-              ],
-              text=True,
-          ).strip()
-
-          if current_rev == latest_rev:
-              print("Quant is already pinned to the latest Leptoskit main.")
-              if open_pr:
-                  print(f"Closing obsolete sync PR #{open_pr}.")
-                  subprocess.run(
-                      ["gh", "pr", "close", open_pr, "--delete-branch", "--comment",
-                       f"Closed automatically: `main` is already at `leptoskit/leptoskit@{latest_rev}`."],
-                      check=False,
-                  )
-              write_output({
-                  "needs_update": "false",
-                  "current_rev": current_rev,
-                  "latest_rev": latest_rev,
-                  "short_rev": short_rev,
-              })
-              raise SystemExit(0)
-
-          # Avoid burning CI minutes every 30 minutes if an open sync PR already
-          # targets this exact (main, latest_rev) pair and is waiting on a fix.
-          if open_pr and not force:
-              branch_cargo = subprocess.run(
-                  ["git", "show", f"origin/{branch}:Cargo.toml"],
-                  capture_output=True,
-                  text=True,
-              )
-              is_based_on_main = (
-                  subprocess.run(
-                      ["git", "merge-base", "--is-ancestor", "origin/main", f"origin/{branch}"],
-                      capture_output=True,
-                  ).returncode == 0
-              )
-              if branch_cargo.returncode == 0 and is_based_on_main:
-                  pr_rev = pinned_rev_from_toml(branch_cargo.stdout)
-                  if pr_rev == latest_rev:
-                      print(
-                          f"Open sync PR #{open_pr} already targets leptoskit@{latest_rev} "
-                          "on current main; skipping duplicate CI run (dispatch with force=true to retry)."
-                      )
-                      write_output({
-                          "needs_update": "false",
-                          "current_rev": current_rev,
-                          "latest_rev": latest_rev,
-                          "short_rev": short_rev,
-                      })
-                      raise SystemExit(0)
-
-          write_output({
-              "needs_update": "true",
-              "current_rev": current_rev,
-              "latest_rev": latest_rev,
-              "short_rev": short_rev,
-          })
-          PY
+          if [ "$FORCE" = "true" ]; then
+            python3 scripts/sync-leptoskit.py check --force
+          else
+            python3 scripts/sync-leptoskit.py check
+          fi
       - name: Install the pinned toolchain
         if: steps.check.outputs.needs_update == 'true'
         run: rustup show active-toolchain || rustup toolchain install
-      - name: Update Leptoskit pin and Cargo.lock
+      - name: Update the Leptoskit pin and Cargo.lock
         if: steps.check.outputs.needs_update == 'true'
         env:
-          LATEST_REV: ${{ steps.check.outputs.latest_rev }}
+          TARGET_VERSION: ${{ steps.check.outputs.target_version }}
         run: |
           set -euo pipefail
           git checkout -B chore/sync-leptoskit origin/main
-          python3 scripts/update-leptoskit.py --no-check --rev "$LATEST_REV"
+          python3 scripts/update-leptoskit.py --no-check --version "$TARGET_VERSION"
           python3 scripts/check-project.py
       - name: Push sync branch and open or update PR
         id: push
         if: steps.check.outputs.needs_update == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          CURRENT_REV: ${{ steps.check.outputs.current_rev }}
-          LATEST_REV: ${{ steps.check.outputs.latest_rev }}
-          SHORT_REV: ${{ steps.check.outputs.short_rev }}
+          CURRENT_VERSION: ${{ steps.check.outputs.current_version }}
+          TARGET_VERSION: ${{ steps.check.outputs.target_version }}
+          EXPECTED_SHA: ${{ steps.check.outputs.expected_sha }}
         run: |
           set -euo pipefail
           if git diff --quiet; then
@@ -172,19 +77,30 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Cargo.toml Cargo.lock deploy/landing/Dockerfile deploy/relay/Dockerfile Dockerfile
-          git commit -m "chore(sdk): bump leptoskit to ${SHORT_REV}"
+          git commit -m "chore(sdk): bump leptoskit to ${TARGET_VERSION}"
           HEAD_SHA=$(git rev-parse HEAD)
-          git push --force origin HEAD:refs/heads/chore/sync-leptoskit
+          # Only ever move the sync branch from the commit the selector saw, and
+          # only a branch the bot wrote itself. A human's compatibility work on
+          # that branch stops the run in the selector instead.
+          if [ -n "$EXPECTED_SHA" ]; then
+            git push --force-with-lease=refs/heads/chore/sync-leptoskit:"$EXPECTED_SHA" \
+              origin HEAD:refs/heads/chore/sync-leptoskit
+          else
+            git push origin HEAD:refs/heads/chore/sync-leptoskit
+          fi
 
-          TITLE="chore(sdk): bump leptoskit to ${SHORT_REV}"
+          TITLE="chore(sdk): bump leptoskit to ${TARGET_VERSION}"
           BODY=$(cat <<EOF
-          Automated sync of Quant's pinned Leptoskit SDK revision.
+          Automated adoption of the published Leptoskit release \`${TARGET_VERSION}\`.
 
-          - Previous: \`${CURRENT_REV}\`
-          - Latest: \`${LATEST_REV}\`
-          - Upstream diff: https://github.com/leptoskit/leptoskit/compare/${CURRENT_REV}...${LATEST_REV}
+          - Previous: \`${CURRENT_VERSION}\`
+          - Release: https://crates.io/crates/leptoskit/${TARGET_VERSION}
 
-          Verification (\`ci\`, \`application-targets\` and \`containers\`) runs in [sync-leptoskit](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}). This PR squash-merges automatically once every check passes.
+          Every crate Quant uses and the \`leptoskit_cli\` build CLI published at
+          \`${TARGET_VERSION}\`, so the SDK and the CLI stay one release. Verification (\`ci\`,
+          \`application-targets\` and \`containers\`) runs in
+          [sync-leptoskit](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}).
+          This PR squash-merges automatically once every check passes.
           EOF
           )
 
@@ -264,9 +180,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ needs.sync.outputs.pr_number }}
           HEAD_SHA: ${{ needs.sync.outputs.head_sha }}
-          LEPTOSKIT_REV: ${{ needs.sync.outputs.leptoskit_rev }}
+          LEPTOSKIT_VERSION: ${{ needs.sync.outputs.leptoskit_version }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh pr comment "$PR_NUMBER" \
             --repo "${{ github.repository }}" \
-            --body "Automated sync to \`leptoskit/leptoskit@${LEPTOSKIT_REV}\` (commit \`${HEAD_SHA}\`) failed verification and was not merged. Inspect the run: ${RUN_URL}"
+            --body "Automated adoption of leptoskit \`${LEPTOSKIT_VERSION}\` (commit \`${HEAD_SHA}\`) failed verification and was not merged. Inspect the run: ${RUN_URL}"

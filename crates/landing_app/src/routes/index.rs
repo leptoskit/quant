@@ -19,16 +19,14 @@ pub struct Home;
 /// The landing page: the hero, then each section in the notebook's order.
 #[component]
 pub fn Page() -> Element {
-	view! {
-		<View id="home">
-			<Hero />
-			<HowItWorks />
-			<Agents />
-			<Memory />
-			<Relay />
-			<Platforms />
-			<Faq />
-			<Closing />
-		</View>
-	}
+	View()
+		.id("home")
+		.child(Hero())
+		.child(HowItWorks())
+		.child(Agents())
+		.child(Memory())
+		.child(Relay())
+		.child(Platforms())
+		.child(Faq())
+		.child(Closing())
 }

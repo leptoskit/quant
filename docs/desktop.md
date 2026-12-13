@@ -60,20 +60,24 @@ The desktop host launches as an AppKit accessory and starts the resident core in
 
 ## Build and run
 
-You need a Mac with Xcode, the toolchain in the repository's `rust-toolchain.toml` (it includes the Wasm target), and the leptoskit CLI built from the same leptoskit commit the app pins:
+You need a Mac with Xcode, the toolchain in the repository's `rust-toolchain.toml` (it includes the Wasm target), and the leptoskit CLI from the same published release the app pins:
 
 ```sh
-cargo install --git https://github.com/leptoskit/leptoskit --rev <the rev in Cargo.toml> leptoskit_cli
+version=$(sed -n 's/^leptoskit = { version = "=\([0-9][0-9.]*\)".*/\1/p' Cargo.toml)
+cargo install --locked leptoskit_cli --version "=$version"
 scripts/build-macos.sh desktop                                  # or add --release
 open .leptoskit/macos/App.app
 ```
 
-Keep Leptoskit on the latest `main` commit. From the repository root, run
-`python3 scripts/update-leptoskit.py` before using new SDK features. It updates
-the root SDK pins, deployment CLIs and the single lockfile together,
-then checks workspace packages (excluding the generated macOS host, which needs
-`scripts/build-macos.sh desktop` with the matching CLI). Commit those changes together after the app tests
-pass. Install the desktop CLI from the updated revision with the command above.
+Keep Leptoskit on the newest published release in the pinned compatibility
+line. From the repository root, run `python3 scripts/update-leptoskit.py`
+before using new SDK features. It adopts the newest release every crate of the
+SDK and the CLI published together, updates the deployment CLIs and the single
+lockfile with it, then checks workspace packages (excluding the generated macOS
+host, which needs `scripts/build-macos.sh desktop` with the matching CLI).
+Commit those changes together after the app tests pass. Install the desktop CLI
+at the updated version with the command above. Moving to a new compatibility
+line is deliberate: `python3 scripts/update-leptoskit.py --version 0.6.0`.
 
 To build against a local checkout instead, point `LEPTOSKIT_SDK` at it and run the script, which writes a Cargo `[patch]` to `.cargo/config.toml` (ignored by git); `--off` removes it:
 
@@ -81,6 +85,8 @@ To build against a local checkout instead, point `LEPTOSKIT_SDK` at it and run t
 LEPTOSKIT_SDK=~/src/leptoskit scripts/local-sdk.sh
 scripts/local-sdk.sh --off
 ```
+
+Cargo matches a patch by version, so the checkout has to carry the version the workspace pins; the script refuses a different release rather than build a mix.
 
 The app finds the daemon the way the CLI does: `QUANT_ADDR`, or the socket of `QUANT_HOME` (default `~/Library/Application Support/Quant`), with its identity in `QUANT_CONFIG` (default `~/Library/Application Support/Quant/clients`). Run the executable directly to point it at a scratch vault:
 

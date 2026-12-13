@@ -2381,4 +2381,7 @@ async fn a_finished_call_keeps_its_rewind_audio_as_a_clip() {
 		.unwrap();
 	assert!(forgot.records >= 2);
 	assert!(h.state.vault.store.record(clip_id).unwrap().is_none());
+	// The clip's audio went with it, and stays gone.
+	let media = clip.media.clone().expect("the clip has audio");
+	assert!(h.state.vault.get_media(&media.hash).is_err());
 }

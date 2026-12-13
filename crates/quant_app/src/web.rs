@@ -1,14 +1,26 @@
 //! The owner console, mounted only by the browser build.
+//!
+//! The page is the Leptoskit web runtime: `html` builders for the document,
+//! and two listeners on the window for the places a person acts, so a redraw
+//! never has to hand a control a new closure. The session handle stays in
+//! this module's page memory; neither the passphrase nor the handle is
+//! stored in browser storage, a URL, or a cookie.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use jiff::Timestamp;
-use leptos::either::Either;
-use leptos::ev;
-use leptos::html;
-use leptos::leptos_dom::helpers;
-use leptos::prelude::*;
-use leptos::task::spawn_local;
+use leptoskit::reactive::GetValue;
+use leptoskit::reactive::RwSignal;
+use leptoskit::reactive::Set;
+use leptoskit::reactive::StoredValue;
+use leptoskit::reactive::UpdateValue;
+use leptoskit::reactive::With;
+use leptoskit::reactive::WithUntracked;
+use leptoskit::reactive::spawn_local;
+use leptoskit::web::HtmlElement;
+use leptoskit::web::HtmlNode;
+use leptoskit::web::html;
 use wasm_bindgen::prelude::wasm_bindgen;
 use zeroize::Zeroizing;
 
@@ -18,6 +30,11 @@ use api::Paused;
 use api::Status;
 
 const EXPIRED: &str = "Your session ended. Enter your vault passphrase to sign in again.";
+
+const SIGN_IN_ID: &str = "sign-in";
+const PASSPHRASE_ID: &str = "passphrase";
+const REFRESH_ID: &str = "refresh-status";
+const SIGN_OUT_ID: &str = "sign-out";
 
 type Handle = Arc<Zeroizing<String>>;
 
@@ -38,7 +55,7 @@ enum StatusView {
 struct Console {
 	phase: RwSignal<Phase>,
 	generation: StoredValue<u64>,
-	expiry: StoredValue<Option<helpers::TimeoutHandle>>,
+	expiry: StoredValue<u64>,
 }
 
 impl Console {
@@ -46,7 +63,7 @@ impl Console {
 		Self {
 			phase: RwSignal::new(Phase::SignedOut(None)),
 			generation: StoredValue::new(0),
-			expiry: StoredValue::new(None),
+			expiry: StoredValue::new(0),
 		}
 	}
 
@@ -58,12 +75,23 @@ impl Console {
 		self.phase.set(Phase::SignedOut(notice));
 	}
 
+	// The runtime's one-shot timer cannot be cancelled, so an epoch retires a
+	// timer that a new session, a refresh, or a departure has overtaken.
 	fn clear_expiry(self) {
-		self.expiry.update_value(|expiry| {
-			if let Some(timer) = expiry.take() {
-				timer.clear();
-			}
-		});
+		self.expiry.update_value(|epoch| *epoch += 1);
+	}
+
+	fn arm_expiry(self, remaining: Duration) {
+		self.clear_expiry();
+		let epoch = self.expiry.get_value();
+		leptoskit::web::set_timeout(
+			move || {
+				if self.expiry.get_value() == epoch {
+					self.end(Some(EXPIRED));
+				}
+			},
+			remaining,
+		);
 	}
 
 	fn sign_in(self, passphrase: Zeroizing<String>) {
@@ -93,6 +121,17 @@ impl Console {
 				Err(problem) => self.end(Some(problem.login_notice())),
 			}
 		});
+	}
+
+	/// Signs in with what the passphrase field holds, then discards it.
+	fn submit(self) {
+		let Some(input) = passphrase_field() else {
+			return;
+		};
+
+		let passphrase = Zeroizing::new(input.value());
+		input.set_value("");
+		self.sign_in(passphrase);
 	}
 
 	fn refresh(self) {
@@ -126,16 +165,7 @@ impl Console {
 					return;
 				}
 
-				self.clear_expiry();
-				let timer =
-					helpers::set_timeout(move || self.end(Some(EXPIRED)), remaining.unsigned_abs());
-				let Ok(timer) = timer else {
-					self.end(Some(
-						"The browser could not track this session. Sign in again.",
-					));
-					return;
-				};
-				self.expiry.set_value(Some(timer));
+				self.arm_expiry(remaining.unsigned_abs());
 				StatusView::Ready(snapshot)
 			}
 			Err(api::Problem::Unauthorized) => {
@@ -172,151 +202,214 @@ impl Console {
 			}
 		});
 	}
+
+	/// Signs in when the console's own form submits, whether from Enter in
+	/// the passphrase field or from its button.
+	fn accept_submit(self, event: &web_sys::Event) {
+		if !hit(event, SIGN_IN_ID) {
+			return;
+		}
+
+		event.prevent_default();
+		self.submit();
+	}
+
+	/// The toolbar's two actions, wherever inside a button the click landed.
+	fn accept_click(self, event: &web_sys::Event) {
+		if hit(event, REFRESH_ID) {
+			self.refresh();
+		} else if hit(event, SIGN_OUT_ID) {
+			self.sign_out();
+		}
+	}
+
+	/// The whole page for the current phase.
+	fn page(self) -> HtmlNode {
+		let content = self.phase.with(|phase| {
+			match phase {
+				Phase::Owner(_, status) => dashboard(status),
+				phase => access(phase),
+			}
+		});
+
+		html::main()
+			.class("console")
+			.child(masthead())
+			.child(content)
+			.into()
+	}
 }
 
 /// Mount the owner console when the browser loads the Wasm module.
 #[wasm_bindgen(start)]
 pub fn start() {
-	leptos::mount::mount_to_body(|| {
-		let console = Console::new();
-		let input = NodeRef::<html::Input>::new();
-		let pagehide = helpers::window_event_listener_untyped("pagehide", move |_| {
-			if let Some(input) = input.get_untracked() {
-				input.set_value("");
-			}
+	let console = Console::new();
+	// The window listeners live as long as the document. Their cleanup is
+	// registered on this owner, so it is kept for the same span: dropping it
+	// would drop the closures and leave dead listeners attached to the page.
+	let listeners = leptoskit::reactive::Owner::new_root(None);
+	listeners.with(|| {
+		leptoskit::web::window_event_listener("pagehide", move |_| {
+			clear_passphrase();
 			console.end(None);
 		});
-		on_cleanup(move || pagehide.remove());
-
-		let signed_in = Memo::new(move |_| {
-			console
-				.phase
-				.with(|phase| matches!(phase, Phase::Owner(..)))
+		leptoskit::web::window_event_listener("submit", move |event| {
+			console.accept_submit(&event);
 		});
-
-		html::main().class("console").child((
-			html::header().class("masthead").child((
-				html::div().class("brand").child((
-					html::img()
-						.src("/assets/splash.svg")
-						.alt("")
-						.width("48")
-						.height("48"),
-					html::span().child("Quant"),
-				)),
-				html::span().class("local").child("Local vault"),
-			)),
-			move || {
-				if signed_in.get() {
-					Either::Left(dashboard(console))
-				} else {
-					Either::Right(sign_in(console, input))
-				}
-			},
-		))
+		leptoskit::web::window_event_listener("click", move |event| {
+			console.accept_click(&event);
+		});
 	});
+	std::mem::forget(listeners);
+
+	leptoskit::web::mount_html_to_body(move || console.page()).forget();
 }
 
-fn sign_in(console: Console, input: NodeRef<html::Input>) -> impl IntoView {
-	let busy = move || {
-		!console
-			.phase
-			.with(|phase| matches!(phase, Phase::SignedOut(_)))
+/// Whether the event's target is, or sits inside, the element with `id`.
+fn hit(event: &web_sys::Event, id: &str) -> bool {
+	use wasm_bindgen::JsCast as _;
+
+	event
+		.target()
+		.and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+		.and_then(|element| element.closest(&format!("#{id}")).ok().flatten())
+		.is_some()
+}
+
+/// The `#passphrase` field, which holds the passphrase until submit discards
+/// it.
+fn passphrase_field() -> Option<web_sys::HtmlInputElement> {
+	use wasm_bindgen::JsCast as _;
+
+	web_sys::window()?
+		.document()?
+		.get_element_by_id(PASSPHRASE_ID)?
+		.dyn_into()
+		.ok()
+}
+
+fn clear_passphrase() {
+	if let Some(input) = passphrase_field() {
+		input.set_value("");
+	}
+}
+
+fn masthead() -> HtmlElement {
+	html::header()
+		.class("masthead")
+		.child(
+			html::div()
+				.class("brand")
+				.child(
+					html::img()
+						.attr("src", "/assets/splash.svg")
+						.attr("alt", "")
+						.attr("width", "48")
+						.attr("height", "48"),
+				)
+				.child(html::span().text("Quant")),
+		)
+		.child(html::span().class("local").text("Local vault"))
+}
+
+fn access(phase: &Phase) -> HtmlNode {
+	html::section()
+		.class("access")
+		.child(
+			html::div()
+				.class("intro")
+				.child(html::h1().text("Open your vault."))
+				.child(html::p().text(
+					"Use your vault passphrase to see what Quant is recording on this machine.",
+				)),
+		)
+		.child(sign_in(phase))
+		.into()
+}
+
+fn sign_in(phase: &Phase) -> HtmlElement {
+	let busy = !matches!(phase, Phase::SignedOut(_));
+	let notice = match phase {
+		Phase::SignedOut(notice) => *notice,
+		_ => None,
+	};
+	let label = match phase {
+		Phase::SigningIn => "Signing in…",
+		Phase::SigningOut => "Signing out…",
+		_ => "Sign in",
 	};
 
-	html::section().class("access").child((
-		html::div().class("intro").child((
-			html::h1().child("Open your vault."),
+	html::form()
+		.id(SIGN_IN_ID)
+		.class("sign-in")
+		.attr("autocomplete", "off")
+		.child(
+			html::label()
+				.attr("for", PASSPHRASE_ID)
+				.text("Vault passphrase"),
+		)
+		.child(
+			html::input()
+				.id(PASSPHRASE_ID)
+				.attr("type", "password")
+				.attr("autocomplete", "off")
+				.bool_attr("required", true)
+				.bool_attr("disabled", busy),
+		)
+		.child(
+			html::button()
+				.class("primary")
+				.attr("type", "submit")
+				.bool_attr("disabled", busy)
+				.text(label),
+		)
+		.child(
 			html::p()
-				.child("Use your vault passphrase to see what Quant is recording on this machine."),
-		)),
-		html::form()
-			.class("sign-in")
-			.autocomplete("off")
-			.on(ev::submit, move |event| {
-				event.prevent_default();
-				if let Some(input) = input.get_untracked() {
-					let passphrase = Zeroizing::new(input.value());
-					input.set_value("");
-					console.sign_in(passphrase);
-				}
-			})
-			.child((
-				html::label().r#for("passphrase").child("Vault passphrase"),
-				html::input()
-					.node_ref(input)
-					.id("passphrase")
-					.r#type("password")
-					.autocomplete("off")
-					.required(true)
-					.disabled(busy),
-				html::button()
-					.class("primary")
-					.r#type("submit")
-					.disabled(busy)
-					.child(move || {
-						console.phase.with(|phase| {
-							match phase {
-								Phase::SigningIn => "Signing in…",
-								Phase::SigningOut => "Signing out…",
-								_ => "Sign in",
-							}
-						})
-					}),
-				html::p().class("notice").role("status").child(move || {
-					console.phase.with(|phase| {
-						match phase {
-							Phase::SignedOut(notice) => *notice,
-							_ => None,
-						}
-					})
-				}),
-			)),
-	))
+				.class("notice")
+				.attr("role", "status")
+				.text(notice.unwrap_or("")),
+		)
 }
 
-fn dashboard(console: Console) -> impl IntoView {
-	html::section().class("dashboard").child((
-		html::header().class("toolbar").child((
-			html::h1().child("Vault status"),
-			html::div().class("actions").child((
-				html::button()
-					.disabled(move || {
-						console
-							.phase
-							.with(|phase| matches!(phase, Phase::Owner(_, StatusView::Loading)))
-					})
-					.on(ev::click, move |_| console.refresh())
-					.child("Refresh status"),
-				html::button()
-					.on(ev::click, move |_| console.sign_out())
-					.child("Sign out"),
-			)),
-		)),
-		move || {
-			console.phase.with(|phase| {
-				match phase {
-					Phase::Owner(_, StatusView::Ready(snapshot)) => {
-						Either::Left(status_details(snapshot))
-					}
-					Phase::Owner(_, StatusView::Unavailable(notice)) => {
-						Either::Right(status_message(notice))
-					}
-					_ => Either::Right(status_message("Checking the vault…")),
-				}
-			})
-		},
-	))
+fn dashboard(status: &StatusView) -> HtmlNode {
+	let checking = matches!(status, StatusView::Loading);
+	let details = match status {
+		StatusView::Ready(snapshot) => status_details(snapshot),
+		StatusView::Unavailable(notice) => status_message(notice),
+		StatusView::Loading => status_message("Checking the vault…"),
+	};
+
+	html::section()
+		.class("dashboard")
+		.child(
+			html::header()
+				.class("toolbar")
+				.child(html::h1().text("Vault status"))
+				.child(
+					html::div()
+						.class("actions")
+						.child(
+							html::button()
+								.id(REFRESH_ID)
+								.bool_attr("disabled", checking)
+								.text("Refresh status"),
+						)
+						.child(html::button().id(SIGN_OUT_ID).text("Sign out")),
+				),
+		)
+		.child(details)
+		.into()
 }
 
-fn status_message(message: &'static str) -> impl IntoView {
+fn status_message(message: &'static str) -> HtmlNode {
 	html::p()
 		.class("status-message")
-		.role("status")
-		.child(message)
+		.attr("role", "status")
+		.text(message)
+		.into()
 }
 
-fn status_details(snapshot: &api::Snapshot) -> impl IntoView + use<> {
+fn status_details(snapshot: &api::Snapshot) -> HtmlNode {
 	let Status {
 		capture,
 		paused,
@@ -336,51 +429,65 @@ fn status_details(snapshot: &api::Snapshot) -> impl IntoView + use<> {
 		.iter()
 		.map(|source| {
 			let activity = if source.running { "Running" } else { "Stopped" };
-			html::li().child((
-				html::div().child((
-					html::strong().child(source.source.clone()),
-					html::p().child(source.detail.clone()),
-				)),
-				html::span()
-					.class("source-count")
-					.child(format!("{activity} · {} records", source.captured)),
-			))
+			html::li()
+				.child(
+					html::div()
+						.child(html::strong().text(source.source.clone()))
+						.child(html::p().child_opt(source.detail.clone())),
+				)
+				.child(
+					html::span()
+						.class("source-count")
+						.text(format!("{activity} · {} records", source.captured)),
+				)
 		})
 		.collect::<Vec<_>>();
 
-	html::div().class("overview").child((
-		html::dl().class("metrics").child((
-			stat("Active grants", *active_grants),
-			stat("Pending approvals", *pending_clients),
-		)),
-		html::section().class("sources").child((
-			html::h2().child("Capture"),
-			html::p().child(capture_summary),
-			html::ul().child(sources),
-		)),
-		html::dl().class("metadata").child((
-			html::div().child((
-				html::dt().child("Vault ID"),
-				html::dd().child(vault_id.clone()),
-			)),
-			html::div().child((
-				html::dt().child("Daemon version"),
-				html::dd().child(version.clone()),
-			)),
-			html::div().child((
-				html::dt().child("Session expires"),
-				html::dd().child(
-					html::time()
-						.datetime(snapshot.expires_at.to_string())
-						.child(local_time(snapshot.expires_at)),
+	html::div()
+		.class("overview")
+		.child(
+			html::dl()
+				.class("metrics")
+				.child(stat("Active grants", *active_grants))
+				.child(stat("Pending approvals", *pending_clients)),
+		)
+		.child(
+			html::section()
+				.class("sources")
+				.child(html::h2().text("Capture"))
+				.child(html::p().text(capture_summary))
+				.child(html::ul().children(sources)),
+		)
+		.child(
+			html::dl()
+				.class("metadata")
+				.child(
+					html::div()
+						.child(html::dt().text("Vault ID"))
+						.child(html::dd().text(vault_id.clone())),
+				)
+				.child(
+					html::div()
+						.child(html::dt().text("Daemon version"))
+						.child(html::dd().text(version.clone())),
+				)
+				.child(
+					html::div().child(html::dt().text("Session expires")).child(
+						html::dd().child(
+							html::time()
+								.attr("datetime", snapshot.expires_at.to_string())
+								.text(local_time(snapshot.expires_at)),
+						),
+					),
 				),
-			)),
-		)),
-	))
+		)
+		.into()
 }
 
-fn stat(label: &'static str, count: usize) -> impl IntoView {
-	html::div().child((html::dt().child(label), html::dd().child(count.to_string())))
+fn stat(label: &'static str, count: usize) -> HtmlElement {
+	html::div()
+		.child(html::dt().text(label))
+		.child(html::dd().text(count.to_string()))
 }
 
 fn local_time(time: Timestamp) -> String {
