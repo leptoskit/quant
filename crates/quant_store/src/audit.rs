@@ -63,7 +63,7 @@ impl Store {
 			micros(since),
 			i64::try_from(limit).unwrap_or(i64::MAX)
 		])?;
-		let mut out = Vec::new();
+		let mut out = Vec::with_capacity(limit.min(256));
 		while let Some(row) = rows.next()? {
 			let json = row.get_ref(0)?.as_str()?;
 			out.push(serde_json::from_str(json)?);
@@ -89,7 +89,7 @@ impl Store {
 			micros(since),
 			i64::try_from(limit).unwrap_or(i64::MAX)
 		])?;
-		let mut out = Vec::new();
+		let mut out = Vec::with_capacity(limit.min(256));
 		while let Some(row) = rows.next()? {
 			let json = row.get_ref(0)?.as_str()?;
 			out.push(serde_json::from_str(json)?);
@@ -103,7 +103,7 @@ impl Store {
 		let mut statement =
 			conn.prepare_cached("SELECT entry FROM audit ORDER BY seq DESC LIMIT ?1")?;
 		let mut rows = statement.query([i64::try_from(limit).unwrap_or(i64::MAX)])?;
-		let mut out = Vec::new();
+		let mut out = Vec::with_capacity(limit.min(256));
 		while let Some(row) = rows.next()? {
 			let json = row.get_ref(0)?.as_str()?;
 			out.push(serde_json::from_str(json)?);

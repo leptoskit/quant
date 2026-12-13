@@ -326,6 +326,12 @@ const MIGRATIONS: &[&str] = &[
 	CREATE INDEX IF NOT EXISTS claims_by_status_updated
 		ON claims (status, updated_at_us DESC);
 	",
+	// 11: actor-filtered audit queries (`audit_log_for_actor`) filter by
+	// `(actor, at_us)` and order by `seq`.
+	"
+	CREATE INDEX IF NOT EXISTS audit_by_actor_time
+		ON audit (actor, at_us, seq);
+	",
 ];
 
 /// The newest schema this build understands: every migration below, applied

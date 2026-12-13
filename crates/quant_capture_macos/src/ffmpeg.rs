@@ -72,13 +72,20 @@ pub(crate) fn encode(mono: &[f32], sample_rate: u32, bitrate: u32) -> Result<Vec
 		.spawn()
 		.map_err(|error| format!("could not start ffmpeg: {error}"))?;
 	let mut stdin = child.stdin.take().ok_or("ffmpeg has no input")?;
-	let bytes: Vec<u8> = mono
-		.iter()
-		.flat_map(|sample| sample.clamp(-1.0, 1.0).to_le_bytes())
-		.collect();
-	// ffmpeg reads as it encodes, so a whole minute fits through the pipe;
-	// it reports errors only on stderr, read once it has exited.
-	let written = stdin.write_all(&bytes);
+	// Stream in fixed chunks instead of allocating an ~11.5 MiB byte buffer per
+	// minute of 48 kHz mono audio; ffmpeg reads as it encodes and reports
+	// errors only on stderr, read once it has exited.
+	let mut buf = [0u8; 16 * 1024];
+	let mut written = Ok(());
+	for chunk in mono.chunks(buf.len() / 4) {
+		for (dst, &sample) in buf.as_chunks_mut::<4>().0.iter_mut().zip(chunk) {
+			*dst = sample.clamp(-1.0, 1.0).to_le_bytes();
+		}
+		if let Err(err) = stdin.write_all(&buf[..chunk.len() * 4]) {
+			written = Err(err);
+			break;
+		}
+	}
 	drop(stdin);
 	let output = child
 		.wait_with_output()
