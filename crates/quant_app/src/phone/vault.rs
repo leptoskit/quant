@@ -6,7 +6,8 @@
 //! vault identity changes. Stale responses after changing range, stream, or
 //! vault are ignored via monotonic request counters.
 
-use leptoskit::native::reactive::For;
+use std::collections::HashMap;
+
 use leptoskit::prelude::ActivityIndicator;
 use leptoskit::prelude::Button;
 use leptoskit::prelude::Element;
@@ -15,7 +16,6 @@ use leptoskit::prelude::Set;
 use leptoskit::prelude::Text;
 use leptoskit::prelude::View;
 use leptoskit::prelude::With;
-use leptoskit::prelude::WithUntracked;
 use quant_model::phone::CompanionCapability;
 use quant_model::phone::StatsAccess;
 use quant_model::phone::StatsBucket;
@@ -28,6 +28,7 @@ use quant_model::phone::StatsWindow;
 use super::LoadState;
 use super::State;
 use super::companion;
+use crate::slot;
 use crate::theme;
 
 /// In-memory session state for the Vault segment. Never written to disk or the
@@ -140,85 +141,25 @@ impl VaultUiState {
 pub(crate) fn vault_segment(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let vault_ui = state.vault_ui;
-	let state_for_access = state.clone();
 	let state_for_body = state.clone();
 	View()
 		.class("gap-5")
 		.child(companion::access_card(
-			&state_for_access,
+			state,
 			CompanionCapability::StatsSummary,
 		))
-		.child(For(
-			move || {
-				if !snapshot.with(|s| s.stats.access == StatsAccess::Ready) {
-					return Vec::new();
+		.child(slot::dyn_keyed(move || {
+			if !snapshot.with(|s| s.stats.access == StatsAccess::Ready) {
+				return None;
+			}
+			vault_ui.with(|ui| {
+				if ui.selected_stream.is_some() {
+					Some((2, detail_view(&state_for_body, ui)))
+				} else {
+					Some((1, catalog_view(&state_for_body, ui)))
 				}
-				vec![vault_ui.with(|ui| {
-					VaultViewKey {
-						window: ui.window,
-						catalog_state: ui.catalog_state,
-						loading_more: ui.loading_more,
-						from: ui.from.clone(),
-						to: ui.to.clone(),
-						fetched: ui.fetched.clone(),
-						total_streams: ui.total_streams,
-						next_offset: ui.next_offset,
-						streams_len: ui.streams.len(),
-						catalog_seq: ui.catalog_seq,
-						error: ui.error.clone(),
-						selected_stream: ui.selected_stream.clone(),
-						detail_seq: ui.detail_seq,
-						loading_detail: ui.loading_detail,
-						detail_present: ui.detail.is_some(),
-						detail_from: ui.detail_from.clone(),
-						detail_to: ui.detail_to.clone(),
-						detail_fetched: ui.detail_fetched.clone(),
-						total_channels: ui.total_channels,
-						next_channel_offset: ui.next_channel_offset,
-						total_groups: ui.total_groups,
-						next_group_offset: ui.next_group_offset,
-						detail_error: ui.detail_error.clone(),
-					}
-				})]
-			},
-			Clone::clone,
-			move |_| {
-				state_for_body.vault_ui.with_untracked(|ui| {
-					if ui.selected_stream.is_some() {
-						detail_view(&state_for_body, ui)
-					} else {
-						catalog_view(&state_for_body, ui)
-					}
-				})
-			},
-		))
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct VaultViewKey {
-	window: StatsWindow,
-	catalog_state: LoadState,
-	loading_more: bool,
-	from: Option<String>,
-	to: Option<String>,
-	fetched: Option<String>,
-	total_streams: usize,
-	next_offset: Option<usize>,
-	streams_len: usize,
-	catalog_seq: u64,
-	error: Option<String>,
-	selected_stream: Option<String>,
-	detail_seq: u64,
-	loading_detail: bool,
-	detail_present: bool,
-	detail_from: Option<String>,
-	detail_to: Option<String>,
-	detail_fetched: Option<String>,
-	total_channels: usize,
-	next_channel_offset: Option<usize>,
-	total_groups: usize,
-	next_group_offset: Option<usize>,
-	detail_error: Option<String>,
+			})
+		}))
 }
 
 fn range_toolbar(state: &State, active: StatsWindow, show_manage: bool) -> Element {
@@ -233,10 +174,11 @@ fn range_toolbar(state: &State, active: StatsWindow, show_manage: bool) -> Eleme
 				.class("flex-row items-center gap-2")
 				.child(
 					Button("24 hours")
+						.class("flex-1")
 						.class(if active == StatsWindow::Day {
-							format!("flex-1 {}", theme::COMPACT_ACTIVE)
+							theme::COMPACT_ACTIVE
 						} else {
-							format!("flex-1 {}", theme::COMPACT)
+							theme::COMPACT
 						})
 						.accessibility_label("Show past 24 hours")
 						.test_id("range-day")
@@ -244,10 +186,11 @@ fn range_toolbar(state: &State, active: StatsWindow, show_manage: bool) -> Eleme
 				)
 				.child(
 					Button("7 days")
+						.class("flex-1")
 						.class(if active == StatsWindow::Week {
-							format!("flex-1 {}", theme::COMPACT_ACTIVE)
+							theme::COMPACT_ACTIVE
 						} else {
-							format!("flex-1 {}", theme::COMPACT)
+							theme::COMPACT
 						})
 						.accessibility_label("Show past 7 days")
 						.test_id("range-week")
@@ -349,22 +292,22 @@ fn catalog_view(state: &State, ui: &VaultUiState) -> Element {
 		);
 	}
 
-	// Group loaded streams by family, preserving first-seen family order so
-	// active families appear cleanly and custom streams appear under their
-	// family without being hidden.
-	let mut family_order: Vec<String> = Vec::new();
+	// Group loaded streams by family in a single O(N) pass, preserving
+	// first-seen family order so active families appear cleanly and custom
+	// streams appear under their family without being hidden.
+	let mut family_indices: HashMap<&str, usize> = HashMap::new();
+	let mut families: Vec<(&str, Vec<&StatsStream>)> = Vec::new();
 	for stream in &ui.streams {
-		if !family_order.contains(&stream.family) {
-			family_order.push(stream.family.clone());
+		if let Some(&index) = family_indices.get(stream.family.as_str()) {
+			families[index].1.push(stream);
+		} else {
+			let index = families.len();
+			family_indices.insert(stream.family.as_str(), index);
+			families.push((stream.family.as_str(), vec![stream]));
 		}
 	}
-	for family in family_order {
-		let items: Vec<&StatsStream> = ui
-			.streams
-			.iter()
-			.filter(|stream| stream.family == family)
-			.collect();
-		root = root.child(family_card(state, &family, &items));
+	for (family, items) in families {
+		root = root.child(family_card(state, family, &items));
 	}
 
 	if let Some(next_offset) = ui.next_offset {

@@ -71,11 +71,13 @@ pub const WATCH_SCOPES: [&str; 5] = [
 
 /// The scopes the opt-in stats companion asks for: aggregates of every
 /// stream the owner chose to share, never records, text, or media.
+#[cfg(feature = "companion")]
 pub const STATS_SCOPES: [&str; 1] = ["*:summary"];
 
 /// The scope the opt-in Ask companion asks for: sending questions to approved
 /// agents and reading their actual replies, never reading vault streams
 /// directly.
+#[cfg(feature = "companion")]
 pub const ASK_SCOPES: [&str; 1] = ["companion:write"];
 
 /// One capability the opt-in companion identity can ask the owner to
@@ -85,6 +87,7 @@ pub const ASK_SCOPES: [&str; 1] = ["companion:write"];
 /// the write-only collector's. Capabilities are separately selectable on that
 /// identity; approving one never grants another without explicit owner
 /// approval.
+#[cfg(feature = "companion")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CompanionCapability {
@@ -94,6 +97,7 @@ pub enum CompanionCapability {
 	AskAgents,
 }
 
+#[cfg(feature = "companion")]
 impl CompanionCapability {
 	/// Every capability this build can request, in approval order.
 	pub const ALL: [Self; 2] = [Self::StatsSummary, Self::AskAgents];
@@ -117,6 +121,7 @@ impl CompanionCapability {
 }
 
 /// The stretch a stats summary covers.
+#[cfg(feature = "companion")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StatsWindow {
@@ -127,6 +132,7 @@ pub enum StatsWindow {
 	Week,
 }
 
+#[cfg(feature = "companion")]
 impl StatsWindow {
 	/// Every window the screen can ask for.
 	pub const ALL: [Self; 2] = [Self::Day, Self::Week];
@@ -149,8 +155,9 @@ impl StatsWindow {
 }
 
 /// Where the opt-in stats companion stands with the vault.
+#[cfg(feature = "companion")]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub enum StatsAccess {
 	/// No vault is paired yet, so there is nothing to read from.
 	Unpaired,
@@ -180,6 +187,7 @@ pub enum StatsAccess {
 
 /// What the screen knows about one opt-in companion capability without asking
 /// the vault.
+#[cfg(feature = "companion")]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StatsState {
 	/// How this capability stands.
@@ -192,6 +200,7 @@ pub struct StatsState {
 
 /// An explicit capability change on an already active companion identity,
 /// waiting for the owner to approve the updated grant on their computer.
+#[cfg(feature = "companion")]
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CompanionChange {
 	/// The companion identity's pairing code on the vault.
@@ -236,22 +245,27 @@ pub struct Snapshot {
 	pub upload_problem: Option<String>,
 	/// The opt-in stats companion. Collection and delivery never depend on
 	/// it.
+	#[cfg(feature = "companion")]
 	#[serde(default)]
 	pub stats: StatsState,
 	/// The opt-in Ask companion (`companion:write`) on the same companion
 	/// identity. Collection and delivery never depend on it.
+	#[cfg(feature = "companion")]
 	#[serde(default)]
 	pub ask: StatsState,
 	/// A requested capability change on an already active companion identity,
 	/// waiting for explicit owner approval.
+	#[cfg(feature = "companion")]
 	#[serde(default)]
 	pub companion_change: Option<CompanionChange>,
 	/// Bumped whenever the paired vault or companion identity/grant changes,
 	/// so the screen drops cached session data and ignores stale responses.
+	#[cfg(feature = "companion")]
 	#[serde(default)]
 	pub vault_generation: u64,
 	/// Per-launch random prefix used by the screen to mint collision-free
 	/// idempotency keys for companion messages.
+	#[cfg(feature = "companion")]
 	#[serde(default)]
 	pub session_nonce: String,
 	/// What each source has handed over since the app started.
@@ -287,7 +301,7 @@ pub struct Snapshot {
 
 /// How this phone stands with the vault.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub enum Link {
 	/// No pairing link yet.
 	#[default]
@@ -312,7 +326,7 @@ pub enum Link {
 
 /// The encrypted spool on this phone.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub enum Storage {
 	/// Waiting for its key from the phone's keystore.
 	#[default]
@@ -393,343 +407,357 @@ pub struct SourceRow {
 	pub problem: Option<String>,
 }
 
-/// Whether a stream holds discrete records or numeric samples.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StatsKind {
-	/// Discrete records.
-	Event,
-	/// Numeric samples.
-	Series,
-}
+#[cfg(feature = "companion")]
+pub use companion_types::*;
 
-/// The most streams one summary lists.
-pub const MAX_STATS_STREAMS: usize = 24;
-/// The most streams whose detail is read in one summary.
-pub const MAX_STATS_DETAILS: usize = 8;
-/// The most channels one numeric stream lists.
-pub const MAX_STATS_CHANNELS: usize = 8;
-/// The most buckets one numeric stream lists.
-pub const MAX_STATS_BUCKETS: usize = 12;
-/// The most groups one duration breakdown lists.
-pub const MAX_STATS_GROUPS: usize = 8;
+#[cfg(feature = "companion")]
+mod companion_types {
+	use serde::Deserialize;
+	use serde::Serialize;
 
-/// One channel's aggregates across a range. `samples` is the number of
-/// readings, never the sum of their values.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct StatsChannel {
-	/// Channel name, such as `bpm` or `steps`.
-	pub name: String,
-	/// Unit, such as `bpm`, `count`, or `m`.
-	pub unit: String,
-	/// Number of samples behind the statistics.
-	pub samples: u64,
-	/// Smallest value, when there is a sample.
-	pub min: Option<f64>,
-	/// Largest value, when there is a sample.
-	pub max: Option<f64>,
-	/// Mean value, when there is a sample.
-	pub mean: Option<f64>,
-}
+	use super::StatsAccess;
+	use super::StatsWindow;
 
-/// One channel's aggregates inside one bucket.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct StatsBucketChannel {
-	/// Channel name.
-	pub name: String,
-	/// Unit, such as `bpm`, `count`, or `m`.
-	pub unit: String,
-	/// Number of samples in the bucket.
-	pub samples: u64,
-	/// Smallest value.
-	pub min: f64,
-	/// Largest value.
-	pub max: f64,
-	/// Mean value.
-	pub mean: f64,
-}
+	/// Whether a stream holds discrete records or numeric samples.
+	#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+	#[serde(rename_all = "snake_case")]
+	pub enum StatsKind {
+		/// Discrete records.
+		Event,
+		/// Numeric samples.
+		Series,
+	}
 
-/// One bucket of a numeric stream.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct StatsBucket {
-	/// The bucket's start, as the screen words it.
-	pub start: String,
-	/// The bucket's start, in Unix milliseconds.
-	pub start_ms: i64,
-	/// Every channel with a sample in this bucket.
-	pub channels: Vec<StatsBucketChannel>,
-}
+	/// The most streams one summary lists.
+	pub const MAX_STATS_STREAMS: usize = 24;
+	/// The most streams whose detail is read in one summary.
+	pub const MAX_STATS_DETAILS: usize = 8;
+	/// The most channels one numeric stream lists.
+	pub const MAX_STATS_CHANNELS: usize = 8;
+	/// The most buckets one numeric stream lists.
+	pub const MAX_STATS_BUCKETS: usize = 12;
+	/// The most groups one duration breakdown lists.
+	pub const MAX_STATS_GROUPS: usize = 8;
 
-/// One group's share of time in an event stream.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct StatsDuration {
-	/// The group, such as an app or sleep stage.
-	pub group: Option<String>,
-	/// Records in the group.
-	pub count: u64,
-	/// Seconds the group covered.
-	pub seconds: f64,
-	/// The same span, as the screen words it, such as "1h 20m".
-	pub duration: String,
-}
+	/// One channel's aggregates across a range. `samples` is the number of
+	/// readings, never the sum of their values.
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	pub struct StatsChannel {
+		/// Channel name, such as `bpm` or `steps`.
+		pub name: String,
+		/// Unit, such as `bpm`, `count`, or `m`.
+		pub unit: String,
+		/// Number of samples behind the statistics.
+		pub samples: u64,
+		/// Smallest value, when there is a sample.
+		pub min: Option<f64>,
+		/// Largest value, when there is a sample.
+		pub max: Option<f64>,
+		/// Mean value, when there is a sample.
+		pub mean: Option<f64>,
+	}
 
-/// How much detail one stream's summary carries.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum StatsDetail {
-	/// Bucketed numeric aggregates, with each channel's unit.
-	Numeric {
-		/// Every channel, including ones with no samples in the range.
-		channels: Vec<StatsChannel>,
-		/// The buckets that hold samples.
-		buckets: Vec<StatsBucket>,
-		/// Whether channels were left out by the display bound.
-		channels_truncated: bool,
-		/// Whether buckets were left out by the display bound.
-		buckets_truncated: bool,
-	},
-	/// Time spent per group in an event stream whose spec names summary
-	/// keys.
-	Durations {
-		/// The attribute the groups are.
-		group_by: String,
-		/// Groups, longest first.
-		groups: Vec<StatsDuration>,
-		/// Whether groups were left out by the display bound.
-		truncated: bool,
-	},
-	/// Only the record count is shown.
-	Counted,
-	/// Readable, but the summary's detail budget was already spent.
-	Bounded,
-}
+	/// One channel's aggregates inside one bucket.
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	pub struct StatsBucketChannel {
+		/// Channel name.
+		pub name: String,
+		/// Unit, such as `bpm`, `count`, or `m`.
+		pub unit: String,
+		/// Number of samples in the bucket.
+		pub samples: u64,
+		/// Smallest value.
+		pub min: f64,
+		/// Largest value.
+		pub max: f64,
+		/// Mean value.
+		pub mean: f64,
+	}
 
-/// One stream in a bounded summary.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct StatsStream {
-	/// The stream id, such as `health.heart_rate`.
-	pub stream: String,
-	/// The stream's short name on the screen.
-	pub label: String,
-	/// The family's name on the screen.
-	pub family: String,
-	/// One line explaining the stream.
-	pub description: String,
-	/// Records or numeric samples.
-	pub kind: StatsKind,
-	/// Records for event streams, samples for series streams. Never a sum
-	/// of their values.
-	pub count: u64,
-	/// The unit for `count`: `records` or `samples`.
-	pub count_unit: String,
-	/// First reading, as the screen words it.
-	pub first: Option<String>,
-	/// Last reading, as the screen words it.
-	pub last: Option<String>,
-	/// First reading, in Unix milliseconds.
-	pub first_ms: Option<i64>,
-	/// Last reading, in Unix milliseconds.
-	pub last_ms: Option<i64>,
-	/// The detail the vault allowed.
-	pub detail: StatsDetail,
-}
+	/// One bucket of a numeric stream.
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	pub struct StatsBucket {
+		/// The bucket's start, as the screen words it.
+		pub start: String,
+		/// The bucket's start, in Unix milliseconds.
+		pub start_ms: i64,
+		/// Every channel with a sample in this bucket.
+		pub channels: Vec<StatsBucketChannel>,
+	}
 
-/// A bounded, display-ready summary of what the paired vault holds.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct VaultStats {
-	/// The window that was asked for.
-	pub window: StatsWindow,
-	/// How the window reads, such as "Past 24 hours".
-	pub span: String,
-	/// The effective range's start, as the screen words it. The vault may
-	/// clip it to the companion grant's lookback.
-	pub from: String,
-	/// The effective range's end, as the screen words it.
-	pub to: String,
-	/// The effective range's start, in Unix milliseconds.
-	pub from_ms: i64,
-	/// The effective range's end, in Unix milliseconds.
-	pub to_ms: i64,
-	/// The streams the companion can read, including empty ones.
-	pub streams: Vec<StatsStream>,
-	/// Whether readable streams were left out by the display bound.
-	pub truncated: bool,
-	/// Whether some stream detail was left out by the detail bound.
-	pub details_truncated: bool,
-	/// Starting offset of this page within the permitted stream catalog.
-	#[serde(default)]
-	pub offset: usize,
-	/// Total permitted streams in the catalog.
-	#[serde(default)]
-	pub total_streams: usize,
-	/// Next catalog offset when more permitted streams follow this page.
-	#[serde(default)]
-	pub next_offset: Option<usize>,
-	/// When the vault answered, as the screen words it.
-	pub fetched: String,
-}
+	/// One group's share of time in an event stream.
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	pub struct StatsDuration {
+		/// The group, such as an app or sleep stage.
+		pub group: Option<String>,
+		/// Records in the group.
+		pub count: u64,
+		/// Seconds the group covered.
+		pub seconds: f64,
+		/// The same span, as the screen words it, such as "1h 20m".
+		pub duration: String,
+	}
 
-/// The answer to a stats request: where access stands, and the summary
-/// when the vault answered.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct StatsReply {
-	/// How the companion stands.
-	pub access: StatsAccess,
-	/// The command that approves the companion, while it waits.
-	pub approve: Option<String>,
-	/// Why the request or summary stopped, when it did.
-	pub problem: Option<String>,
-	/// The bounded summary, when the vault answered.
-	pub summary: Option<VaultStats>,
-}
+	/// How much detail one stream's summary carries.
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	#[serde(rename_all = "snake_case")]
+	pub enum StatsDetail {
+		/// Bucketed numeric aggregates, with each channel's unit.
+		Numeric {
+			/// Every channel, including ones with no samples in the range.
+			channels: Vec<StatsChannel>,
+			/// The buckets that hold samples.
+			buckets: Vec<StatsBucket>,
+			/// Whether channels were left out by the display bound.
+			channels_truncated: bool,
+			/// Whether buckets were left out by the display bound.
+			buckets_truncated: bool,
+		},
+		/// Time spent per group in an event stream whose spec names summary
+		/// keys.
+		Durations {
+			/// The attribute the groups are.
+			group_by: String,
+			/// Groups, longest first.
+			groups: Vec<StatsDuration>,
+			/// Whether groups were left out by the display bound.
+			truncated: bool,
+		},
+		/// Only the record count is shown.
+		Counted,
+		/// Readable, but the summary's detail budget was already spent.
+		Bounded,
+	}
 
-/// The answer to [`Command::VaultStreamDetail`]: on-demand detail for one
-/// permitted stream with bounded channel and duration-group paging.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct StreamDetailReply {
-	/// How the stats capability stands.
-	pub access: StatsAccess,
-	/// The command that approves the companion, while it waits.
-	pub approve: Option<String>,
-	/// Why the request stopped, when it did.
-	pub problem: Option<String>,
-	/// The window that was asked for.
-	pub window: StatsWindow,
-	/// How the window reads, such as "Past 24 hours".
-	pub span: String,
-	/// The effective range's start, as the screen words it.
-	pub from: Option<String>,
-	/// The effective range's end, as the screen words it.
-	pub to: Option<String>,
-	/// The effective range's start, in Unix milliseconds.
-	pub from_ms: Option<i64>,
-	/// The effective range's end, in Unix milliseconds.
-	pub to_ms: Option<i64>,
-	/// When the vault answered, as the screen words it.
-	pub fetched: Option<String>,
-	/// The stream's detail, when the vault answered.
-	pub stream: Option<StatsStream>,
-	/// Starting offset of the returned channels within numeric detail.
-	#[serde(default)]
-	pub channel_offset: usize,
-	/// Total channels on this stream.
-	#[serde(default)]
-	pub total_channels: usize,
-	/// Next channel offset when more channels follow this page.
-	#[serde(default)]
-	pub next_channel_offset: Option<usize>,
-	/// Starting offset of the returned duration groups.
-	#[serde(default)]
-	pub group_offset: usize,
-	/// Total duration groups on this stream.
-	#[serde(default)]
-	pub total_groups: usize,
-	/// Next group offset when more duration groups follow this page.
-	#[serde(default)]
-	pub next_group_offset: Option<usize>,
-}
+	/// One stream in a bounded summary.
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	pub struct StatsStream {
+		/// The stream id, such as `health.heart_rate`.
+		pub stream: String,
+		/// The stream's short name on the screen.
+		pub label: String,
+		/// The family's name on the screen.
+		pub family: String,
+		/// One line explaining the stream.
+		pub description: String,
+		/// Records or numeric samples.
+		pub kind: StatsKind,
+		/// Records for event streams, samples for series streams. Never a sum
+		/// of their values.
+		pub count: u64,
+		/// The unit for `count`: `records` or `samples`.
+		pub count_unit: String,
+		/// First reading, as the screen words it.
+		pub first: Option<String>,
+		/// Last reading, as the screen words it.
+		pub last: Option<String>,
+		/// First reading, in Unix milliseconds.
+		pub first_ms: Option<i64>,
+		/// Last reading, in Unix milliseconds.
+		pub last_ms: Option<i64>,
+		/// The detail the vault allowed.
+		pub detail: StatsDetail,
+	}
 
-/// One approved agent the companion may message.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct CompanionAgentRow {
-	/// The agent client's id string.
-	pub id: String,
-	/// The name the owner approved.
-	pub name: String,
-	/// Product/model detail the agent declared at pairing, when present.
-	#[serde(default)]
-	pub detail: Option<String>,
-}
+	/// A bounded, display-ready summary of what the paired vault holds.
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	pub struct VaultStats {
+		/// The window that was asked for.
+		pub window: StatsWindow,
+		/// How the window reads, such as "Past 24 hours".
+		pub span: String,
+		/// The effective range's start, as the screen words it. The vault may
+		/// clip it to the companion grant's lookback.
+		pub from: String,
+		/// The effective range's end, as the screen words it.
+		pub to: String,
+		/// The effective range's start, in Unix milliseconds.
+		pub from_ms: i64,
+		/// The effective range's end, in Unix milliseconds.
+		pub to_ms: i64,
+		/// The streams the companion can read, including empty ones.
+		pub streams: Vec<StatsStream>,
+		/// Whether readable streams were left out by the display bound.
+		pub truncated: bool,
+		/// Whether some stream detail was left out by the detail bound.
+		pub details_truncated: bool,
+		/// Starting offset of this page within the permitted stream catalog.
+		#[serde(default)]
+		pub offset: usize,
+		/// Total permitted streams in the catalog.
+		#[serde(default)]
+		pub total_streams: usize,
+		/// Next catalog offset when more permitted streams follow this page.
+		#[serde(default)]
+		pub next_offset: Option<usize>,
+		/// When the vault answered, as the screen words it.
+		pub fetched: String,
+	}
 
-/// Where one companion message stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CompanionReplyStatus {
-	/// Waiting in the addressed agent's Quant inbox for an actual reply.
-	Waiting,
-	/// Answered by the addressed agent.
-	Answered,
-	/// Closed without an answer (expired or access withdrawn).
-	Closed,
-}
+	/// The answer to a stats request: where access stands, and the summary
+	/// when the vault answered.
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	pub struct StatsReply {
+		/// How the companion stands.
+		pub access: StatsAccess,
+		/// The command that approves the companion, while it waits.
+		pub approve: Option<String>,
+		/// Why the request or summary stopped, when it did.
+		pub problem: Option<String>,
+		/// The bounded summary, when the vault answered.
+		pub summary: Option<VaultStats>,
+	}
 
-/// One question this companion sent to an approved agent and any actual reply.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct CompanionMessageRow {
-	/// The message id string.
-	pub id: String,
-	/// The addressed agent's id string.
-	pub to_id: String,
-	/// The addressed agent's name.
-	pub to_name: String,
-	/// The question submitted.
-	pub question: String,
-	/// When it was submitted, as the screen words it.
-	pub submitted: String,
-	/// When it was submitted, in Unix milliseconds.
-	pub submitted_ms: i64,
-	/// Where it stands.
-	pub status: CompanionReplyStatus,
-	/// The agent's actual reply, once answered. Never manufactured.
-	#[serde(default)]
-	pub answer: Option<String>,
-	/// When the agent answered, as the screen words it.
-	#[serde(default)]
-	pub answered: Option<String>,
-	/// When the agent answered, in Unix milliseconds.
-	#[serde(default)]
-	pub answered_ms: Option<i64>,
-	/// Record ids cited by the reply.
-	#[serde(default)]
-	pub citations: Vec<String>,
-}
+	/// The answer to [`super::Command::VaultStreamDetail`]: on-demand detail
+	/// for one permitted stream with bounded channel and duration-group
+	/// paging.
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	pub struct StreamDetailReply {
+		/// How the stats capability stands.
+		pub access: StatsAccess,
+		/// The command that approves the companion, while it waits.
+		pub approve: Option<String>,
+		/// Why the request stopped, when it did.
+		pub problem: Option<String>,
+		/// The window that was asked for.
+		pub window: StatsWindow,
+		/// How the window reads, such as "Past 24 hours".
+		pub span: String,
+		/// The effective range's start, as the screen words it.
+		pub from: Option<String>,
+		/// The effective range's end, as the screen words it.
+		pub to: Option<String>,
+		/// The effective range's start, in Unix milliseconds.
+		pub from_ms: Option<i64>,
+		/// The effective range's end, in Unix milliseconds.
+		pub to_ms: Option<i64>,
+		/// When the vault answered, as the screen words it.
+		pub fetched: Option<String>,
+		/// The stream's detail, when the vault answered.
+		pub stream: Option<StatsStream>,
+		/// Starting offset of the returned channels within numeric detail.
+		#[serde(default)]
+		pub channel_offset: usize,
+		/// Total channels on this stream.
+		#[serde(default)]
+		pub total_channels: usize,
+		/// Next channel offset when more channels follow this page.
+		#[serde(default)]
+		pub next_channel_offset: Option<usize>,
+		/// Starting offset of the returned duration groups.
+		#[serde(default)]
+		pub group_offset: usize,
+		/// Total duration groups on this stream.
+		#[serde(default)]
+		pub total_groups: usize,
+		/// Next group offset when more duration groups follow this page.
+		#[serde(default)]
+		pub next_group_offset: Option<usize>,
+	}
 
-/// The answer to [`Command::CompanionAgents`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CompanionAgentsReply {
-	/// How the Ask capability stands.
-	pub access: StatsAccess,
-	/// The command that approves the companion, while it waits.
-	pub approve: Option<String>,
-	/// Why the request stopped, when it did.
-	pub problem: Option<String>,
-	/// Approved agents this phone may address.
-	pub agents: Vec<CompanionAgentRow>,
-}
+	/// One approved agent the companion may message.
+	#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+	pub struct CompanionAgentRow {
+		/// The agent client's id string.
+		pub id: String,
+		/// The name the owner approved.
+		pub name: String,
+		/// Product/model detail the agent declared at pairing, when present.
+		#[serde(default)]
+		pub detail: Option<String>,
+	}
 
-/// The answer to [`Command::CompanionMessages`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CompanionMessagesReply {
-	/// How the Ask capability stands.
-	pub access: StatsAccess,
-	/// The command that approves the companion, while it waits.
-	pub approve: Option<String>,
-	/// Why the request stopped, when it did.
-	pub problem: Option<String>,
-	/// This companion's own messages, newest first.
-	pub messages: Vec<CompanionMessageRow>,
-	/// When the vault answered, as the screen words it.
-	#[serde(default)]
-	pub fetched: Option<String>,
-}
+	/// Where one companion message stands.
+	#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+	#[serde(rename_all = "snake_case")]
+	pub enum CompanionReplyStatus {
+		/// Waiting in the addressed agent's Quant inbox for an actual reply.
+		Waiting,
+		/// Answered by the addressed agent.
+		Answered,
+		/// Closed without an answer (expired or access withdrawn).
+		Closed,
+	}
 
-/// The answer to [`Command::SendCompanionMessage`] and
-/// [`Command::CompanionMessage`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CompanionMessageReply {
-	/// How the Ask capability stands.
-	pub access: StatsAccess,
-	/// The command that approves the companion, while it waits.
-	pub approve: Option<String>,
-	/// Why the request stopped, when it did.
-	pub problem: Option<String>,
-	/// The message, when the vault answered.
-	pub message: Option<CompanionMessageRow>,
+	/// One question this companion sent to an approved agent and any actual
+	/// reply.
+	#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+	pub struct CompanionMessageRow {
+		/// The message id string.
+		pub id: String,
+		/// The addressed agent's id string.
+		pub to_id: String,
+		/// The addressed agent's name.
+		pub to_name: String,
+		/// The question submitted.
+		pub question: String,
+		/// When it was submitted, as the screen words it.
+		pub submitted: String,
+		/// When it was submitted, in Unix milliseconds.
+		pub submitted_ms: i64,
+		/// Where it stands.
+		pub status: CompanionReplyStatus,
+		/// The agent's actual reply, once answered. Never manufactured.
+		#[serde(default)]
+		pub answer: Option<String>,
+		/// When the agent answered, as the screen words it.
+		#[serde(default)]
+		pub answered: Option<String>,
+		/// When the agent answered, in Unix milliseconds.
+		#[serde(default)]
+		pub answered_ms: Option<i64>,
+		/// Record ids cited by the reply.
+		#[serde(default)]
+		pub citations: Vec<String>,
+	}
+
+	/// The answer to [`super::Command::CompanionAgents`].
+	#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+	pub struct CompanionAgentsReply {
+		/// How the Ask capability stands.
+		pub access: StatsAccess,
+		/// The command that approves the companion, while it waits.
+		pub approve: Option<String>,
+		/// Why the request stopped, when it did.
+		pub problem: Option<String>,
+		/// Approved agents this phone may address.
+		pub agents: Vec<CompanionAgentRow>,
+	}
+
+	/// The answer to [`super::Command::CompanionMessages`].
+	#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+	pub struct CompanionMessagesReply {
+		/// How the Ask capability stands.
+		pub access: StatsAccess,
+		/// The command that approves the companion, while it waits.
+		pub approve: Option<String>,
+		/// Why the request stopped, when it did.
+		pub problem: Option<String>,
+		/// This companion's own messages, newest first.
+		pub messages: Vec<CompanionMessageRow>,
+		/// When the vault answered, as the screen words it.
+		#[serde(default)]
+		pub fetched: Option<String>,
+	}
+
+	/// The answer to [`super::Command::SendCompanionMessage`] and
+	/// [`super::Command::CompanionMessage`].
+	#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+	pub struct CompanionMessageReply {
+		/// How the Ask capability stands.
+		pub access: StatsAccess,
+		/// The command that approves the companion, while it waits.
+		pub approve: Option<String>,
+		/// Why the request stopped, when it did.
+		pub problem: Option<String>,
+		/// The message, when the vault answered.
+		pub message: Option<CompanionMessageRow>,
+	}
 }
 
 /// Something the screen asks the service to do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "command", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub enum Command {
 	/// Look at the vault again and deliver what is waiting.
 	Tick,
@@ -793,28 +821,35 @@ pub enum Command {
 	/// Ask the owner to approve the opt-in stats companion. This is the
 	/// only way the companion identity is ever requested; collection never
 	/// asks for it on its own.
+	#[cfg(feature = "companion")]
 	RequestStats,
 	/// Ask the owner to approve or update the selected companion capabilities
 	/// on this phone's companion identity.
+	#[cfg(feature = "companion")]
 	RequestCompanion {
 		/// Selected capabilities (stats, ask, or both).
 		capabilities: Vec<CompanionCapability>,
 	},
 	/// Check the live companion grant against the vault without creating a
 	/// new identity or widening scopes.
+	#[cfg(feature = "companion")]
 	RefreshCompanion,
 	/// Dismiss an unapproved capability change prompt while keeping the
 	/// current companion grant intact.
+	#[cfg(feature = "companion")]
 	CancelCompanionChange,
 	/// Forget the stats companion and its signing key. The collector's
 	/// identity, the encrypted spool, and everything waiting are untouched.
+	#[cfg(feature = "companion")]
 	ForgetStats,
 	/// Forget the companion identity and its signing key (alias for
 	/// [`Command::ForgetStats`]).
+	#[cfg(feature = "companion")]
 	ForgetCompanion,
 	/// Read a bounded summary through the approved stats companion. Answers
 	/// [`ReplyData::VaultStats`] with its access, approval, offline, or empty
 	/// state.
+	#[cfg(feature = "companion")]
 	VaultStats {
 		/// Which window to summarise.
 		window: StatsWindow,
@@ -822,6 +857,7 @@ pub enum Command {
 	/// Read one bounded page of the permitted stream catalog with effective
 	/// range, counts, and first/last timestamps. Answers
 	/// [`ReplyData::VaultStats`].
+	#[cfg(feature = "companion")]
 	VaultCatalog {
 		/// Which window to summarise.
 		window: StatsWindow,
@@ -832,6 +868,7 @@ pub enum Command {
 	},
 	/// Read on-demand detail for one permitted stream, with bounded channel
 	/// and duration-group paging. Answers [`ReplyData::VaultStreamDetail`].
+	#[cfg(feature = "companion")]
 	VaultStreamDetail {
 		/// The stream id, such as `health.heart_rate` or a custom stream.
 		stream: String,
@@ -846,9 +883,11 @@ pub enum Command {
 	},
 	/// List approved agents this companion may address. Answers
 	/// [`ReplyData::CompanionAgents`].
+	#[cfg(feature = "companion")]
 	CompanionAgents,
 	/// List this companion's own messages and actual replies. Answers
 	/// [`ReplyData::CompanionMessages`].
+	#[cfg(feature = "companion")]
 	CompanionMessages {
 		/// Maximum messages to return (bounded by the daemon).
 		#[serde(default)]
@@ -856,6 +895,7 @@ pub enum Command {
 	},
 	/// Send a question to one approved agent with an idempotency key.
 	/// Answers [`ReplyData::CompanionMessage`].
+	#[cfg(feature = "companion")]
 	SendCompanionMessage {
 		/// Target approved agent id string.
 		to: String,
@@ -866,6 +906,7 @@ pub enum Command {
 	},
 	/// Fetch one of this companion's messages and any actual reply. Answers
 	/// [`ReplyData::CompanionMessage`].
+	#[cfg(feature = "companion")]
 	CompanionMessage {
 		/// Message id string.
 		id: String,
@@ -874,7 +915,7 @@ pub enum Command {
 
 /// Extra data a [`Command`]'s [`Reply`] can carry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub enum ReplyData {
 	/// A fresh spool key, base64.
 	StorageKey {
@@ -904,27 +945,32 @@ pub enum ReplyData {
 		link: String,
 	},
 	/// The answer to [`Command::VaultStats`] and [`Command::VaultCatalog`].
+	#[cfg(feature = "companion")]
 	VaultStats {
 		/// Where access stands, and the bounded summary when it answered.
 		stats: StatsReply,
 	},
 	/// The answer to [`Command::VaultStreamDetail`].
+	#[cfg(feature = "companion")]
 	VaultStreamDetail {
 		/// Where access stands, and the stream detail when it answered.
 		detail: Box<StreamDetailReply>,
 	},
 	/// The answer to [`Command::CompanionAgents`].
+	#[cfg(feature = "companion")]
 	CompanionAgents {
 		/// Where access stands, and the approved agent directory.
 		reply: CompanionAgentsReply,
 	},
 	/// The answer to [`Command::CompanionMessages`].
+	#[cfg(feature = "companion")]
 	CompanionMessages {
 		/// Where access stands, and this companion's messages.
 		reply: CompanionMessagesReply,
 	},
 	/// The answer to [`Command::SendCompanionMessage`] and
 	/// [`Command::CompanionMessage`].
+	#[cfg(feature = "companion")]
 	CompanionMessage {
 		/// Where access stands, and the message.
 		reply: CompanionMessageReply,
@@ -1356,14 +1402,14 @@ mod tests {
 	}
 
 	#[test]
-	fn commands_and_replies_round_trip_as_tagged_json() {
+	fn commands_and_replies_round_trip_as_json() {
 		let command = Command::Pair {
 			link: "quant://link?addr=192.168.1.4:7717&fp=ab".into(),
 		};
 		let json = serde_json::to_string(&command).unwrap();
 		assert_eq!(
 			json,
-			r#"{"command":"pair","link":"quant://link?addr=192.168.1.4:7717&fp=ab"}"#
+			r#"{"pair":{"link":"quant://link?addr=192.168.1.4:7717&fp=ab"}}"#
 		);
 		assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), command);
 
@@ -1383,6 +1429,7 @@ mod tests {
 		assert!(WATCH_SCOPES.iter().all(|scope| scope.ends_with(":write")));
 	}
 
+	#[cfg(feature = "companion")]
 	#[test]
 	fn the_companion_capabilities_keep_separate_scopes() {
 		assert_eq!(CompanionCapability::StatsSummary.scopes(), ["*:summary"]);
@@ -1404,6 +1451,7 @@ mod tests {
 		assert_eq!(CompanionCapability::AskAgents.label(), "Ask");
 	}
 
+	#[cfg(feature = "companion")]
 	#[test]
 	fn stats_windows_are_bounded_and_readable() {
 		assert_eq!(StatsWindow::Day.span_ms(), 24 * 60 * 60 * 1000);
@@ -1413,13 +1461,14 @@ mod tests {
 		assert_eq!(StatsWindow::ALL.len(), 2);
 	}
 
+	#[cfg(feature = "companion")]
 	#[test]
-	fn stats_and_ask_commands_and_replies_round_trip_as_tagged_json() {
+	fn stats_and_ask_commands_and_replies_round_trip_as_json() {
 		let command = Command::VaultStats {
 			window: StatsWindow::Week,
 		};
 		let json = serde_json::to_string(&command).unwrap();
-		assert_eq!(json, r#"{"command":"vault_stats","window":"week"}"#);
+		assert_eq!(json, r#"{"vault_stats":{"window":"week"}}"#);
 		assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), command);
 
 		for extra in [
@@ -1543,6 +1592,7 @@ mod tests {
 		assert_eq!(serde_json::from_str::<Reply>(&json).unwrap(), ask_reply);
 	}
 
+	#[cfg(feature = "companion")]
 	#[test]
 	fn a_snapshot_without_companion_fields_still_loads() {
 		let mut json = serde_json::to_value(Snapshot::default()).unwrap();

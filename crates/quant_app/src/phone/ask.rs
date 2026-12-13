@@ -6,7 +6,6 @@
 //! clear on vault or access changes. Quant never infers whether an agent is
 //! online and never invents a reply.
 
-use leptoskit::native::reactive::For;
 use leptoskit::prelude::ActivityIndicator;
 use leptoskit::prelude::Button;
 use leptoskit::prelude::Element;
@@ -26,6 +25,7 @@ use quant_model::phone::StatsAccess;
 use super::LoadState;
 use super::State;
 use super::companion;
+use crate::slot;
 use crate::theme;
 
 /// In-memory session state for the Ask segment. Never persisted to disk or the
@@ -41,6 +41,10 @@ pub struct AskUiState {
 	/// Monotonic counter for minting unique idempotency keys within this
 	/// launch.
 	pub draft_counter: u64,
+	/// Monotonic counter bumped only when the draft is programmatically
+	/// cleared (after a successful send or reset) so typing never tears down
+	/// the `TextInput`.
+	pub draft_clear_epoch: u64,
 	/// Progress of the agent directory read.
 	pub agents_state: LoadState,
 	/// Progress of the messages read.
@@ -104,6 +108,7 @@ impl AskUiState {
 		self.fetched = None;
 		self.recipient_id = None;
 		self.draft_question.clear();
+		self.draft_clear_epoch = self.draft_clear_epoch.wrapping_add(1);
 		self.draft_dedupe = None;
 		self.sending = false;
 		self.load_error = None;
@@ -133,293 +138,289 @@ impl AskUiState {
 /// The Ask segment root.
 pub(crate) fn ask_segment(state: &State) -> Element {
 	let snapshot = state.snapshot;
-	let ask_ui = state.ask_ui;
-	let state_for_access = state.clone();
 	let state_for_body = state.clone();
 	View()
 		.class("gap-5")
 		.child(companion::access_card(
-			&state_for_access,
+			state,
 			CompanionCapability::AskAgents,
 		))
-		.child(For(
-			move || {
-				if !snapshot.with(|s| s.ask.access == StatsAccess::Ready) {
-					return Vec::new();
-				}
-				// Key on structural state excluding live typing edits so the
-				// TextInput keeps focus and text while the owner types.
-				vec![ask_ui.with(|ui| {
-					AskViewKey {
-						agents: ui.agents.clone(),
-						messages: ui.messages.clone(),
-						agents_state: ui.agents_state,
-						messages_state: ui.messages_state,
-						fetched: ui.fetched.clone(),
-						recipient_id: ui.recipient_id.clone(),
-						sending: ui.sending,
-						has_dedupe: ui.draft_dedupe.is_some(),
-						draft_clear_epoch: ui.draft_question.is_empty(),
-						load_error: ui.load_error.clone(),
-						send_error: ui.send_error.clone(),
-						message_limit: ui.message_limit,
-					}
-				})]
-			},
-			Clone::clone,
-			move |_| {
-				state_for_body
-					.ask_ui
-					.with_untracked(|ui| ask_ready_view(&state_for_body, ui))
-			},
-		))
+		.child(slot::dyn_keyed(move || {
+			if !snapshot.with(|s| s.ask.access == StatsAccess::Ready) {
+				return None;
+			}
+			Some((1, ask_ready_view(&state_for_body)))
+		}))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct AskViewKey {
-	agents: Vec<CompanionAgentRow>,
-	messages: Vec<CompanionMessageRow>,
-	agents_state: LoadState,
-	messages_state: LoadState,
-	fetched: Option<String>,
-	recipient_id: Option<String>,
-	sending: bool,
-	has_dedupe: bool,
-	draft_clear_epoch: bool,
-	load_error: Option<String>,
-	send_error: Option<String>,
-	message_limit: usize,
-}
-
-fn ask_ready_view(state: &State, ui: &AskUiState) -> Element {
+fn ask_ready_view(state: &State) -> Element {
 	let refresh = state.clone();
 	let manage = state.clone();
-	let mut root = View().class("gap-3").child(
-		View()
-			.class("gap-2.5 p-4 rounded-3xl border border-[#2A2560] bg-[#17143A]")
-			.child(Text("Ask an agent").class(theme::HEADING))
-			.child(
-				Text(
-					"A question waits until the chosen agent checks its Quant inbox. Its saved \
-					 reply appears here when it answers.",
-				)
-				.class(theme::CAPTION)
-				.test_id("ask-inbox-note"),
-			)
-			.child(
-				View()
-					.class("flex-row items-center justify-between gap-2")
-					.child(
-						Button("Refresh")
-							.class(theme::COMPACT)
-							.test_id("ask-refresh")
-							.on_press(move || refresh.reload_ask()),
-					)
-					.child(
-						Button("Manage access")
-							.class(theme::QUIET)
-							.test_id("ask-manage-access")
-							.on_press(move || {
-								let now = !manage.manage_access.get_untracked();
-								if now {
-									manage.sync_capability_toggles(CompanionCapability::AskAgents);
-								}
-								manage.manage_access.set(now);
-							}),
-					),
-			)
-			.children(
-				ui.fetched
-					.as_ref()
-					.map(|when| Text(format!("Updated {when}")).class(theme::CAPTION)),
-			),
-	);
-
-	if let Some(error) = &ui.load_error {
-		let retry = state.clone();
-		root = root.child(
+	let ask_ui = state.ask_ui;
+	let retry_state = state.clone();
+	View()
+		.class("gap-3")
+		.child(
 			View()
+				.class("gap-2.5 p-4 rounded-3xl border border-[#2A2560] bg-[#17143A]")
+				.child(Text("Ask an agent").class(theme::HEADING))
+				.child(
+					Text(
+						"A question waits until the chosen agent checks its Quant inbox. Its \
+						 saved reply appears here when it answers.",
+					)
+					.class(theme::CAPTION)
+					.test_id("ask-inbox-note"),
+				)
+				.child(
+					View()
+						.class("flex-row items-center justify-between gap-2")
+						.child(
+							Button("Refresh")
+								.class(theme::COMPACT)
+								.test_id("ask-refresh")
+								.on_press(move || refresh.reload_ask()),
+						)
+						.child(
+							Button("Manage access")
+								.class(theme::QUIET)
+								.test_id("ask-manage-access")
+								.on_press(move || {
+									let now = !manage.manage_access.get_untracked();
+									if now {
+										manage.sync_capability_toggles(
+											CompanionCapability::AskAgents,
+										);
+									}
+									manage.manage_access.set(now);
+								}),
+						),
+				)
+				.child(slot::dyn_keyed(move || {
+					ask_ui.with(|ui| {
+						ui.fetched
+							.as_deref()
+							.map(|when| (1, Text(format!("Updated {when}")).class(theme::CAPTION)))
+					})
+				})),
+		)
+		.child(slot::dyn_keyed(move || {
+			ask_ui.with(|ui| {
+				let error = ui.load_error.as_ref()?;
+				let retry = retry_state.clone();
+				Some((
+					1,
+					View()
+						.class(theme::CARD)
+						.child(Text("Could not reach your vault").class(theme::HEADING))
+						.child(
+							Text(error.clone())
+								.class(theme::PROBLEM)
+								.test_id("ask-load-error"),
+						)
+						.child(
+							Button("Try again")
+								.class(theme::SECONDARY)
+								.test_id("ask-retry-load")
+								.on_press(move || retry.reload_ask()),
+						),
+				))
+			})
+		}))
+		.child(agent_directory_card(state))
+		.child(composer_card(state))
+		.child(messages_card(state))
+}
+
+fn agent_directory_card(state: &State) -> Element {
+	let ask_ui = state.ask_ui;
+	let state = state.clone();
+	slot::dyn_view(move || {
+		ask_ui.with(|ui| {
+			let mut card = View()
 				.class(theme::CARD)
-				.child(Text("Could not reach your vault").class(theme::HEADING))
-				.child(
-					Text(error.clone())
-						.class(theme::PROBLEM)
-						.test_id("ask-load-error"),
-				)
-				.child(
-					Button("Try again")
-						.class(theme::SECONDARY)
-						.test_id("ask-retry-load")
-						.on_press(move || retry.reload_ask()),
-				),
-		);
-	}
+				.child(Text("Approved agents").class(theme::HEADING));
 
-	root = root
-		.child(agent_directory_card(state, ui))
-		.child(composer_card(state, ui))
-		.child(messages_card(state, ui));
+			if ui.agents_state.loading() && !ui.agents_state.loaded() {
+				return card.child(
+					View()
+						.class("flex-row items-center gap-3")
+						.child(ActivityIndicator(true))
+						.child(
+							Text("Loading agents…")
+								.class(theme::MUTED)
+								.test_id("ask-agents-loading"),
+						),
+				);
+			}
 
-	root
-}
-
-fn agent_directory_card(state: &State, ui: &AskUiState) -> Element {
-	let mut card = View()
-		.class(theme::CARD)
-		.child(Text("Approved agents").class(theme::HEADING));
-
-	if ui.agents_state.loading() && !ui.agents_state.loaded() {
-		return card.child(
-			View()
-				.class("flex-row items-center gap-3")
-				.child(ActivityIndicator(true))
-				.child(
-					Text("Loading agents…")
-						.class(theme::MUTED)
-						.test_id("ask-agents-loading"),
-				),
-		);
-	}
-
-	if ui.agents.is_empty() {
-		return card.child(
-			Text(
-				"No agents are approved yet. Approve one in desktop Quant to ask it questions \
-				 here.",
-			)
-			.class(theme::MUTED)
-			.test_id("ask-agents-empty"),
-		);
-	}
-
-	for agent in &ui.agents {
-		let selected = ui.recipient_id.as_deref() == Some(agent.id.as_str());
-		let choose = state.clone();
-		let id = agent.id.clone();
-		card = card.child(
-			View().class(theme::ROW).child(
-				View()
-					.class("flex-row items-center justify-between gap-3")
-					.child(
-						View()
-							.class("flex-1 gap-0.5")
-							.child(Text(agent.name.clone()).class(theme::LABEL))
-							.children(
-								agent
-									.detail
-									.as_ref()
-									.map(|detail| Text(detail.clone()).class(theme::CAPTION)),
-							),
+			if ui.agents.is_empty() {
+				return card.child(
+					Text(
+						"No agents are approved yet. Approve one in desktop Quant to ask it \
+						 questions here.",
 					)
-					.child(
-						Button(if selected { "Selected" } else { "Choose" })
-							.class(if selected {
-								theme::COMPACT_ACTIVE
-							} else {
-								theme::COMPACT
-							})
-							.accessibility_label(format!("Choose agent {}", agent.name))
-							.test_id(format!("agent-{}", agent.id))
-							.on_press(move || choose.select_ask_recipient(id.clone())),
-					),
-			),
-		);
-	}
-	card
+					.class(theme::MUTED)
+					.test_id("ask-agents-empty"),
+				);
+			}
+
+			for agent in &ui.agents {
+				let selected = ui.recipient_id.as_deref() == Some(agent.id.as_str());
+				let choose = state.clone();
+				let id = agent.id.clone();
+				card =
+					card.child(
+						View().class(theme::ROW).child(
+							View()
+								.class("flex-row items-center justify-between gap-3")
+								.child(
+									View()
+										.class("flex-1 gap-0.5")
+										.child(Text(agent.name.clone()).class(theme::LABEL))
+										.children(agent.detail.as_ref().map(|detail| {
+											Text(detail.clone()).class(theme::CAPTION)
+										})),
+								)
+								.child(
+									Button(if selected { "Selected" } else { "Choose" })
+										.class(if selected {
+											theme::COMPACT_ACTIVE
+										} else {
+											theme::COMPACT
+										})
+										.accessibility_label(format!("Choose agent {}", agent.name))
+										.test_id(format!("agent-{}", agent.id))
+										.on_press(move || choose.select_ask_recipient(id.clone())),
+								),
+						),
+					);
+			}
+			card
+		})
+	})
 }
 
-fn composer_card(state: &State, ui: &AskUiState) -> Element {
-	let chosen = ui
-		.recipient_id
-		.as_deref()
-		.and_then(|id| ui.agents.iter().find(|agent| agent.id == id));
-	let recipient_text = chosen.map_or_else(
-		|| "To: choose an agent above".to_owned(),
-		|agent| format!("To: {}", agent.name),
-	);
+fn composer_card(state: &State) -> Element {
+	let ask_ui = state.ask_ui;
 	let typing = state.clone();
 	let send = state.clone();
-	let button_label = if ui.sending {
-		"Sending…"
-	} else if ui.draft_dedupe.is_some() && ui.send_error.is_some() {
-		"Retry send"
-	} else {
-		"Send question"
-	};
 
 	View()
 		.class(theme::CARD)
 		.child(Text("Ask a question").class(theme::HEADING))
 		.child(
-			Text(recipient_text)
-				.class(theme::LABEL)
-				.test_id("ask-recipient"),
+			Text(move || {
+				ask_ui.with(|ui| {
+					ui.recipient_id
+						.as_deref()
+						.and_then(|id| ui.agents.iter().find(|agent| agent.id == id))
+						.map_or_else(
+							|| "To: choose an agent above".to_owned(),
+							|agent| format!("To: {}", agent.name),
+						)
+				})
+			})
+			.class(theme::LABEL)
+			.test_id("ask-recipient"),
 		)
-		.child(
-			TextInput()
-				.class(theme::INPUT)
-				.value(ui.draft_question.clone())
-				.placeholder("Ask this agent about your vault…")
-				.accessibility_label("Question for selected agent")
-				.test_id("ask-question")
-				.on_change(move |text: &str| typing.set_ask_draft(text)),
-		)
-		.children(ui.send_error.as_ref().map(|error| {
-			Text(error.clone())
-				.class(theme::PROBLEM)
-				.test_id("ask-send-error")
+		.child(slot::dyn_keyed(move || {
+			// Key exclusively on `draft_clear_epoch` (bumped only when cleared
+			// after sending or reset) and read `draft_question` untracked so
+			// live typing never tears down or refocuses the TextInput.
+			let epoch = ask_ui.with(|ui| ui.draft_clear_epoch);
+			let initial = ask_ui.with_untracked(|ui| ui.draft_question.clone());
+			let typing = typing.clone();
+			Some((
+				epoch,
+				TextInput()
+					.class(theme::INPUT)
+					.value(initial)
+					.placeholder("Ask this agent about your vault…")
+					.accessibility_label("Question for selected agent")
+					.test_id("ask-question")
+					.on_change(move |text: &str| typing.set_ask_draft(text)),
+			))
 		}))
-		.child(
+		.child(slot::dyn_keyed(move || {
+			ask_ui.with(|ui| {
+				ui.send_error.as_ref().map(|error| {
+					(
+						1,
+						Text(error.clone())
+							.class(theme::PROBLEM)
+							.test_id("ask-send-error"),
+					)
+				})
+			})
+		}))
+		.child(slot::dyn_view(move || {
+			let button_label = ask_ui.with(|ui| {
+				if ui.sending {
+					"Sending…"
+				} else if ui.draft_dedupe.is_some() && ui.send_error.is_some() {
+					"Retry send"
+				} else {
+					"Send question"
+				}
+			});
+			let send = send.clone();
 			Button(button_label)
 				.class(theme::PRIMARY)
 				.test_id("ask-send")
-				.on_press(move || send.submit_ask_question()),
-		)
+				.on_press(move || send.submit_ask_question())
+		}))
 }
 
-fn messages_card(state: &State, ui: &AskUiState) -> Element {
-	let mut card = View()
-		.class(theme::CARD)
-		.child(Text("Your questions and replies").class(theme::HEADING));
+fn messages_card(state: &State) -> Element {
+	let ask_ui = state.ask_ui;
+	let state = state.clone();
+	slot::dyn_view(move || {
+		ask_ui.with(|ui| {
+			let mut card = View()
+				.class(theme::CARD)
+				.child(Text("Your questions and replies").class(theme::HEADING));
 
-	if ui.messages_state.loading() && !ui.messages_state.loaded() {
-		return card.child(
-			View()
-				.class("flex-row items-center gap-3")
-				.child(ActivityIndicator(true))
-				.child(
-					Text("Loading replies…")
+			if ui.messages_state.loading() && !ui.messages_state.loaded() {
+				return card.child(
+					View()
+						.class("flex-row items-center gap-3")
+						.child(ActivityIndicator(true))
+						.child(
+							Text("Loading replies…")
+								.class(theme::MUTED)
+								.test_id("ask-messages-loading"),
+						),
+				);
+			}
+
+			if ui.messages.is_empty() {
+				return card.child(
+					Text("Questions you send from this phone and the replies you get appear here.")
 						.class(theme::MUTED)
-						.test_id("ask-messages-loading"),
-				),
-		);
-	}
+						.test_id("ask-messages-empty"),
+				);
+			}
 
-	if ui.messages.is_empty() {
-		return card.child(
-			Text("Questions you send from this phone and the replies you get appear here.")
-				.class(theme::MUTED)
-				.test_id("ask-messages-empty"),
-		);
-	}
+			for msg in &ui.messages {
+				card = card.child(message_row(&state, msg));
+			}
 
-	for msg in &ui.messages {
-		card = card.child(message_row(state, msg));
-	}
+			let limit = ui.message_limit.max(50);
+			if ui.messages.len() >= limit && limit < 200 {
+				let more = state.clone();
+				let next_limit = (limit + 50).min(200);
+				card = card.child(
+					Button("Load older replies")
+						.class(theme::SECONDARY)
+						.test_id("ask-load-more")
+						.on_press(move || more.load_more_ask_messages(next_limit)),
+				);
+			}
 
-	let limit = ui.message_limit.max(50);
-	if ui.messages.len() >= limit && limit < 200 {
-		let more = state.clone();
-		let next_limit = (limit + 50).min(200);
-		card = card.child(
-			Button("Load older replies")
-				.class(theme::SECONDARY)
-				.test_id("ask-load-more")
-				.on_press(move || more.load_more_ask_messages(next_limit)),
-		);
-	}
-
-	card
+			card
+		})
+	})
 }
 
 fn message_row(state: &State, msg: &CompanionMessageRow) -> Element {

@@ -5,6 +5,8 @@
 //! phone and the desktop window share the mark and the icons; the window's
 //! own classes are in [`crate::ui`].
 
+use std::sync::OnceLock;
+
 use leptoskit::native::Color;
 use leptoskit::native::Paint;
 use leptoskit::native::PathData;
@@ -24,8 +26,6 @@ pub const CONTENT: &str = "gap-5 px-5 pt-safe-offset-4 pb-safe-offset-10";
 pub const CARD: &str = "gap-4 p-5 rounded-3xl border border-[#2A2560] bg-[#17143A]";
 /// The raised card that holds the current headline.
 pub const HERO: &str = "gap-4 p-6 rounded-3xl border border-[#3A3380] bg-[#1E1A4A]";
-/// The welcome screen's one great promise.
-pub const DISPLAY: &str = "text-4xl font-bold leading-tight text-[#F4F1FF]";
 /// A stage or card title.
 pub const TITLE: &str = "text-2xl font-bold leading-snug text-[#F4F1FF]";
 /// A card's heading.
@@ -68,9 +68,6 @@ pub const BADGE_WARN: &str =
 /// A badge showing a muted/closed or neutral state.
 pub const BADGE_MUTED: &str =
 	"px-2.5 py-1 rounded-full bg-[#221E4F] text-xs font-semibold text-[#A9A3D6]";
-/// A badge showing a revoked/error state.
-pub const BADGE_BAD: &str =
-	"px-2.5 py-1 rounded-full bg-[#3D1626] text-xs font-semibold text-[#FF8FA3]";
 /// A text field where the owner pastes a pairing link.
 pub const INPUT: &str =
 	"px-4 py-4 rounded-2xl border border-[#3A3380] bg-[#0B0A1D] text-base text-[#F4F1FF]";
@@ -103,6 +100,7 @@ pub const CORAL: Color = Color::rgba(0xFF, 0x7A, 0x59, 0xFF);
 /// The wordmark's ink.
 pub const INK: Color = Color::rgba(0xF4, 0xF1, 0xFF, 0xFF);
 /// The splash's one breath of ring, translucent violet.
+#[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
 pub const HALO: Color = Color::rgba(0x9D, 0x90, 0xFF, 0x66);
 
 /// The Q's continuous left side.
@@ -138,52 +136,83 @@ fn stroked(data: PathData, stroke: Stroke) -> VectorPath {
 	VectorPath::new(data).stroke(stroke)
 }
 
+/// Parsed paths for the mark: arc, five dots, and tail, cached once.
+fn logo_paths() -> &'static [VectorPath; 7] {
+	static PATHS: OnceLock<[VectorPath; 7]> = OnceLock::new();
+	PATHS.get_or_init(|| {
+		let arc = stroked(
+			PathData::parse(MARK_ARC).expect("a valid arc"),
+			mark_stroke(VIOLET),
+		);
+		let dot = |(x, y, radius)| {
+			VectorPath::new(PathData::circle(x, y, radius).expect("a positive radius")).fill(VIOLET)
+		};
+		let tail = stroked(
+			PathData::parse(MARK_TAIL).expect("a valid tail"),
+			mark_stroke(CORAL),
+		);
+		[
+			arc,
+			dot(MARK_DOTS[0]),
+			dot(MARK_DOTS[1]),
+			dot(MARK_DOTS[2]),
+			dot(MARK_DOTS[3]),
+			dot(MARK_DOTS[4]),
+			tail,
+		]
+	})
+}
+
 /// The Q's continuous left side, as its own full-size layer.
+#[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
 pub fn mark_arc() -> Element {
-	Vector(mark_box()).class("absolute inset-0").path(stroked(
-		PathData::parse(MARK_ARC).expect("a valid arc"),
-		mark_stroke(VIOLET),
-	))
+	Vector(mark_box())
+		.class("absolute inset-0")
+		.path(logo_paths()[0].clone())
 }
 
 /// One of the five dots, as its own full-size layer, so it rotates and
 /// scales about the mark's centre with every other layer.
+#[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
 pub fn mark_dot(index: usize) -> Element {
-	let (x, y, radius) = MARK_DOTS[index];
-	Vector(mark_box()).class("absolute inset-0").path(
-		VectorPath::new(PathData::circle(x, y, radius).expect("a positive radius")).fill(VIOLET),
-	)
+	Vector(mark_box())
+		.class("absolute inset-0")
+		.path(logo_paths()[1..=MARK_DOTS.len()][index].clone())
 }
 
 /// The coral tail that leaves the circle.
+#[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
 pub fn mark_tail() -> Element {
-	Vector(mark_box()).class("absolute inset-0").path(stroked(
-		PathData::parse(MARK_TAIL).expect("a valid tail"),
-		mark_stroke(CORAL),
-	))
+	Vector(mark_box())
+		.class("absolute inset-0")
+		.path(logo_paths()[6].clone())
 }
 
 /// The soft ring the splash breathes out from the mark.
+#[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
 pub fn mark_halo() -> Element {
-	Vector(mark_box())
-		.class("absolute inset-0 opacity-0")
-		.path(stroked(
+	static HALO_PATH: OnceLock<VectorPath> = OnceLock::new();
+	let path = HALO_PATH.get_or_init(|| {
+		stroked(
 			PathData::circle(256.0, 256.0, 176.0).expect("a positive radius"),
 			Stroke::new(HALO, 6.0)
 				.expect("a positive width")
 				.scaling(StrokeScaling::Drawing),
-		))
+		)
+	});
+	Vector(mark_box())
+		.class("absolute inset-0 opacity-0")
+		.path(path.clone())
 }
 
 /// The static mark: the arc, the five dots and the tail in one square. The
 /// caller gives it a size, such as `"w-8 h-8"`.
 pub fn logo(size: &'static str) -> Element {
-	View()
-		.class(format!("relative {size}"))
+	logo_paths()
+		.iter()
+		.cloned()
+		.fold(Vector(mark_box()).class(size), Element::path)
 		.accessibility_label("Quant")
-		.child(mark_arc())
-		.children((0..MARK_DOTS.len()).map(mark_dot))
-		.child(mark_tail())
 }
 
 /// One letter of the wordmark.
@@ -228,19 +257,25 @@ fn wordmark_path(letter: Letter) -> VectorPath {
 	stroked(data, wordmark_stroke())
 }
 
+/// Parsed wordmark letter paths, cached once.
+fn wordmark_paths() -> &'static [VectorPath; 7] {
+	static PATHS: OnceLock<[VectorPath; 7]> = OnceLock::new();
+	PATHS.get_or_init(|| WORDMARK.map(wordmark_path))
+}
+
 /// The wordmark alone. Its ratio is 598:210, so `"w-[150px] h-[53px]"` is
 /// the splash size and `"w-[68px] h-[24px]"` sits in the top bar.
 pub fn wordmark(size: &'static str) -> Element {
-	WORDMARK
-		.into_iter()
-		.fold(Vector(wordmark_box()).class(size), |drawing, letter| {
-			drawing.path(wordmark_path(letter))
-		})
+	wordmark_paths()
+		.iter()
+		.cloned()
+		.fold(Vector(wordmark_box()).class(size), Element::path)
 		.accessibility_label("quant")
 }
 
 /// A line icon, drawn in a 24 x 24 box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
 pub enum Icon {
 	/// A heartbeat trace.
 	Pulse,
@@ -272,16 +307,12 @@ pub enum Icon {
 	Check,
 	/// A left chevron.
 	Back,
-	/// A bar-chart icon for Vault stats.
-	Chart,
 	/// A message bubble for Ask.
 	Chat,
 	/// A link / invitation icon.
 	Link,
 	/// A microphone.
 	Mic,
-	/// A speaker: what the computer plays.
-	Speaker,
 	/// A telephone handset: a call.
 	Call,
 	/// A play triangle.
@@ -311,6 +342,12 @@ pub enum Icon {
 	/// A triangle with a mark: take care.
 	Warn,
 }
+
+/// Number of [`Icon`] variants, used to size the path cache.
+const ICON_COUNT: usize = 32;
+
+/// Parsed icon paths, populated lazily on first draw of each variant.
+static ICON_PATHS: [OnceLock<VectorPath>; ICON_COUNT] = [const { OnceLock::new() }; ICON_COUNT];
 
 impl Icon {
 	/// The icon's paths, in a 24 x 24 box.
@@ -348,7 +385,6 @@ impl Icon {
 			Icon::Bell => "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20.5a2 2 0 0 0 4 0",
 			Icon::Check => "M5 12.5l4.5 4.5L19 7.5",
 			Icon::Back => "M15 5l-7 7 7 7",
-			Icon::Chart => "M4 20h16M7 16v-5M12 16V7M17 16v-8",
 			Icon::Chat => {
 				"M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 3v-3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"
 			}
@@ -360,7 +396,6 @@ impl Icon {
 				"M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 \
 				 18v3M9 21h6"
 			}
-			Icon::Speaker => "M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12",
 			Icon::Call => {
 				"M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 \
 				 0 0 1 2-2z"
@@ -397,6 +432,19 @@ impl Icon {
 			}
 		}
 	}
+
+	/// The icon's parsed, stroked vector path, cached on first use.
+	fn vector_path(self) -> VectorPath {
+		ICON_PATHS[usize::from(self as u8)]
+			.get_or_init(|| {
+				VectorPath::new(PathData::parse(self.path()).expect("a valid icon path")).stroke(
+					Stroke::new(Paint::CurrentColor, 1.75)
+						.expect("a positive width")
+						.round(),
+				)
+			})
+			.clone()
+	}
 }
 
 /// One decorative line icon. The text beside it names the row, so the icon
@@ -405,13 +453,7 @@ impl Icon {
 pub fn icon(icon: Icon, class: &'static str) -> Element {
 	Vector(ViewBox::new(0.0, 0.0, 24.0, 24.0).expect("a positive size"))
 		.class(class)
-		.path(
-			VectorPath::new(PathData::parse(icon.path()).expect("a valid icon path")).stroke(
-				Stroke::new(Paint::CurrentColor, 1.75)
-					.expect("a positive width")
-					.round(),
-			),
-		)
+		.path(icon.vector_path())
 		.aria_hidden(true)
 }
 
@@ -441,7 +483,7 @@ mod tests {
 
 	#[test]
 	fn every_drawing_parses() {
-		for icon in [
+		let all = [
 			Icon::Pulse,
 			Icon::Lock,
 			Icon::Key,
@@ -457,11 +499,9 @@ mod tests {
 			Icon::Bell,
 			Icon::Check,
 			Icon::Back,
-			Icon::Chart,
 			Icon::Chat,
 			Icon::Link,
 			Icon::Mic,
-			Icon::Speaker,
 			Icon::Call,
 			Icon::Play,
 			Icon::Clip,
@@ -476,12 +516,23 @@ mod tests {
 			Icon::Trash,
 			Icon::Pencil,
 			Icon::Warn,
-		] {
+		];
+		assert_eq!(all.len(), ICON_COUNT);
+		for icon in all {
 			assert!(PathData::parse(icon.path()).is_ok(), "{icon:?}");
+			let _ = icon.vector_path();
 		}
 
 		assert!(PathData::parse(MARK_ARC).is_ok());
 		assert!(PathData::parse(MARK_TAIL).is_ok());
+		assert_eq!(logo_paths().len(), 7);
+		let _ = logo("w-8 h-8");
+		let _ = mark_arc();
+		for index in 0..MARK_DOTS.len() {
+			let _ = mark_dot(index);
+		}
+		let _ = mark_tail();
+		let _ = mark_halo();
 
 		for letter in WORDMARK {
 			match letter {
@@ -489,5 +540,7 @@ mod tests {
 				Letter::Line(path) => assert!(PathData::parse(path).is_ok(), "{path}"),
 			}
 		}
+		assert_eq!(wordmark_paths().len(), WORDMARK.len());
+		let _ = wordmark("w-[68px] h-[24px]");
 	}
 }

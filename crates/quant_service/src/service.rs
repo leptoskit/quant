@@ -152,7 +152,6 @@ impl Service {
 /// The worker's job for a command, or `None` when it is done here.
 pub(crate) fn job_for(command: Command) -> Option<Job> {
 	Some(match command {
-		Command::Refresh => Job::Refresh { moments: true },
 		Command::Unlock { passphrase } => Job::Unlock(Zeroizing::new(passphrase)),
 		Command::Lock => Job::Lock,
 		Command::Pause { minutes } => Job::Pause(minutes),
