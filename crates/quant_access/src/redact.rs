@@ -1,97 +1,6 @@
 //! Cleaning captured text before an agent sees it.
 
 use std::borrow::Cow;
-use std::sync::LazyLock;
-
-use regex::NoExpand;
-use regex::Regex;
-
-enum Replacement {
-	Literal(&'static str),
-	Expand(&'static str),
-}
-
-const RULE_REPLACEMENTS: &[Replacement] = &[
-	Replacement::Literal("[redacted:private_key]"),
-	Replacement::Literal("[redacted:jwt]"),
-	Replacement::Literal("[redacted:aws_key]"),
-	Replacement::Literal("[redacted:github_token]"),
-	Replacement::Literal("[redacted:api_key]"),
-	Replacement::Literal("[redacted:api_key]"),
-	Replacement::Literal("[redacted:api_key]"),
-	Replacement::Literal("[redacted:slack_token]"),
-	Replacement::Literal("[redacted:bearer]"),
-	Replacement::Expand("${1}[redacted:url_credentials]@"),
-	Replacement::Literal("[redacted:seed_phrase]"),
-	Replacement::Expand("${1}${2}[redacted:secret]"),
-];
-
-/// Secret shapes compiled lazily per rule on first candidate match so cold
-/// processes only pay for the rules they actually need. Order matters: the
-/// broad `assignment` rule runs last so specific kinds win.
-fn rule_regex(index: usize) -> &'static Regex {
-	static R0: LazyLock<Regex> = LazyLock::new(|| {
-		Regex::new(
-			r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
-		)
-		.expect("rule 0 compiles")
-	});
-	static R1: LazyLock<Regex> = LazyLock::new(|| {
-		Regex::new(r"(?-u)\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
-			.expect("rule 1 compiles")
-	});
-	static R2: LazyLock<Regex> = LazyLock::new(|| {
-		Regex::new(r"(?-u)\b(?:AKIA|ASIA)[0-9A-Z]{16}\b").expect("rule 2 compiles")
-	});
-	static R3: LazyLock<Regex> = LazyLock::new(|| {
-		Regex::new(r"(?-u)\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})")
-			.expect("rule 3 compiles")
-	});
-	static R4: LazyLock<Regex> = LazyLock::new(|| {
-		Regex::new(r"(?-u)\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}").expect("rule 4 compiles")
-	});
-	static R5: LazyLock<Regex> = LazyLock::new(|| {
-		Regex::new(r"(?-u)\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}").expect("rule 5 compiles")
-	});
-	static R6: LazyLock<Regex> =
-		LazyLock::new(|| Regex::new(r"(?-u)\bAIza[0-9A-Za-z_-]{35}").expect("rule 6 compiles"));
-	static R7: LazyLock<Regex> = LazyLock::new(|| {
-		Regex::new(r"(?-u)\bxox[abposr]-[A-Za-z0-9-]{10,}").expect("rule 7 compiles")
-	});
-	static R8: LazyLock<Regex> = LazyLock::new(|| {
-		Regex::new(r"(?i-u)\bbearer\s+[A-Za-z0-9._~+/-]{16,}=*").expect("rule 8 compiles")
-	});
-	static R9: LazyLock<Regex> = LazyLock::new(|| {
-		Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/:@]+:[^\s/@]+@").expect("rule 9 compiles")
-	});
-	static R10: LazyLock<Regex> = LazyLock::new(|| {
-		Regex::new(
-			r"(?i)\b(?:seed|recovery|mnemonic)\s*(?:phrase|words?)?\s*[:=]\s*(?:[a-z]{3,8}\s+){11,23}[a-z]{3,8}\b",
-		)
-		.expect("rule 10 compiles")
-	});
-	static R11: LazyLock<Regex> = LazyLock::new(|| {
-		Regex::new(
-			r#"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\b(\s*[:=]\s*)["']?[^\s"']{6,}"#,
-		)
-		.expect("rule 11 compiles")
-	});
-	match index {
-		0 => &R0,
-		1 => &R1,
-		2 => &R2,
-		3 => &R3,
-		4 => &R4,
-		5 => &R5,
-		6 => &R6,
-		7 => &R7,
-		8 => &R8,
-		9 => &R9,
-		10 => &R10,
-		11 => &R11,
-		_ => unreachable!("rule index out of bounds"),
-	}
-}
 
 const FLAG_COLON: u16 = 1 << 0;
 const FLAG_EQ: u16 = 1 << 1;
@@ -147,6 +56,501 @@ fn is_luhn_card(candidate: &str) -> bool {
 #[inline]
 fn is_ascii_word(b: u8) -> bool {
 	b.is_ascii_alphanumeric() || b == b'_'
+}
+
+#[inline]
+fn is_unicode_word(c: char) -> bool {
+	c.is_alphanumeric() || c == '_'
+}
+
+#[inline]
+fn word_boundary_before_ascii(b: &[u8], i: usize) -> bool {
+	i == 0 || !is_ascii_word(b[i - 1])
+}
+
+#[inline]
+fn word_boundary_after_ascii(b: &[u8], i: usize) -> bool {
+	i == b.len() || !is_ascii_word(b[i])
+}
+
+#[inline]
+fn word_boundary_before_unicode(text: &str, i: usize) -> bool {
+	text[..i]
+		.chars()
+		.next_back()
+		.is_none_or(|c| !is_unicode_word(c))
+}
+
+#[inline]
+fn word_boundary_after_unicode(text: &str, i: usize) -> bool {
+	text[i..].chars().next().is_none_or(|c| !is_unicode_word(c))
+}
+
+#[inline]
+fn is_b64url(b: u8) -> bool {
+	b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+#[inline]
+fn is_pem_label_byte(b: u8) -> bool {
+	b.is_ascii_uppercase() || b.is_ascii_digit() || b == b' '
+}
+
+#[inline]
+fn is_bearer_token_byte(b: u8) -> bool {
+	b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'+' | b'/' | b'-')
+}
+
+#[inline]
+fn is_ascii_ws(b: u8) -> bool {
+	matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+}
+
+#[inline]
+fn take_while(b: &[u8], mut i: usize, pred: impl Fn(u8) -> bool) -> usize {
+	while i < b.len() && pred(b[i]) {
+		i += 1;
+	}
+	i
+}
+
+#[inline]
+fn skip_unicode_ws(text: &str, i: usize) -> usize {
+	let rest = &text[i..];
+	for (off, ch) in rest.char_indices() {
+		if !ch.is_whitespace() {
+			return i + off;
+		}
+	}
+	text.len()
+}
+
+/// Apply a single scanner pass that returns `(match_start, match_end,
+/// keep_prefix_len)` starting at or after `from`, replacing `text[match_start +
+/// keep_prefix_len .. match_end]` with `replacement`.
+fn apply_scan(
+	text: &str,
+	replacement: &str,
+	mut find_next: impl FnMut(&str, usize) -> Option<(usize, usize, usize)>,
+) -> Option<String> {
+	let mut out: Option<String> = None;
+	let mut last = 0usize;
+	let mut pos = 0usize;
+	while let Some((start, end, keep_prefix)) = find_next(text, pos) {
+		debug_assert!(start >= pos && end >= start + keep_prefix && end <= text.len());
+		let buf = out.get_or_insert_with(|| String::with_capacity(text.len()));
+		buf.push_str(&text[last..start + keep_prefix]);
+		buf.push_str(replacement);
+		last = end;
+		pos = if end > pos { end } else { pos + 1 };
+	}
+	out.map(|mut buf| {
+		buf.push_str(&text[last..]);
+		buf
+	})
+}
+
+/// Rule 0: `-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9
+/// ]*PRIVATE KEY-----|$)`
+fn find_private_key(text: &str, from: usize) -> Option<(usize, usize, usize)> {
+	const BEGIN_PREFIX: &str = "-----BEGIN ";
+	const KEY_SUFFIX: &str = "PRIVATE KEY-----";
+	const END_PREFIX: &str = "-----END ";
+	let b = text.as_bytes();
+	let mut search = from;
+	while let Some(rel) = text[search..].find(BEGIN_PREFIX) {
+		let start = search + rel;
+		let label_start = start + BEGIN_PREFIX.len();
+		let mut p = label_start;
+		while p < b.len() && is_pem_label_byte(b[p]) {
+			if text[p..].starts_with(KEY_SUFFIX) {
+				let body_start = p + KEY_SUFFIX.len();
+				let mut end_search = body_start;
+				while let Some(erel) = text[end_search..].find(END_PREFIX) {
+					let estart = end_search + erel;
+					let mut ep = estart + END_PREFIX.len();
+					while ep < b.len() && is_pem_label_byte(b[ep]) {
+						if text[ep..].starts_with(KEY_SUFFIX) {
+							return Some((start, ep + KEY_SUFFIX.len(), 0));
+						}
+						ep += 1;
+					}
+					end_search = estart + END_PREFIX.len();
+				}
+				return Some((start, text.len(), 0));
+			}
+			p += 1;
+		}
+		search = label_start;
+	}
+	None
+}
+
+/// Rule 1: `(?-u)\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,
+/// }`
+fn find_jwt(text: &str, from: usize) -> Option<(usize, usize, usize)> {
+	let b = text.as_bytes();
+	let mut search = from;
+	while let Some(rel) = text[search..].find("eyJ") {
+		let start = search + rel;
+		if word_boundary_before_ascii(b, start) {
+			let p1 = take_while(b, start + 3, is_b64url);
+			if p1 - (start + 3) >= 8 && text[p1..].starts_with(".eyJ") {
+				let s2 = p1 + 4;
+				let p2 = take_while(b, s2, is_b64url);
+				if p2 - s2 >= 8 && p2 < b.len() && b[p2] == b'.' {
+					let s3 = p2 + 1;
+					let p3 = take_while(b, s3, is_b64url);
+					if p3 - s3 >= 8 {
+						return Some((start, p3, 0));
+					}
+				}
+			}
+		}
+		search = start + 3;
+	}
+	None
+}
+
+/// Rule 2: `(?-u)\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`
+fn find_aws_key(text: &str, from: usize) -> Option<(usize, usize, usize)> {
+	let b = text.as_bytes();
+	let len = b.len();
+	let mut i = from;
+	while i + 20 <= len {
+		if b[i] == b'A'
+			&& (b[i + 1] == b'K' || b[i + 1] == b'S')
+			&& b[i + 2] == b'I'
+			&& b[i + 3] == b'A'
+			&& word_boundary_before_ascii(b, i)
+			&& b[i + 4..i + 20]
+				.iter()
+				.all(|&c| c.is_ascii_digit() || c.is_ascii_uppercase())
+			&& word_boundary_after_ascii(b, i + 20)
+		{
+			return Some((i, i + 20, 0));
+		}
+		i += 1;
+	}
+	None
+}
+
+/// Rule 3: `(?-u)\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})`
+fn find_github_token(text: &str, from: usize) -> Option<(usize, usize, usize)> {
+	let b = text.as_bytes();
+	let len = b.len();
+	let mut i = from;
+	while i + 34 <= len {
+		if b[i] == b'g' && word_boundary_before_ascii(b, i) {
+			if b[i + 1] == b'h'
+				&& matches!(b[i + 2], b'p' | b'o' | b'u' | b's' | b'r')
+				&& b[i + 3] == b'_'
+			{
+				let end = take_while(b, i + 4, |c| c.is_ascii_alphanumeric());
+				if end - (i + 4) >= 30 {
+					return Some((i, end, 0));
+				}
+			} else if text[i..].starts_with("github_pat_") {
+				let end = take_while(b, i + 11, is_ascii_word);
+				if end - (i + 11) >= 40 {
+					return Some((i, end, 0));
+				}
+			}
+		}
+		i += 1;
+	}
+	None
+}
+
+/// Rule 4: `(?-u)\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}`
+fn find_sk_api_key(text: &str, from: usize) -> Option<(usize, usize, usize)> {
+	let b = text.as_bytes();
+	let mut search = from;
+	while let Some(rel) = text[search..].find("sk-") {
+		let start = search + rel;
+		if word_boundary_before_ascii(b, start) {
+			let after_sk = start + 3;
+			let body = if text[after_sk..].starts_with("ant-") {
+				after_sk + 4
+			} else if text[after_sk..].starts_with("proj-") {
+				after_sk + 5
+			} else {
+				after_sk
+			};
+			let end = take_while(b, body, is_b64url);
+			if end - body >= 20 {
+				return Some((start, end, 0));
+			}
+		}
+		search = start + 3;
+	}
+	None
+}
+
+/// Rule 5: `(?-u)\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}`
+fn find_stripe_key(text: &str, from: usize) -> Option<(usize, usize, usize)> {
+	let b = text.as_bytes();
+	let len = b.len();
+	let mut i = from;
+	while i + 24 <= len {
+		if matches!(b[i], b's' | b'r' | b'p')
+			&& b[i + 1] == b'k'
+			&& b[i + 2] == b'_'
+			&& word_boundary_before_ascii(b, i)
+			&& (text[i + 3..].starts_with("live_") || text[i + 3..].starts_with("test_"))
+		{
+			let end = take_while(b, i + 8, |c| c.is_ascii_alphanumeric());
+			if end - (i + 8) >= 16 {
+				return Some((i, end, 0));
+			}
+		}
+		i += 1;
+	}
+	None
+}
+
+/// Rule 6: `(?-u)\bAIza[0-9A-Za-z_-]{35}`
+fn find_google_api_key(text: &str, from: usize) -> Option<(usize, usize, usize)> {
+	let b = text.as_bytes();
+	let mut search = from;
+	while let Some(rel) = text[search..].find("AIza") {
+		let start = search + rel;
+		if word_boundary_before_ascii(b, start)
+			&& start + 39 <= b.len()
+			&& b[start + 4..start + 39].iter().all(|&c| is_b64url(c))
+		{
+			return Some((start, start + 39, 0));
+		}
+		search = start + 4;
+	}
+	None
+}
+
+/// Rule 7: `(?-u)\bxox[abposr]-[A-Za-z0-9-]{10,}`
+fn find_slack_token(text: &str, from: usize) -> Option<(usize, usize, usize)> {
+	let b = text.as_bytes();
+	let mut search = from;
+	while let Some(rel) = text[search..].find("xox") {
+		let start = search + rel;
+		if word_boundary_before_ascii(b, start)
+			&& start + 5 <= b.len()
+			&& matches!(b[start + 3], b'a' | b'b' | b'p' | b'o' | b's' | b'r')
+			&& b[start + 4] == b'-'
+		{
+			let end = take_while(b, start + 5, |c| c.is_ascii_alphanumeric() || c == b'-');
+			if end - (start + 5) >= 10 {
+				return Some((start, end, 0));
+			}
+		}
+		search = start + 3;
+	}
+	None
+}
+
+/// Rule 8: `(?i-u)\bbearer\s+[A-Za-z0-9._~+/-]{16,}=*`
+fn find_bearer(text: &str, from: usize) -> Option<(usize, usize, usize)> {
+	let b = text.as_bytes();
+	let len = b.len();
+	let mut i = from;
+	while i + 23 <= len {
+		if (b[i] == b'b' || b[i] == b'B')
+			&& b[i..i + 6].eq_ignore_ascii_case(b"bearer")
+			&& word_boundary_before_ascii(b, i)
+		{
+			let ws_end = take_while(b, i + 6, is_ascii_ws);
+			if ws_end > i + 6 {
+				let tok_end = take_while(b, ws_end, is_bearer_token_byte);
+				if tok_end - ws_end >= 16 {
+					let end = take_while(b, tok_end, |c| c == b'=');
+					return Some((i, end, 0));
+				}
+			}
+		}
+		i += 1;
+	}
+	None
+}
+
+/// Rule 9: `(?i)\b([a-z][a-z0-9+.-]*://)[^\s/:@]+:[^\s/@]+@`
+fn find_url_credentials(text: &str, from: usize) -> Option<(usize, usize, usize)> {
+	let b = text.as_bytes();
+	let mut search = from;
+	while let Some(rel) = text[search..].find("://") {
+		let sep = search + rel;
+		// Walk backward for the longest valid scheme `[a-z][a-z0-9+.-]*`
+		// starting at a word boundary.
+		let mut s = sep;
+		while s > from
+			&& (b[s - 1].is_ascii_alphanumeric() || matches!(b[s - 1], b'+' | b'.' | b'-'))
+		{
+			s -= 1;
+		}
+		while s < sep && !b[s].is_ascii_alphabetic() {
+			s += 1;
+		}
+		if s < sep && word_boundary_before_unicode(text, s) {
+			let user_start = sep + 3;
+			let mut colon = None;
+			for (off, ch) in text[user_start..].char_indices() {
+				if ch == ':' {
+					if off > 0 {
+						colon = Some(user_start + off);
+					}
+					break;
+				}
+				if ch.is_whitespace() || ch == '/' || ch == '@' {
+					break;
+				}
+			}
+			if let Some(cpos) = colon {
+				let pass_start = cpos + 1;
+				for (off, ch) in text[pass_start..].char_indices() {
+					if ch == '@' {
+						if off > 0 {
+							let end = pass_start + off + 1;
+							let keep = user_start - s;
+							return Some((s, end, keep));
+						}
+						break;
+					}
+					if ch.is_whitespace() || ch == '/' {
+						break;
+					}
+				}
+			}
+		}
+		search = sep + 3;
+	}
+	None
+}
+
+/// Rule 10: `(?i)\b(?:seed|recovery|mnemonic)\s*(?:phrase|words?)?\s*[:=]\s*(?:
+/// [a-z]{3,8}\s+){11,23}[a-z]{3,8}\b`
+fn find_seed_phrase(text: &str, from: usize) -> Option<(usize, usize, usize)> {
+	let b = text.as_bytes();
+	let len = b.len();
+	let mut i = from;
+	while i < len {
+		let head_len = if b[i..].len() >= 4 && b[i..i + 4].eq_ignore_ascii_case(b"seed") {
+			4
+		} else if b[i..].len() >= 8
+			&& (b[i..i + 8].eq_ignore_ascii_case(b"recovery")
+				|| b[i..i + 8].eq_ignore_ascii_case(b"mnemonic"))
+		{
+			8
+		} else {
+			i += 1;
+			continue;
+		};
+		if !word_boundary_before_unicode(text, i) {
+			i += 1;
+			continue;
+		}
+		let mut p = skip_unicode_ws(text, i + head_len);
+		if p + 6 <= len && b[p..p + 6].eq_ignore_ascii_case(b"phrase") {
+			p += 6;
+		} else if p + 5 <= len && b[p..p + 5].eq_ignore_ascii_case(b"words") {
+			p += 5;
+		} else if p + 4 <= len && b[p..p + 4].eq_ignore_ascii_case(b"word") {
+			p += 4;
+		}
+		p = skip_unicode_ws(text, p);
+		if p < len && (b[p] == b':' || b[p] == b'=') {
+			p = skip_unicode_ws(text, p + 1);
+			let mut words = 0usize;
+			let mut last_end = None;
+			let mut cur = p;
+			while words < 24 {
+				let wstart = cur;
+				let wend = take_while(b, wstart, |c| c.is_ascii_alphabetic());
+				let wlen = wend - wstart;
+				if !(3..=8).contains(&wlen) {
+					break;
+				}
+				words += 1;
+				if words >= 12 && word_boundary_after_unicode(text, wend) {
+					last_end = Some(wend);
+				}
+				let next = skip_unicode_ws(text, wend);
+				if next == wend {
+					break;
+				}
+				cur = next;
+			}
+			if let Some(end) = last_end {
+				return Some((i, end, 0));
+			}
+		}
+		i += 1;
+	}
+	None
+}
+
+fn match_assignment_key(b: &[u8], i: usize) -> Option<usize> {
+	const KEYS: &[&[u8]] = &[
+		b"client_secret",
+		b"client-secret",
+		b"clientsecret",
+		b"access_key",
+		b"access-key",
+		b"accesskey",
+		b"password",
+		b"api_key",
+		b"api-key",
+		b"apikey",
+		b"passwd",
+		b"secret",
+		b"token",
+		b"pwd",
+	];
+	let rest = &b[i..];
+	for key in KEYS {
+		if rest.len() >= key.len() && rest[..key.len()].eq_ignore_ascii_case(key) {
+			return Some(key.len());
+		}
+	}
+	None
+}
+
+/// Rule 11: `(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?
+/// key|client[_-]?secret)\b(\s*[:=]\s*)["']?[^\s"']{6,}`
+fn find_assignment_secret(text: &str, from: usize) -> Option<(usize, usize, usize)> {
+	let b = text.as_bytes();
+	let len = b.len();
+	let mut i = from;
+	while i < len {
+		if matches!(
+			b[i],
+			b'p' | b'P' | b's' | b'S' | b't' | b'T' | b'a' | b'A' | b'c' | b'C'
+		) && let Some(klen) = match_assignment_key(b, i)
+			&& word_boundary_before_unicode(text, i)
+			&& word_boundary_after_unicode(text, i + klen)
+		{
+			let sep_pos = skip_unicode_ws(text, i + klen);
+			if sep_pos < len && (b[sep_pos] == b':' || b[sep_pos] == b'=') {
+				let val_start = skip_unicode_ws(text, sep_pos + 1);
+				let mut cur = val_start;
+				if cur < len && (b[cur] == b'"' || b[cur] == b'\'') {
+					cur += 1;
+				}
+				let mut chars = 0usize;
+				let mut end = cur;
+				for (off, ch) in text[cur..].char_indices() {
+					if ch.is_whitespace() || ch == '"' || ch == '\'' {
+						break;
+					}
+					chars += 1;
+					end = cur + off + ch.len_utf8();
+				}
+				if chars >= 6 {
+					let keep = val_start - i;
+					return Some((i, end, keep));
+				}
+			}
+		}
+		i += 1;
+	}
+	None
 }
 
 /// Pure-Rust scanner matching `(?-u)\b(?:\d[ -]?){12,18}\d\b` + Luhn check,
@@ -223,77 +627,6 @@ fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
 	false
 }
 
-#[inline]
-fn rule_may_match(index: usize, flags: u16, text: &str) -> bool {
-	let b = text.as_bytes();
-	match index {
-		0 => {
-			b.len() >= 27
-				&& (flags & (FLAG_DASH | FLAG_CAP_B)) == (FLAG_DASH | FLAG_CAP_B)
-				&& text.contains("-----BEGIN")
-		}
-		1 => {
-			b.len() >= 35
-				&& (flags & (FLAG_CAP_J | FLAG_DOT)) == (FLAG_CAP_J | FLAG_DOT)
-				&& text.contains("eyJ")
-		}
-		2 => {
-			b.len() >= 20
-				&& (flags & FLAG_CAP_A) != 0
-				&& (text.contains("AKIA") || text.contains("ASIA"))
-		}
-		3 => {
-			b.len() >= 34
-				&& (flags & (FLAG_UNDER | FLAG_H)) == (FLAG_UNDER | FLAG_H)
-				&& (text.contains("github_pat_")
-					|| text.contains("ghp_")
-					|| text.contains("gho_")
-					|| text.contains("ghu_")
-					|| text.contains("ghs_")
-					|| text.contains("ghr_"))
-		}
-		4 => {
-			b.len() >= 23
-				&& (flags & (FLAG_DASH | FLAG_K)) == (FLAG_DASH | FLAG_K)
-				&& text.contains("sk-")
-		}
-		5 => {
-			b.len() >= 24
-				&& (flags & FLAG_UNDER) != 0
-				&& (text.contains("_live_") || text.contains("_test_"))
-		}
-		6 => b.len() >= 39 && (flags & FLAG_CAP_A) != 0 && text.contains("AIza"),
-		7 => {
-			b.len() >= 15
-				&& (flags & (FLAG_DASH | FLAG_X)) == (FLAG_DASH | FLAG_X)
-				&& text.contains("xox")
-		}
-		8 => b.len() >= 23 && (flags & FLAG_B_CI) != 0 && contains_ascii_ci(b, b"bearer"),
-		9 => {
-			b.len() >= 8
-				&& (flags & (FLAG_COLON | FLAG_AT)) == (FLAG_COLON | FLAG_AT)
-				&& text.contains("://")
-		}
-		10 => {
-			b.len() >= 50
-				&& (flags & (FLAG_COLON | FLAG_EQ)) != 0
-				&& (contains_ascii_ci(b, b"seed")
-					|| contains_ascii_ci(b, b"recovery")
-					|| contains_ascii_ci(b, b"mnemonic"))
-		}
-		11 => {
-			b.len() >= 10
-				&& (flags & (FLAG_COLON | FLAG_EQ)) != 0
-				&& (contains_ascii_ci(b, b"pass")
-					|| contains_ascii_ci(b, b"pwd")
-					|| contains_ascii_ci(b, b"secret")
-					|| contains_ascii_ci(b, b"token")
-					|| contains_ascii_ci(b, b"key"))
-		}
-		_ => true,
-	}
-}
-
 /// Replace secrets and payment card numbers in `text` with `[redacted:<kind>]`.
 pub fn redact_secrets(text: &str) -> Cow<'_, str> {
 	if text.len() < 8 {
@@ -307,20 +640,109 @@ pub fn redact_secrets(text: &str) -> Cow<'_, str> {
 	}
 	let mut out = Cow::Borrowed(text);
 	let mut matched_any = false;
-	for (index, replacement) in RULE_REPLACEMENTS.iter().enumerate() {
-		if !rule_may_match(index, flags, &out) {
-			continue;
-		}
-		let pattern = rule_regex(index);
-		let replaced = match *replacement {
-			Replacement::Literal(lit) => pattern.replace_all(&out, NoExpand(lit)),
-			Replacement::Expand(exp) => pattern.replace_all(&out, exp),
+
+	macro_rules! run_rule {
+		($cond:expr, $rep:expr, $finder:expr) => {
+			if $cond && let Some(replaced) = apply_scan(&out, $rep, $finder) {
+				out = Cow::Owned(replaced);
+				matched_any = true;
+			}
 		};
-		if let Cow::Owned(owned) = replaced {
-			out = Cow::Owned(owned);
-			matched_any = true;
-		}
 	}
+
+	// Order matters: broad assignment rule runs last so specific kinds win.
+	run_rule!(
+		out.len() >= 27
+			&& (flags & (FLAG_DASH | FLAG_CAP_B)) == (FLAG_DASH | FLAG_CAP_B)
+			&& out.contains("-----BEGIN"),
+		"[redacted:private_key]",
+		find_private_key
+	);
+	run_rule!(
+		out.len() >= 35
+			&& (flags & (FLAG_CAP_J | FLAG_DOT)) == (FLAG_CAP_J | FLAG_DOT)
+			&& out.contains("eyJ"),
+		"[redacted:jwt]",
+		find_jwt
+	);
+	run_rule!(
+		out.len() >= 20
+			&& (flags & FLAG_CAP_A) != 0
+			&& (out.contains("AKIA") || out.contains("ASIA")),
+		"[redacted:aws_key]",
+		find_aws_key
+	);
+	run_rule!(
+		out.len() >= 34
+			&& (flags & (FLAG_UNDER | FLAG_H)) == (FLAG_UNDER | FLAG_H)
+			&& (out.contains("github_pat_")
+				|| out.contains("ghp_")
+				|| out.contains("gho_")
+				|| out.contains("ghu_")
+				|| out.contains("ghs_")
+				|| out.contains("ghr_")),
+		"[redacted:github_token]",
+		find_github_token
+	);
+	run_rule!(
+		out.len() >= 23
+			&& (flags & (FLAG_DASH | FLAG_K)) == (FLAG_DASH | FLAG_K)
+			&& out.contains("sk-"),
+		"[redacted:api_key]",
+		find_sk_api_key
+	);
+	run_rule!(
+		out.len() >= 24
+			&& (flags & FLAG_UNDER) != 0
+			&& (out.contains("_live_") || out.contains("_test_")),
+		"[redacted:api_key]",
+		find_stripe_key
+	);
+	run_rule!(
+		out.len() >= 39 && (flags & FLAG_CAP_A) != 0 && out.contains("AIza"),
+		"[redacted:api_key]",
+		find_google_api_key
+	);
+	run_rule!(
+		out.len() >= 15
+			&& (flags & (FLAG_DASH | FLAG_X)) == (FLAG_DASH | FLAG_X)
+			&& out.contains("xox"),
+		"[redacted:slack_token]",
+		find_slack_token
+	);
+	run_rule!(
+		out.len() >= 23 && (flags & FLAG_B_CI) != 0 && contains_ascii_ci(out.as_bytes(), b"bearer"),
+		"[redacted:bearer]",
+		find_bearer
+	);
+	run_rule!(
+		out.len() >= 8
+			&& (flags & (FLAG_COLON | FLAG_AT)) == (FLAG_COLON | FLAG_AT)
+			&& out.contains("://"),
+		"[redacted:url_credentials]@",
+		find_url_credentials
+	);
+	run_rule!(
+		out.len() >= 50
+			&& (flags & (FLAG_COLON | FLAG_EQ)) != 0
+			&& (contains_ascii_ci(out.as_bytes(), b"seed")
+				|| contains_ascii_ci(out.as_bytes(), b"recovery")
+				|| contains_ascii_ci(out.as_bytes(), b"mnemonic")),
+		"[redacted:seed_phrase]",
+		find_seed_phrase
+	);
+	run_rule!(
+		out.len() >= 10
+			&& (flags & (FLAG_COLON | FLAG_EQ)) != 0
+			&& (contains_ascii_ci(out.as_bytes(), b"pass")
+				|| contains_ascii_ci(out.as_bytes(), b"pwd")
+				|| contains_ascii_ci(out.as_bytes(), b"secret")
+				|| contains_ascii_ci(out.as_bytes(), b"token")
+				|| contains_ascii_ci(out.as_bytes(), b"key")),
+		"[redacted:secret]",
+		find_assignment_secret
+	);
+
 	let check_cards = if matched_any {
 		out.bytes().filter(u8::is_ascii_digit).count() >= 13
 	} else {
@@ -440,20 +862,43 @@ mod tests {
 	fn redacts_common_secret_shapes() {
 		let cases = [
 			(concat!("key AKIA", "IOSFODNN7EXAMPLE here"), "aws_key"),
+			(concat!("key ASIA", "1234567890ABCDEF here"), "aws_key"),
 			(
 				concat!("token gh", "p_abcdefghijklmnopqrstuvwxyz0123456789"),
+				"github_token",
+			),
+			(
+				concat!(
+					"token github_pat_",
+					"0123456789abcdefghijklmnopqrstuvwxyzABCD"
+				),
 				"github_token",
 			),
 			(
 				concat!("export KEY=sk-", "ant-api03-abcdefghijklmnopqrstuvwx"),
 				"api_key",
 			),
-			("Authorization: Bearer abcdefghijklmnop1234", "bearer"),
+			(
+				concat!("key sk-", "proj-abcdefghijklmnopqrstuvwxyz1234"),
+				"api_key",
+			),
+			("Authorization: Bearer abcdefghijklmnop1234==", "bearer"),
 			(concat!("sk_", "live_", "0000000000000000aaaa"), "api_key"),
+			(concat!("rk_", "test_", "0000000000000000bbbb"), "api_key"),
+			(
+				concat!("AIza", "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe"),
+				"api_key",
+			),
+			(concat!("slack xox", "b-1234567890-abcdef"), "slack_token"),
 			(
 				"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.\
 				 dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
 				"jwt",
+			),
+			(
+				"seed phrase: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo \
+				 lima",
+				"seed_phrase",
 			),
 		];
 		for (input, kind) in cases {
@@ -472,6 +917,10 @@ mod tests {
 			"password = [redacted:secret]"
 		);
 		assert_eq!(
+			redact_secrets("api_key: \"supersecretvalue\""),
+			"api_key: [redacted:secret]\""
+		);
+		assert_eq!(
 			redact_secrets("postgres://me:s3cret@db.local/app"),
 			"postgres://[redacted:url_credentials]@db.local/app"
 		);
@@ -482,6 +931,8 @@ mod tests {
 		let pem = "a\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc\ndef\n-----END OPENSSH PRIVATE \
 		           KEY-----\nb";
 		assert_eq!(redact_secrets(pem), "a\n[redacted:private_key]\nb");
+		let unterminated = "a\n-----BEGIN PRIVATE KEY-----\nabc";
+		assert_eq!(redact_secrets(unterminated), "a\n[redacted:private_key]");
 	}
 
 	#[test]
