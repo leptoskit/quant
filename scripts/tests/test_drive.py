@@ -32,7 +32,7 @@ class Fake:
 
     def upload(self, meta, data, progress):
         self.sent.append(data)
-        self.objects["file"] = dict(meta, **PRIVATE, size=str(len(data)), version="1",
+        self.objects[meta["id"]] = dict(meta, **PRIVATE, size=str(len(data)), version="1",
                                     sha256Checksum=drive.hashlib.sha256(data).hexdigest())
         progress(len(data))
 
@@ -138,3 +138,52 @@ class Backup(unittest.TestCase):
                                                 b"123456", progress.append)
         self.assertEqual(progress, [4, 6])
         self.assertEqual(session.request.call_args.kwargs["data"], b"56")
+
+    def test_changed_copy_does_not_block_new_job(self):
+        self.sync()
+        self.api.objects["file"]["name"] = "mine"
+        self.api.allocate.return_value = "new"
+        drive.enqueue(self.state, [dict(ENTRY, id="next")], ["next"])
+        with self.assertRaises(drive.Stop):
+            self.sync(181 * drive.DAY)
+        self.api.trash.assert_not_called()
+        self.assertIn("confirmed", self.state["jobs"]["next"])
+
+    def test_cli_selection_disable_and_reopen(self):
+        import os
+        import tempfile
+
+        def source(cmd, **options):
+            if "--record" in cmd:
+                data = DATA
+            elif "--vault-id" in cmd:
+                data = drive.json.dumps([dict(ENTRY, start="2026-01-01T00:00:00Z")]).encode()
+            else:
+                data = b"test-vault"
+            return Mock(returncode=0, stdout=data)
+
+        def command(*args):
+            with patch.object(drive.sys, "argv", ["-c", "quant", *args]):
+                drive.main()
+
+        self.api.folder = Mock(return_value=self.api.objects["folder"])
+        mask = os.umask(0o077)
+        self.addCleanup(os.umask, mask)
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(Path, "home", return_value=Path(root)), \
+                patch.object(drive.subprocess, "run", side_effect=source), \
+                patch.object(drive.secrets, "token_hex", return_value="marker"), \
+                patch.object(drive, "connect", return_value=self.api), \
+                patch("builtins.input", return_value="ENABLE"):
+            command("enable")
+            command("sync")
+            self.assertEqual(self.api.sent, [])
+            command("add", "record")
+            command("disable")
+            command("enable")
+            command("sync")
+            self.assertEqual(self.api.sent, [])
+            command("add", "record")
+            command("sync")
+            command("sync")
+            self.assertEqual(self.api.sent, [DATA])

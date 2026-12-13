@@ -61,7 +61,8 @@ in 4 MiB chunks. GETs retry at most twice. On interruption run sync again.
 A preallocated Drive ID lets sync recognize a completed upload or restart
 an incomplete transfer from byte zero. Existing objects are never overwritten.
 A missing local original or expired grant can prevent retry. Sync stops at
-the first failure. Review status and resolve it before continuing.
+the first provider failure. Changed retention candidates are skipped so other
+jobs can proceed. Review status and resolve any failures before continuing.
 
 Retention counts 24-hour days from local checksum verification. Keep system
 time accurate. On the next enabled sync at or beyond the boundary Quant

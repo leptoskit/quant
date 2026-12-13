@@ -25,6 +25,10 @@ class Stop(Exception):
     """Safe diagnostic. Never display provider bodies, URLs or credentials."""
 
 
+class Skip(Stop):
+    """A changed file must not block unrelated backups."""
+
+
 def require(condition, reason):
     if not condition:
         raise Stop(reason)
@@ -180,7 +184,10 @@ def sync_one(drive, state, job, read, save, now):
     check_folder(drive, state)
     if confirmed is not None:
         obj = drive.get(job["remote"])
-        require(verified(obj, state, job) == job["version"], "Edited backup. Skipped.")
+        try:
+            require(verified(obj, state, job) == job["version"], "Edited backup. Skipped.")
+        except Stop as error:
+            raise Skip(str(error)) from None
         drive.trash(job["remote"])
         job.update(trashed=True, status="in Drive trash")
         save()
@@ -205,7 +212,7 @@ def sync_one(drive, state, job, read, save, now):
         drive.upload(metadata(state, job), data, progress)
         obj = drive.get(job["remote"])
     version = verified(obj, state, job)
-    job.update(confirmed=int(time.time()), version=version, status="verified")
+    job.update(confirmed=time.time(), version=version, status="verified")
     save()
 
 
@@ -221,7 +228,7 @@ def enqueue(state, entries, ids):
 def sync(state, drive, read, save):
     require(state.get("enabled"), "Backup disabled.")
     check_folder(drive, state)
-    # Stop on the first provider failure, including quota and revocation.
+    skipped = False
     for job in state["jobs"].values():
         try:
             sync_one(drive, state, job, read, save, time.time())
@@ -229,8 +236,13 @@ def sync(state, drive, read, save):
             job["status"] = str(error)
             save()
             print(job["id"], job["status"])
+            if isinstance(error, Skip):
+                skipped = True
+                continue
             raise
         print(job["id"], job["status"])
+    if skipped:
+        raise Stop("Review skipped files in status. No changes made to those files.")
 
 
 def main():
