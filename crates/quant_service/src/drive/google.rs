@@ -366,6 +366,7 @@ mod synthetic {
 		uploads: usize,
 		trash: usize,
 		hide_completion: bool,
+		denied: bool,
 	}
 
 	impl Remote {
@@ -388,11 +389,20 @@ mod synthetic {
 					self.folder.clone()
 				}
 				("GET", "/drive/v3/files/dir") => self.folder.clone(),
+				("GET", "/drive/v3/files/copy") if self.denied => {
+					reply = reply.status(401);
+					Value::Null
+				}
 				("GET", "/drive/v3/files/copy") if !self.complete => {
 					reply = reply.status(404);
 					Value::Null
 				}
-				("GET", "/drive/v3/files/copy") => self.metadata.clone(),
+				("GET", "/drive/v3/files/copy") => {
+					if req.url().query() == Some("alt=media") {
+						return reply.body(self.content.clone()).unwrap().into();
+					}
+					self.metadata.clone()
+				}
 				("POST", "/upload/drive/v3/files") => {
 					self.uploads += 1;
 					self.metadata = serde_json::from_slice(body).unwrap();
@@ -495,6 +505,10 @@ mod synthetic {
 				.is_err()
 		);
 		assert_eq!(remote.lock().unwrap().uploads, 1);
+		let before = std::fs::read(&path).unwrap();
+		assert!(book.recheck(&g, "other-id").await.is_err());
+		book.recheck(&g, "selected-id").await.unwrap();
+		assert_eq!(std::fs::read(&path).unwrap(), before);
 		let f = book.files.get_mut("selected-id").unwrap();
 		let when = f.verified.as_ref().unwrap().0;
 		for (short, days) in [(true, 30), (false, 180)] {
@@ -632,13 +646,32 @@ mod synthetic {
 			..Controller::default()
 		};
 		let expires = Timestamp::now() + jiff::SignedDuration::from_mins(2);
-		for action in [
-			DriveAction::Connect,
-			DriveAction::Backup {
-				id: "selected-id".into(),
-			},
-			DriveAction::Check,
+		let backup = DriveAction::Backup {
+			id: "selected-id".into(),
+		};
+		let recheck = DriveAction::Recheck {
+			id: "selected-id".into(),
+		};
+		let download = fake(&remote);
+		for (action, fault) in [
+			(DriveAction::Connect, None),
+			(backup, None),
+			(DriveAction::Check, None),
+			(recheck.clone(), None),
+			(recheck.clone(), Some("missing")),
+			(recheck.clone(), Some("denied")),
+			(recheck.clone(), Some("trashed")),
+			(recheck.clone(), Some("changed")),
+			(recheck, None),
 		] {
+			if matches!(action, DriveAction::Recheck { .. }) {
+				let mut state = remote.lock().unwrap();
+				state.complete = fault != Some("missing");
+				state.denied = fault == Some("denied");
+				state.metadata["trashed"] = json!(fault == Some("trashed"));
+				let version = if fault == Some("changed") { "2" } else { "1" };
+				state.metadata["version"] = json!(version);
+			}
 			let bytes = serde_json::to_vec(&Command::Drive(action.clone())).unwrap();
 			let job = crate::service::job_for(serde_json::from_slice(&bytes).unwrap()).unwrap();
 			let Job::Drive(request) = job else {
@@ -659,12 +692,32 @@ mod synthetic {
 			.await
 			.unwrap();
 			assert!(view.connected, "{}", view.message);
+			if matches!(action, DriveAction::Backup { .. }) {
+				// Only the test downloads audio. The real check uses metadata.
+				let url = format!("{API}/files/copy?alt=media");
+				let reply = download.send(download.http.get(url)).await.unwrap();
+				let bytes = reply.bytes().await.unwrap();
+				assert_eq!(Sha256::digest(&bytes), Sha256::digest(&wav));
+			}
 			let state = remote.lock().unwrap();
 			if action == DriveAction::Connect {
 				assert!(view.clips.is_empty());
 				assert_eq!(state.uploads, 0);
 			} else {
-				assert_eq!(view.clips["selected-id"], BackupStatus::Verified);
+				let expected = if fault.is_some() {
+					BackupStatus::Unconfirmed
+				} else if matches!(action, DriveAction::Recheck { .. }) {
+					BackupStatus::Confirmed
+				} else {
+					BackupStatus::Verified
+				};
+				assert_eq!(view.clips["selected-id"], expected);
+				if fault == Some("missing") {
+					assert!(view.message.contains("not found or inaccessible"));
+				}
+				if fault == Some("denied") {
+					assert_eq!(view.message, AUTH);
+				}
 				assert_eq!(state.uploads, 1);
 				assert_eq!(state.content, wav);
 				assert_eq!(state.metadata["mimeType"], "audio/wav");

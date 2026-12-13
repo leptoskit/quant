@@ -1200,25 +1200,40 @@ fn moments_view(
 			open,
 			renaming == Some(&moment.id),
 		));
-		if open && live && drive.connected && moment.playable {
+		if open && live && drive.connected {
 			use quant_model::BackupStatus;
 			let status = drive.clips.get(&moment.id);
 			if let Some(status) = status {
 				list = list.child(
 					Text(match status {
 						BackupStatus::Pending => "Verification pending",
-						BackupStatus::Verified => "Verified on Drive",
+						BackupStatus::Verified => "Verified previously",
+						BackupStatus::Confirmed => "Matched at last check",
+						BackupStatus::Unconfirmed => "Could not confirm backup",
 						BackupStatus::Trashed => "Moved to Drive trash",
 					})
 					.class(MUTED),
 				);
 			}
-			if !drive.busy && matches!(status, None | Some(BackupStatus::Pending)) {
+			if drive.busy {
+				continue;
+			}
+			let upload = matches!(status, None | Some(BackupStatus::Pending));
+			if moment.playable && upload {
 				list = list.child(drive_button(
 					state,
 					"Back up original to Drive",
 					&format!("drive-{}", moment.id),
 					quant_model::DriveAction::Backup {
+						id: moment.id.clone(),
+					},
+				));
+			} else if !upload && status != Some(&BackupStatus::Trashed) {
+				list = list.child(drive_button(
+					state,
+					"Check this backup",
+					&format!("drive-recheck-{}", moment.id),
+					quant_model::DriveAction::Recheck {
 						id: moment.id.clone(),
 					},
 				));
@@ -3867,9 +3882,24 @@ mod tests {
 		snap.drive
 			.clips
 			.insert("m1".into(), quant_model::BackupStatus::Verified);
+		state.snapshot.set(snap.clone());
+		tester.pump();
+		tester.get_by_text("Verified previously").unwrap();
+		tester.tap(&Finder::test_id("drive-recheck-m1")).unwrap();
+		snap.drive
+			.clips
+			.insert("m1".into(), quant_model::BackupStatus::Confirmed);
+		state.snapshot.set(snap.clone());
+		tester.pump();
+		tester.get_by_text("Matched at last check").unwrap();
+		tester.tap(&Finder::test_id("drive-recheck-m1")).unwrap();
+		snap.drive
+			.clips
+			.insert("m1".into(), quant_model::BackupStatus::Unconfirmed);
 		state.snapshot.set(snap);
 		tester.pump();
-		tester.get_by_text("Verified on Drive").unwrap();
+		tester.get_by_text("Could not confirm backup").unwrap();
+		assert!(tester.get_by_text("Matched at last check").is_err());
 		assert!(tester.get_by_text("Back up original to Drive").is_err());
 		tester.tap(&Finder::test_id("drive-period")).unwrap();
 		tester.tap(&Finder::test_id("drive-stop")).unwrap();
@@ -3878,6 +3908,8 @@ mod tests {
 			[
 				Command::Drive(DriveAction::Connect),
 				Command::Drive(DriveAction::Backup { id: "m1".into() }),
+				Command::Drive(DriveAction::Recheck { id: "m1".into() }),
+				Command::Drive(DriveAction::Recheck { id: "m1".into() }),
 				Command::Drive(DriveAction::Retention { short: true }),
 				Command::Drive(DriveAction::Disconnect)
 			]

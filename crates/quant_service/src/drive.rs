@@ -36,6 +36,7 @@ const FOLDER: &str = "application/vnd.google-apps.folder";
 
 enum Work {
 	Backup(String, MediaRef),
+	Recheck(String),
 	Check,
 	Retention(bool),
 }
@@ -126,6 +127,7 @@ impl Controller {
 				Work::Backup(id, source.clone())
 			}
 			DriveAction::Check => Work::Check,
+			DriveAction::Recheck { id } => Work::Recheck(id),
 			DriveAction::Retention { short } => Work::Retention(short),
 			DriveAction::Disconnect => return Err("Already disconnected".into()),
 		};
@@ -163,7 +165,13 @@ async fn session(
 		if client.hello().await.map_err(|_| SOURCE)?.vault_id != vault {
 			return Err(SOURCE);
 		}
+		let mut checked = None;
 		let result = match work {
+			Work::Recheck(id) => {
+				let result = book.recheck(&g, &id).await;
+				checked = Some((id, result.is_ok()));
+				result
+			}
 			Work::Backup(id, media) => {
 				shared.update(|s| s.drive.message = "Backing up one original…".into());
 				let (_, bytes) = client.media(&media.hash, None).await.map_err(|_| SOURCE)?;
@@ -180,7 +188,18 @@ async fn session(
 			Work::Check => book.cleanup(&path, &g).await,
 		};
 		let message = result.unwrap_or_else(|error| error);
-		shared.update(|s| s.drive = book.view(message));
+		let mut view = book.view(message);
+		if let Some((id, matched)) = checked
+			&& view.clips.get(&id) == Some(&BackupStatus::Verified)
+		{
+			let status = if matched {
+				BackupStatus::Confirmed
+			} else {
+				BackupStatus::Unconfirmed
+			};
+			view.clips.insert(id, status);
+		}
+		shared.update(|s| s.drive = view);
 		loop {
 			tokio::select! {
 				biased;
@@ -349,9 +368,6 @@ impl Book {
 		match File::open(path) {
 			Ok(f) => {
 				let book: Self = serde_json::from_reader(f).map_err(|_| STORAGE)?;
-				if book.account != g.account {
-					return Err("Reconnect with the original Google account.");
-				}
 				book.check(g).await?;
 				return Ok(book);
 			}
@@ -392,7 +408,26 @@ impl Book {
 	}
 
 	async fn check(&self, g: &Google) -> Result<()> {
+		if self.account != g.account {
+			return Err("Reconnect with the original Google account.");
+		}
 		self.validate_folder(&g.get(&self.folder).await?.ok_or(CHANGED)?)
+	}
+
+	// No history writes, media reads, retention changes or provider mutations.
+	async fn recheck(&self, g: &Google, id: &str) -> Result<&'static str> {
+		let file = self
+			.files
+			.get(id)
+			.filter(|f| f.verified.is_some() && !f.trashed)
+			.ok_or("No verified backup for this clip.")?;
+		self.check(g).await?;
+		let obj = g
+			.get(&file.id)
+			.await?
+			.ok_or("Backup not found or inaccessible. Check Drive and account access.")?;
+		file.verify(self, &obj)?;
+		Ok("Drive metadata and checksum matched at this check.")
 	}
 
 	async fn upload(

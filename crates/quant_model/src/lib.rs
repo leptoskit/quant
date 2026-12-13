@@ -299,8 +299,12 @@ mod desktop {
 	pub enum BackupStatus {
 		/// Reconcile on next check or retry this clip.
 		Pending,
-		/// The remote checksum matched.
+		/// Recorded verification, without a fresh inspection.
 		Verified,
+		/// The latest explicit check matched the original.
+		Confirmed,
+		/// The latest check could not confirm the copy.
+		Unconfirmed,
 		/// Drive acknowledged moving this copy to trash.
 		Trashed,
 	}
@@ -335,6 +339,11 @@ mod desktop {
 		},
 		/// Check expired copies now.
 		Check,
+		/// Inspect one tracked backup without reading or sending audio.
+		Recheck {
+			/// Id from the current Clips list.
+			id: String,
+		},
 		/// Copy this one saved clip.
 		Backup {
 			/// Id from the current Clips list.

@@ -1967,6 +1967,9 @@ mod tests {
 			},
 			DriveAction::Retention { short: true },
 			DriveAction::Check,
+			DriveAction::Recheck {
+				id: "synthetic".into(),
+			},
 			DriveAction::Disconnect,
 		] {
 			let bytes = serde_json::to_vec(&Command::Drive(action.clone())).unwrap();
