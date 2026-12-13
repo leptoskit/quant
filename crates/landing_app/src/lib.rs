@@ -182,6 +182,7 @@ pub fn install_browser_state() {
 	});
 }
 
+/// Hydrates the server-rendered document when its bootstrap script calls it.
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn hydrate() {
