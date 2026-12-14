@@ -28,43 +28,43 @@ quant_service = { path = "crates/quant_service" }
 # LeptosKit publishes every crate in lockstep, so one exact version pins the
 # whole SDK. scripts/update-leptoskit.py moves it; every `leptoskit*` entry
 # below follows the same version.
-leptoskit = { version = "=0.5.0", default-features = false }
-leptoskit_bridge = { version = "=0.5.0", default-features = false }
-leptoskit_bridge_ffi = { version = "=0.5.0", default-features = false }
-leptoskit_build = { version = "=0.5.0", default-features = false }
-leptoskit_native = { version = "=0.5.0", default-features = false }
-leptoskit_plugin_app_usage = { version = "=0.5.0" }
-leptoskit_plugin_autostart = { version = "=0.5.0" }
-leptoskit_plugin_background = { version = "=0.5.0" }
-leptoskit_plugin_battery = { version = "=0.5.0" }
-leptoskit_plugin_ble = { version = "=0.5.0" }
-leptoskit_plugin_device_keys = { version = "=0.5.0" }
-leptoskit_plugin_health = { version = "=0.5.0" }
-leptoskit_plugin_location = { version = "=0.5.0" }
-leptoskit_plugin_menu = { version = "=0.5.0" }
-leptoskit_plugin_notifications = { version = "=0.5.0", default-features = false }
-leptoskit_plugin_pedometer = { version = "=0.5.0" }
-leptoskit_plugin_secure_store = { version = "=0.5.0" }
-leptoskit_plugin_sensors = { version = "=0.5.0" }
-leptoskit_plugin_thermal = { version = "=0.5.0" }
-leptoskit_plugin_tray = { version = "=0.5.0" }
-leptoskit_plugin_watch_sync = { version = "=0.5.0" }
-leptoskit_plugin_wearable = { version = "=0.5.0" }
-leptoskit_sensor = { version = "=0.5.0" }
-leptoskit_skribble = { version = "=0.5.0" }
-leptoskit_testing = { version = "=0.5.0" }
-leptoskit_wasm = { version = "=0.5.0", default-features = false }
-leptoskit_watch = { version = "=0.5.0" }
+leptoskit = { version = "=0.5.1", default-features = false }
+leptoskit_bridge = { version = "=0.5.1", default-features = false }
+leptoskit_bridge_ffi = { version = "=0.5.1", default-features = false }
+leptoskit_build = { version = "=0.5.1", default-features = false }
+leptoskit_native = { version = "=0.5.1", default-features = false }
+leptoskit_plugin_app_usage = { version = "=0.5.1" }
+leptoskit_plugin_autostart = { version = "=0.5.1" }
+leptoskit_plugin_background = { version = "=0.5.1" }
+leptoskit_plugin_battery = { version = "=0.5.1" }
+leptoskit_plugin_ble = { version = "=0.5.1" }
+leptoskit_plugin_device_keys = { version = "=0.5.1" }
+leptoskit_plugin_health = { version = "=0.5.1" }
+leptoskit_plugin_location = { version = "=0.5.1" }
+leptoskit_plugin_menu = { version = "=0.5.1" }
+leptoskit_plugin_notifications = { version = "=0.5.1", default-features = false }
+leptoskit_plugin_pedometer = { version = "=0.5.1" }
+leptoskit_plugin_secure_store = { version = "=0.5.1" }
+leptoskit_plugin_sensors = { version = "=0.5.1" }
+leptoskit_plugin_thermal = { version = "=0.5.1" }
+leptoskit_plugin_tray = { version = "=0.5.1" }
+leptoskit_plugin_watch_sync = { version = "=0.5.1" }
+leptoskit_plugin_wearable = { version = "=0.5.1" }
+leptoskit_sensor = { version = "=0.5.1" }
+leptoskit_skribble = { version = "=0.5.1" }
+leptoskit_testing = { version = "=0.5.1" }
+leptoskit_wasm = { version = "=0.5.1", default-features = false }
+leptoskit_watch = { version = "=0.5.1" }
 dispatch2 = "0.3"
 png = "0.18"
 relay_db = { path = "crates/relay_db" }
-leptoskit_axum = { version = "=0.5.0" }
-leptoskit_db = { version = "=0.5.0" }
+leptoskit_axum = { version = "=0.5.1" }
+leptoskit_db = { version = "=0.5.1" }
 landing_shared = { path = "crates/landing_shared" }
-leptoskit_router = { version = "=0.5.0", default-features = false }
+leptoskit_router = { version = "=0.5.1", default-features = false }
 # `#[server]` expands to absolute `::leptoskit_rpc` paths, so the backend
 # names it directly instead of relying on `leptoskit`'s re-export.
-leptoskit_rpc = { version = "=0.5.0", default-features = false }
+leptoskit_rpc = { version = "=0.5.1", default-features = false }
 quant_core = { path = "crates/quant_core" }
 quant_access = { path = "crates/quant_access" }
 quant_store = { path = "crates/quant_store" }

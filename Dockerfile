@@ -25,7 +25,7 @@ ARG RUST_IMAGE_DIGEST=sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7a
 ARG DEBIAN_IMAGE_DIGEST=sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 # The CLI and the SDK crates are the same published release. Updated by
 # scripts/update-leptoskit.py.
-ARG LEPTOSKIT_VERSION=0.5.0
+ARG LEPTOSKIT_VERSION=0.5.1
 
 FROM rust:${RUST_VERSION}-bookworm@${RUST_IMAGE_DIGEST} AS build
 ARG LEPTOSKIT_VERSION
