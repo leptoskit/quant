@@ -32,6 +32,10 @@ update = load("update_leptoskit", "update-leptoskit.py")
 sync = load("sync_leptoskit", "sync-leptoskit.py")
 
 CRATES = ("leptoskit", "leptoskit_native", "leptoskit_cli")
+# The tests below that drive the real `sync-leptoskit.py check` read this
+# checkout's manifest, so they read its pin too instead of naming a release a
+# bump would leave behind.
+REPO_PIN = leptoskit_sdk.pinned_version((SCRIPTS.parent / "Cargo.toml").read_text())
 MANIFEST = """[workspace]
 members = []
 
@@ -410,6 +414,12 @@ class SyncGuards(unittest.TestCase):
         self.assertEqual(decision.expected_sha, "a" * 40)
 
 
+def newer_patch(version: str) -> str:
+    """The patch release after `version`, which a fixture index may publish."""
+    major, minor, patch = leptoskit_sdk.parse_version(version)
+    return f"{major}.{minor}.{patch + 1}"
+
+
 class RepoIndex:
     """A fixture index covering every crate the real workspace declares."""
 
@@ -451,16 +461,17 @@ class SyncCommand(unittest.TestCase):
         )
 
     def test_a_complete_release_is_reported(self):
-        result = self.run_check(RepoIndex("0.5.0", "0.5.1"), {"open_pr": None, "head_sha": None})
+        target = newer_patch(REPO_PIN)
+        result = self.run_check(RepoIndex(REPO_PIN, target), {"open_pr": None, "head_sha": None})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('"needs_update": "true"', result.stdout)
-        self.assertIn('"target_version": "0.5.1"', result.stdout)
+        self.assertIn(f'"target_version": "{target}"', result.stdout)
 
     def test_an_unpublished_release_is_quiet(self):
         result = self.run_check(RepoIndex("0.4.0"), {"open_pr": None, "head_sha": None})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('"needs_update": "false"', result.stdout)
-        self.assertIn('"current_version": "0.5.0"', result.stdout)
+        self.assertIn(f'"current_version": "{REPO_PIN}"', result.stdout)
 
     def test_a_human_owned_branch_is_reported_as_blocked(self):
         branch = {
