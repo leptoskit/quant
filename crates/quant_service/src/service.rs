@@ -198,6 +198,7 @@ pub(crate) fn job_for(command: Command) -> Option<Job> {
 		Command::History(query) => Job::History(query),
 		Command::Forget { ids } => Job::Forget(ids),
 		Command::ForgetSpan(span) => Job::ForgetSpan(span),
+		Command::Drive(action) => Job::Drive(action),
 		Command::CaptureSettings => Job::CaptureSettings,
 		Command::ChangeCapture(change) => Job::ChangeCapture(change),
 	})

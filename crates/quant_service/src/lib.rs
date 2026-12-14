@@ -23,6 +23,7 @@ mod daemon;
 	)
 )]
 mod desktop;
+mod drive;
 mod history;
 mod playback;
 #[cfg_attr(

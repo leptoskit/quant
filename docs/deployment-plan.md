@@ -983,3 +983,8 @@ the release:
   network.
 
 Until they pass, keep the Fly relay as the fallback described in section 7.
+
+## Optional desktop Drive backup
+
+Before shipping the desktop app, verify the [Drive setup and synthetic checks](drive.md).
+Keep OAuth client files out of packages. No server configuration is required.

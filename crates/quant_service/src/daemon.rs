@@ -146,6 +146,8 @@ impl Config {
 /// Work for the daemon.
 #[derive(Debug)]
 pub enum Job {
+	/// Never defer a backup across unlocks.
+	Drive(quant_model::DriveAction),
 	/// Look again; with `moments`, list saved moments too (an audited read).
 	Refresh {
 		/// Whether to list saved moments.
@@ -470,6 +472,7 @@ enum Done {
 }
 
 struct Worker {
+	drive: crate::drive::Controller,
 	config: Config,
 	shared: Arc<Shared>,
 	client: Option<Client>,
@@ -492,6 +495,7 @@ impl Worker {
 	fn new(config: Config, shared: Arc<Shared>) -> Self {
 		let touch_id = read_touch_id(&config.touch_id);
 		Self {
+			drive: crate::drive::Controller::default(),
 			config,
 			shared,
 			client: None,
@@ -570,9 +574,29 @@ impl Worker {
 	/// what went wrong.
 	async fn run(&mut self, job: Job) -> Result<Done, String> {
 		match job {
+			Job::Drive(action) => {
+				if !self.unlocked() {
+					return Err("Unlock before using Drive".into());
+				}
+				if action == quant_model::DriveAction::Disconnect {
+					self.drive.stop(&self.shared).await;
+				} else {
+					let client = self.ready_client()?;
+					self.drive.request(
+						action,
+						client,
+						&self.config.identity,
+						&self.media,
+						&self.shared,
+						self.owner.as_ref().ok_or("Unlock first")?.expires_at,
+					)?;
+				}
+				Ok(Done::Quiet)
+			}
 			Job::Refresh { .. } => Ok(Done::Quiet),
 			Job::Unlock(passphrase) => self.unlock(&passphrase).await.map(Done::Say),
 			Job::Lock => {
+				self.drive.stop(&self.shared).await;
 				self.deferred = None;
 				self.unlock_reason = None;
 				self.owner_data = None;
@@ -1129,6 +1153,9 @@ impl Worker {
 			.is_some_and(|(_, at)| Timestamp::now().duration_since(*at) > NOTICE_FOR)
 		{
 			self.notice = None;
+		}
+		if !self.unlocked() || self.link != Link::Ready {
+			self.drive.stop(&self.shared).await;
 		}
 		self.publish();
 	}
@@ -1916,6 +1943,43 @@ mod tests {
 	use leptoskit_native::vector::PathData;
 
 	use super::*;
+
+	#[tokio::test]
+	async fn drive_commands_cross_the_bridge_but_never_queue_across_unlock() {
+		use quant_model::Command;
+		use quant_model::DriveAction;
+		let dir = tempfile::tempdir().unwrap();
+		let mut worker = Worker::new(
+			Config {
+				endpoint: Endpoint::Unix(dir.path().join("unused.sock")),
+				vault: None,
+				identity: dir.path().join("identity.json"),
+				touch_id: dir.path().join("touch-id.json"),
+				cache: dir.path().join("cache"),
+				tz: TimeZone::UTC,
+			},
+			Arc::new(Shared::default()),
+		);
+		for action in [
+			DriveAction::Connect,
+			DriveAction::Backup {
+				id: "synthetic".into(),
+			},
+			DriveAction::Retention { short: true },
+			DriveAction::Check,
+			DriveAction::Recheck {
+				id: "synthetic".into(),
+			},
+			DriveAction::Disconnect,
+		] {
+			let bytes = serde_json::to_vec(&Command::Drive(action.clone())).unwrap();
+			let job = crate::service::job_for(serde_json::from_slice(&bytes).unwrap()).unwrap();
+			assert!(matches!(&job, Job::Drive(a) if *a==action));
+			assert!(job.needs_owner().is_none(), "must not defer");
+			assert!(matches!(worker.run(job).await,Err(reason) if reason.contains("Unlock")));
+			assert!(worker.deferred.is_none());
+		}
+	}
 
 	fn hello(tls_address: Option<&str>) -> Hello {
 		Hello {

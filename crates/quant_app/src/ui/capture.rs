@@ -189,7 +189,7 @@ fn top(state: &State, paused: bool, busy: bool, problem: Option<&str>) -> Elemen
 		.class("gap-5")
 		.child(kit::page(
 			"Capture",
-			"What Quant records on this computer. It all stays here, encrypted.",
+			"What Quant records on this computer. Quant encrypts your local vault.",
 			busy.then(|| kit::badge(Tone::Plain, "Saving…")),
 		))
 		.children(paused.then(|| View().class(CARD).child(pause_row(state, true, "capture-"))))
