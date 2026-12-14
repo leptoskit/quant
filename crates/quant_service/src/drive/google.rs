@@ -1,5 +1,6 @@
 //! Installed-app OAuth and Drive v3. Never surface request URLs or provider
 //! bodies.
+use std::path::Path;
 use std::time::Duration;
 
 use base64::Engine;
@@ -42,22 +43,39 @@ fn callback(line: &str, state: &str) -> Result<String> {
 			.0
 	))
 	.map_err(|_| AUTH)?;
-	if url.path() != "/" || !url.query_pairs().any(|(k, v)| k == "state" && v == state) {
+	let mut states = url.query_pairs().filter(|(k, _)| k == "state");
+	let mut codes = url.query_pairs().filter(|(k, _)| k == "code");
+	if url.path() != "/"
+		|| url.query_pairs().any(|(k, _)| k == "error")
+		|| states.next().is_none_or(|(_, v)| v != state)
+		|| states.next().is_some()
+	{
 		return Err(AUTH);
 	}
-	url.query_pairs()
-		.find(|(k, v)| k == "code" && !v.is_empty())
-		.map(|(_, v)| v.into_owned())
-		.ok_or(AUTH)
+	let (_, code) = codes.next().ok_or(AUTH)?;
+	if code.is_empty() || codes.next().is_some() {
+		return Err(AUTH);
+	}
+	Ok(code.into_owned())
 }
 
-async fn authorize(http: &Client) -> Result<String> {
-	let path = std::env::var_os("QUANT_DRIVE_CLIENT").ok_or(SETUP)?;
+async fn exchange_request(
+	http: &Client,
+	path: Option<&Path>,
+	open: impl FnOnce(&str),
+) -> Result<RequestBuilder> {
+	let path = path.ok_or(SETUP)?;
 	let config: Value =
 		serde_json::from_slice(&std::fs::read(path).map_err(|_| SETUP)?).map_err(|_| SETUP)?;
 	let client = &config["installed"];
-	let id = client["client_id"].as_str().ok_or(SETUP)?;
-	let secret = client["client_secret"].as_str().ok_or(SETUP)?;
+	let field = |key: &str| {
+		client[key]
+			.as_str()
+			.filter(|s| !s.trim().is_empty())
+			.ok_or(SETUP)
+	};
+	let id = field("client_id")?;
+	let secret = field("client_secret")?;
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
 		.await
 		.map_err(|_| AUTH)?;
@@ -80,7 +98,7 @@ async fn authorize(http: &Client) -> Result<String> {
 		],
 	)
 	.map_err(|_| AUTH)?;
-	crate::desktop::open_url(url.as_str());
+	open(url.as_str());
 	let (socket, _) = listener.accept().await.map_err(|_| AUTH)?;
 	let mut request = Vec::new();
 	let mut input = tokio::io::BufReader::new(socket.take(8192));
@@ -94,24 +112,38 @@ async fn authorize(http: &Client) -> Result<String> {
 		.into_inner()
 		.write_all(confirmation)
 		.await;
-	let response = http
-		.post("https://oauth2.googleapis.com/token")
-		.form(&[
-			("client_id", id),
-			("client_secret", secret),
-			("redirect_uri", &redirect),
-			("code", &code),
-			("grant_type", "authorization_code"),
-			("code_verifier", &verifier),
-		])
-		.send()
-		.await
-		.map_err(|_| AUTH)?;
-	let data = response.json::<Value>().await.map_err(|_| AUTH)?;
+	let endpoint = http.post("https://oauth2.googleapis.com/token");
+	Ok(endpoint.form(&[
+		("client_id", id),
+		("client_secret", secret),
+		("redirect_uri", &redirect),
+		("code", &code),
+		("grant_type", "authorization_code"),
+		("code_verifier", &verifier),
+	]))
+}
+
+fn access_token(data: &Value) -> Result<String> {
 	if data["scope"] != SCOPE {
 		return Err(AUTH);
 	}
-	Ok(data["access_token"].as_str().ok_or(AUTH)?.to_owned())
+	data["access_token"]
+		.as_str()
+		.filter(|s| !s.trim().is_empty())
+		.map(str::to_owned)
+		.ok_or(AUTH)
+}
+
+async fn authorize(http: &Client) -> Result<String> {
+	let path = std::env::var_os("QUANT_DRIVE_CLIENT");
+	let config = path.as_deref().map(Path::new);
+	let request = exchange_request(http, config, crate::desktop::open_url).await?;
+	let response = request.send().await.map_err(|_| AUTH)?;
+	if !response.status().is_success() {
+		return Err(AUTH);
+	}
+	let data = response.json::<Value>().await.map_err(|_| AUTH)?;
+	access_token(&data)
 }
 
 pub(super) struct Google {
@@ -332,6 +364,96 @@ fn acknowledged(range: Option<&str>, end: usize) -> Result<usize> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[tokio::test]
+	async fn first_run_requires_desktop_configuration_before_opening_browser() {
+		let http = Client::new();
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("client.json");
+		let config = json!({"installed":{"client_id":"","client_secret":"fixture"}});
+		std::fs::write(&path, config.to_string()).unwrap();
+		for source in [None, Some(path.as_path())] {
+			let result = exchange_request(&http, source, |_| panic!("browser")).await;
+			assert!(matches!(result, Err(SETUP)));
+		}
+	}
+
+	#[tokio::test]
+	async fn first_run_loopback_binds_consent_to_the_pkce_exchange() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("client.json");
+		let config = json!({"installed":{"client_id":"test-app","client_secret":"fixture"}});
+		std::fs::write(&path, config.to_string()).unwrap();
+		let http = Client::new();
+		let (tx, rx) = tokio::sync::oneshot::channel();
+		let request = exchange_request(&http, Some(&path), |url| {
+			tx.send(Url::parse(url).unwrap()).unwrap();
+		});
+		let browser = async {
+			let url = rx.await.unwrap();
+			assert_eq!(url.scheme(), "https");
+			assert_eq!(url.host_str(), Some("accounts.google.com"));
+			assert_eq!(url.path(), "/o/oauth2/v2/auth");
+			let fields: std::collections::HashMap<_, _> = url.query_pairs().collect();
+			assert_eq!(fields["client_id"], "test-app");
+			assert_eq!(fields["scope"], SCOPE);
+			assert_eq!(fields["access_type"], "online");
+			assert_eq!(fields["code_challenge_method"], "S256");
+			assert!(!fields.contains_key("client_secret"));
+			assert!(!fields.contains_key("code_verifier"));
+			let redirect = Url::parse(&fields["redirect_uri"]).unwrap();
+			assert_eq!(redirect.scheme(), "http");
+			assert_eq!(redirect.host_str(), Some("127.0.0.1"));
+			let address = ("127.0.0.1", redirect.port().unwrap());
+			let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
+			let state = &fields["state"];
+			assert!(!state.is_empty());
+			let line = format!("GET /?state={state}&code=a%2Bb HTTP/1.1\r\n\r\n");
+			socket.write_all(line.as_bytes()).await.unwrap();
+			let mut response = String::new();
+			socket.read_to_string(&mut response).await.unwrap();
+			assert!(response.starts_with("HTTP/1.1 200 OK"));
+			assert!(!response.contains(state.as_ref()));
+			(redirect, fields["code_challenge"].to_string())
+		};
+		// Build and inspect the token request without ever sending it.
+		let run = async { tokio::join!(request, browser) };
+		let limit = Duration::from_secs(10);
+		let (exchange, (redirect, challenge)) = tokio::time::timeout(limit, run).await.unwrap();
+		let req = exchange.unwrap().build().unwrap();
+		assert_eq!(req.url().as_str(), "https://oauth2.googleapis.com/token");
+		assert_eq!(req.method().as_str(), "POST");
+		let body = req.body().unwrap().as_bytes().unwrap();
+		let mut form = req.url().clone();
+		form.set_query(Some(std::str::from_utf8(body).unwrap()));
+		let fields: std::collections::HashMap<_, _> = form.query_pairs().collect();
+		assert_eq!(fields["code"], "a+b");
+		assert_eq!(fields["redirect_uri"], redirect.as_str());
+		assert_eq!(fields["client_id"], "test-app");
+		assert_eq!(fields["client_secret"], "fixture");
+		let digest = Sha256::digest(fields["code_verifier"].as_bytes());
+		assert_eq!(URL_SAFE_NO_PAD.encode(digest), challenge);
+	}
+
+	#[test]
+	fn reject_denied_or_ambiguous_callbacks_and_unexpected_scope() {
+		for query in [
+			"state=s&error=access_denied",
+			"state=s&error=access_denied&code=x",
+			"state=s&state=other&code=x",
+			"state=s&code=x&code=y",
+		] {
+			assert_eq!(callback(&format!("GET /?{query} HTTP/1.1"), "s"), Err(AUTH));
+		}
+		let mut reply = json!({"scope":SCOPE,"access_token":"fixture"});
+		assert_eq!(access_token(&reply).unwrap(), "fixture");
+		reply["scope"] = json!(format!("{SCOPE} extra"));
+		assert_eq!(access_token(&reply), Err(AUTH));
+		reply["scope"] = json!(SCOPE);
+		reply["access_token"] = json!("");
+		assert_eq!(access_token(&reply), Err(AUTH));
+	}
+
 	#[test]
 	fn validates_callback_and_resume_offsets() {
 		assert_eq!(
