@@ -1,0 +1,178 @@
+name: production
+
+# Manual, main-only production deployments to LeptosKit Cloud. Dispatch one
+# destination at a time:
+#   - website: project quant, landing target. The isolated export copies
+#     deploy/landing/Dockerfile to its root Dockerfile and removes the root
+#     [db] table, so it has no services, database or runtime secret access.
+#   - relay: project quant-relay. The isolated export keeps the root relay
+#     Dockerfile byte-for-byte equal to deploy/relay/Dockerfile and retains the
+#     root SQLite configuration and one always-on production replica.
+#
+# production-website and production-relay are separate GitHub environments,
+# each restricted to main with its own project-scoped LEPTOSKIT_CLOUD_TOKEN.
+# Tokens are injected only into the final deploy step, after the shared CLI
+# install and isolated packaging finish without secrets. No credential-sync
+# environment, runtime secret or invite credential is read by this workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Production destination to deploy
+        required: true
+        type: choice
+        options:
+          - website
+          - relay
+
+run-name: "production ${{ inputs.target }}"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  ref-guard:
+    name: require main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - name: refuse anything but main
+        if: github.ref != 'refs/heads/main'
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          echo "::error::production deployments run only from refs/heads/main; this run is ${REF}"
+          exit 1
+
+  website:
+    name: deploy website
+    needs: ref-guard
+    if: github.ref == 'refs/heads/main' && inputs.target == 'website'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: production-website
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install the pinned LeptosKit CLI
+        run: |
+          set -euo pipefail
+          bin_dir="${RUNNER_TEMP}/leptoskit-cli-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          scripts/install-leptoskit-cli.sh "$bin_dir"
+          printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
+
+      - name: Package isolated website export
+        id: package
+        run: |
+          set -euo pipefail
+          export_dir="${RUNNER_TEMP}/quant-cloud-website-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          scripts/package-cloud-release.sh website "$GITHUB_SHA" "$export_dir"
+          printf 'directory=%s\n' "$export_dir" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy website to LeptosKit Cloud
+        env:
+          LEPTOSKIT_CLOUD_TOKEN: ${{ secrets.LEPTOSKIT_CLOUD_TOKEN }}
+          RELEASE_DIR: ${{ steps.package.outputs.directory }}
+        run: |
+          set -euo pipefail
+          if ! deployments="$(lk cloud deployments --project quant --environment production --url https://cloud.leptoskit.dev --json --limit 100 2>/dev/null)"; then
+            echo "::error::could not list Cloud deployments for website" >&2
+            exit 1
+          fi
+          if ! jq -e -s '
+            def terminal:
+              if type != "object" then false
+              elif (.state | type) != "object" then false
+              elif (.state.state | type) != "string" then false
+              else
+                .state.state == "live" or
+                .state.state == "superseded" or
+                .state.state == "failed" or
+                .state.state == "cancelled"
+              end;
+            if length != 1 then false
+            elif (.[0] | type) != "array" then false
+            else .[0] | map(terminal) | all
+            end
+          ' >/dev/null 2>&1 <<<"$deployments"; then
+            echo "::error::refusing website deploy: Cloud deployment listing failed terminal-state validation" >&2
+            exit 1
+          fi
+          cd "$RELEASE_DIR"
+          lk cloud deploy --project quant --app-target landing --environment production --url https://cloud.leptoskit.dev
+
+  relay:
+    name: deploy relay
+    needs: ref-guard
+    if: github.ref == 'refs/heads/main' && inputs.target == 'relay'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: production-relay
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install the pinned LeptosKit CLI
+        run: |
+          set -euo pipefail
+          bin_dir="${RUNNER_TEMP}/leptoskit-cli-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          scripts/install-leptoskit-cli.sh "$bin_dir"
+          printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
+
+      - name: Package isolated relay export
+        id: package
+        run: |
+          set -euo pipefail
+          export_dir="${RUNNER_TEMP}/quant-cloud-relay-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          scripts/package-cloud-release.sh relay "$GITHUB_SHA" "$export_dir"
+          printf 'directory=%s\n' "$export_dir" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy relay to LeptosKit Cloud
+        env:
+          LEPTOSKIT_CLOUD_TOKEN: ${{ secrets.LEPTOSKIT_CLOUD_TOKEN }}
+          RELEASE_DIR: ${{ steps.package.outputs.directory }}
+        run: |
+          set -euo pipefail
+          if ! deployments="$(lk cloud deployments --project quant-relay --environment production --url https://cloud.leptoskit.dev --json --limit 100 2>/dev/null)"; then
+            echo "::error::could not list Cloud deployments for relay" >&2
+            exit 1
+          fi
+          if ! jq -e -s '
+            def terminal:
+              if type != "object" then false
+              elif (.state | type) != "object" then false
+              elif (.state.state | type) != "string" then false
+              else
+                .state.state == "live" or
+                .state.state == "superseded" or
+                .state.state == "failed" or
+                .state.state == "cancelled"
+              end;
+            if length != 1 then false
+            elif (.[0] | type) != "array" then false
+            else .[0] | map(terminal) | all
+            end
+          ' >/dev/null 2>&1 <<<"$deployments"; then
+            echo "::error::refusing relay deploy: Cloud deployment listing failed terminal-state validation" >&2
+            exit 1
+          fi
+          cd "$RELEASE_DIR"
+          lk cloud deploy --project quant-relay --environment production --url https://cloud.leptoskit.dev

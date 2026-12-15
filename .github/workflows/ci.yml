@@ -51,6 +51,9 @@ jobs:
         run: python3 scripts/check-project.py
       - name: Test the SDK release scripts
         run: python3 -m unittest discover -s scripts/tests
+      - name: Test production deployment tooling
+        if: matrix.os == 'ubuntu-latest'
+        run: bash scripts/tests/test-production-deployment.sh
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy

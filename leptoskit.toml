@@ -29,12 +29,14 @@ image_size = 200
 background = "#0E0C24"
 icon_background = "#0E0C24"
 
-# LeptosKit Cloud reads this file without a target and builds only the root
-# Dockerfile, so the one app Quant ships there is the relay: the root
-# Dockerfile is a copy of deploy/relay/Dockerfile, and these two tables are
-# the relay's. Every named target below sets its own database, so this
-# `[db]` reaches only `lk cloud`: it gives the relay its SQLite volume at
-# /data. See docs/deployment-plan.md, section 12.
+# LeptosKit Cloud selects a target with `--app-target` and uses the export's
+# root Dockerfile unless `[cloud].dockerfile` or an app directory selects
+# another path. The repository root Dockerfile is a copy of
+# deploy/relay/Dockerfile, and these two tables describe the relay: the
+# top-level `[db]` gives the relay its SQLite volume at /data, while every
+# named target below sets its own database. The production workflow packages
+# the landing Dockerfile at the export root for the website project. See
+# docs/deployment-plan.md, section 12.
 [db]
 dialect = "sqlite"
 crate = "relay_db"
