@@ -139,6 +139,13 @@ fn privacy_link(navigation: &Navigation) -> Element {
 		.child(Text("Privacy"))
 }
 
+/// The link to the support page, which stays in the app.
+fn support_link(navigation: &Navigation) -> Element {
+	navigation
+		.link(Route::Support, "Support")
+		.child(Text("Support"))
+}
+
 /// A link to the repository.
 fn source_link(label: &str) -> Element {
 	Pressable(label)
@@ -168,6 +175,7 @@ pub fn Footer(navigation: &Navigation) -> Element {
 					.role(Role::Navigation)
 					.aria_label("Footer")
 					.child(privacy_link(navigation))
+					.child(support_link(navigation))
 					.child(source_link("GitHub"))
 					.child(section_link("How it works", "/#how-it-works")),
 			)

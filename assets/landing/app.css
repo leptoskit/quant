@@ -1396,21 +1396,24 @@ li[id^="faq-"] {
 	}
 }
 
-/* ---------- /privacy and the lost page ---------- */
+/* ---------- /privacy, /support and the lost page ---------- */
 
 #privacy,
+#support,
 #lost {
 	width: 100%;
 	max-width: var(--max);
 	margin: 0 auto;
 	padding: clamp(40px, 7vw, 96px) var(--gutter) 0;
 }
-#privacy-head {
+#privacy-head,
+#support-head {
 	gap: 22px;
 	max-width: 46rem;
 	margin-bottom: clamp(36px, 5vw, 64px);
 }
 #privacy-note,
+#support-note,
 #lost-note {
 	display: block;
 	color: var(--violet);
@@ -1420,6 +1423,7 @@ li[id^="faq-"] {
 	transform-origin: left center;
 }
 #privacy-title,
+#support-title,
 #lost-title {
 	display: block;
 	font-family: var(--serif);
@@ -1429,38 +1433,47 @@ li[id^="faq-"] {
 	letter-spacing: -0.03em;
 	text-wrap: balance;
 }
-#privacy-title > span {
+#privacy-title > span,
+#support-title > span {
 	display: inline;
 }
-#privacy-title > div {
+#privacy-title > div,
+#support-title > div {
 	display: inline-block;
 	padding: 0 0.1em;
 	margin: 0 -0.04em;
 	white-space: nowrap;
 	color: var(--on-hi);
 }
-#privacy-title > div > span:not(:last-child) {
+#privacy-title > div > span:not(:last-child),
+#support-title > div > span:not(:last-child) {
 	animation: ink-in 0.95s cubic-bezier(0.5, 0, 0.2, 1) 0.4s both;
 }
-#privacy-title > div > span:last-child {
+#privacy-title > div > span:last-child,
+#support-title > div > span:last-child {
 	display: inline;
 	color: var(--on-hi);
 }
-#privacy-lede {
+#privacy-lede,
+#support-lede {
 	font-size: 20px;
 }
-#privacy-topics {
+#privacy-topics,
+#support-topics {
 	max-width: 46rem;
 	gap: clamp(28px, 4vw, 44px);
 }
-section[id^="topic-"] {
+section[id^="topic-"],
+section[id^="support-topic-"] {
 	gap: 14px;
 }
-section[id^="topic-"] > div:first-child {
+section[id^="topic-"] > div:first-child,
+section[id^="support-topic-"] > div:first-child {
 	height: 12px;
 	margin-bottom: 8px;
 }
-section[id^="topic-"] h2 {
+section[id^="topic-"] h2,
+section[id^="support-topic-"] h2 {
 	display: block;
 	font-family: var(--serif);
 	font-weight: 600;
@@ -1468,10 +1481,12 @@ section[id^="topic-"] h2 {
 	line-height: 1.15;
 	letter-spacing: -0.02em;
 }
-[id^="topic-"][id$="-body"] {
+[id^="topic-"][id$="-body"],
+[id^="support-topic-"][id$="-body"] {
 	gap: 14px;
 }
-#privacy-foot {
+#privacy-foot,
+#support-foot {
 	flex-direction: row;
 	flex-wrap: wrap;
 	gap: 8px 28px;
@@ -1479,6 +1494,10 @@ section[id^="topic-"] h2 {
 }
 #privacy-source,
 #privacy-home,
+#support-issues,
+#support-phone,
+#support-privacy,
+#support-home,
 #lost-home {
 	display: flex;
 	align-items: center;

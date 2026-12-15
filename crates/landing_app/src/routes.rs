@@ -10,8 +10,11 @@ pub mod layout;
 pub mod not_found;
 #[path = "routes/privacy.rs"]
 pub mod privacy;
+#[path = "routes/support.rs"]
+pub mod support;
 pub use index::Home;
 pub use privacy::Privacy;
+pub use support::Support;
 /// Every route in the app, one variant per route file. Parse a URL with
 /// `Route::parse`, and write one with `href`, through
 /// `leptoskit_router::Routable`.
@@ -21,6 +24,8 @@ pub enum Route {
 	Home,
 	/// `/privacy`
 	Privacy,
+	/// `/support`
+	Support,
 	/// `/*path?`
 	NotFound(::leptoskit_router::NotFound),
 }
@@ -34,11 +39,17 @@ impl ::core::convert::From<Privacy> for Route {
 		Self::Privacy
 	}
 }
+impl ::core::convert::From<Support> for Route {
+	fn from(_: Support) -> Self {
+		Self::Support
+	}
+}
 /// Each route's pattern, in the order of the variants: what its href
 /// writes.
-const PATTERNS: [::leptoskit_router::Pattern; 3] = [
+const PATTERNS: [::leptoskit_router::Pattern; 4] = [
 	::leptoskit_router::Pattern::new(&[]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("privacy")]),
+	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("support")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::OptionalRest("path")]),
 ];
 /// Each shape of URL a route matches, with each optional segment
@@ -47,7 +58,7 @@ const PATTERNS: [::leptoskit_router::Pattern; 3] = [
 const ROUTES: [(
 	::leptoskit_router::__private::Shape,
 	::leptoskit_router::__private::ReadRoute<Route>,
-); 3] = [
+); 4] = [
 	(
 		::leptoskit_router::__private::Shape::new(&[], &[]),
 		|_, _| ::core::option::Option::Some(Route::Home),
@@ -58,6 +69,13 @@ const ROUTES: [(
 			&[],
 		),
 		|_, _| ::core::option::Option::Some(Route::Privacy),
+	),
+	(
+		::leptoskit_router::__private::Shape::new(
+			&[::leptoskit_router::Segment::Static("support")],
+			&[],
+		),
+		|_, _| ::core::option::Option::Some(Route::Support),
 	),
 	(
 		::leptoskit_router::__private::Shape::new(
@@ -85,7 +103,8 @@ impl ::leptoskit_router::Routable for Route {
 		match self {
 			Self::Home => PATTERNS[0].static_href(),
 			Self::Privacy => PATTERNS[1].static_href(),
-			Self::NotFound(route) => PATTERNS[2].href(route),
+			Self::Support => PATTERNS[2].static_href(),
+			Self::NotFound(route) => PATTERNS[3].href(route),
 		}
 	}
 }
@@ -98,6 +117,8 @@ pub fn axum_route_list() -> ::std::vec::Vec<::std::string::String> {
 	::std::vec![
 		::leptoskit_router::Pattern::new(&[]).axum_path(),
 		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("privacy")])
+			.axum_path(),
+		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("support")])
 			.axum_path(),
 		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::OptionalRest("path")])
 			.axum_path()
@@ -120,6 +141,14 @@ impl ::leptoskit_router::Render for Route {
 			Self::Privacy => {
 				let view =
 					::leptoskit_router::__private::IntoView::into_view(privacy::Page(navigation));
+				::leptoskit_router::__private::IntoView::into_view(layout::Layout(
+					navigation,
+					::leptoskit_router::__private::Fragment::new().with(view),
+				))
+			}
+			Self::Support => {
+				let view =
+					::leptoskit_router::__private::IntoView::into_view(support::Page(navigation));
 				::leptoskit_router::__private::IntoView::into_view(layout::Layout(
 					navigation,
 					::leptoskit_router::__private::Fragment::new().with(view),
