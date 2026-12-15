@@ -1,10 +1,11 @@
 //! Web SSR entrypoint. Application UI and backend handlers live in their
 //! crates.
 //!
-//! All three landing pages (`/`, `/privacy`, and the static 404 page) have
-//! deterministic initial HTML, so the server renders and pre-compresses them
-//! once at startup. The home and privacy pages revalidate on navigation and
-//! the unversioned hydration bundle is fetched from the current deployment.
+//! All four landing pages (`/`, `/privacy`, `/support`, and the static 404
+//! page) have deterministic initial HTML, so the server renders and
+//! pre-compresses them once at startup. The public pages revalidate on
+//! navigation and the unversioned hydration bundle is fetched from the current
+//! deployment.
 
 use std::io::Write;
 use std::path::Path;
@@ -134,6 +135,7 @@ impl CachedPage {
 struct PageCache {
 	home: CachedPage,
 	privacy: CachedPage,
+	support: CachedPage,
 	not_found: CachedPage,
 }
 
@@ -199,6 +201,10 @@ async fn serve_home(State(cache): State<Arc<PageCache>>, headers: HeaderMap) -> 
 
 async fn serve_privacy(State(cache): State<Arc<PageCache>>, headers: HeaderMap) -> Response {
 	cache.privacy.respond(&headers)
+}
+
+async fn serve_support(State(cache): State<Arc<PageCache>>, headers: HeaderMap) -> Response {
+	cache.support.respond(&headers)
 }
 
 async fn serve_not_found(State(cache): State<Arc<PageCache>>, headers: HeaderMap) -> Response {
@@ -300,12 +306,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// `readiness.check("name")` for work that has to finish first.
 	let readiness = Readiness::new();
 
-	// Pre-render the three static pages once through the real SSR path so the
+	// Pre-render the four static pages once through the real SSR path so the
 	// cached markup and hydration scripts stay byte-for-byte identical to live
 	// SSR while serving straight from memory.
 	let cache = Arc::new(PageCache {
 		home: prerender_page(&ssr, "/", StatusCode::OK, HTML_CACHE_CONTROL).await?,
 		privacy: prerender_page(&ssr, "/privacy", StatusCode::OK, HTML_CACHE_CONTROL).await?,
+		support: prerender_page(&ssr, "/support", StatusCode::OK, HTML_CACHE_CONTROL).await?,
 		not_found: prerender_page(
 			&ssr,
 			"/__not_found",
@@ -321,6 +328,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let pages = Router::new()
 		.route("/", get(serve_home))
 		.route("/privacy", get(serve_privacy))
+		.route("/support", get(serve_support))
 		.fallback(serve_not_found)
 		.with_state(cache);
 

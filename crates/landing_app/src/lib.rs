@@ -117,17 +117,37 @@ pub fn shell() -> leptoskit::web::HtmlNode {
 
 #[cfg(all(test, feature = "ssr"))]
 mod tests {
+	use leptoskit_router::Routable;
+
 	use super::*;
 
 	#[test]
 	fn routes_render_the_requested_page() {
 		assert!(is_page("/"));
 		assert!(is_page("/privacy"));
+		assert!(is_page("/support"));
+		assert!(matches!(
+			routes::Route::parse("/support"),
+			Ok(routes::Route::Support)
+		));
 		assert!(!is_page("/not-a-real-page"));
 		let privacy = render_page(routes::Route::Privacy);
 		assert!(privacy.contains("What Quant records"));
 		assert!(privacy.contains("Where it lives"));
 		assert!(!privacy.contains("id=\"hero-title\""));
+	}
+
+	#[test]
+	fn support_route_renders_and_is_linked_from_footer() {
+		let privacy = render_page(routes::Route::Privacy);
+		assert!(privacy.contains("href=\"/support\""));
+
+		let support = render_page(routes::Route::Support);
+		assert!(support.contains("Where to ask"));
+		assert!(support.contains("id=\"support-title\""));
+		assert!(support.contains("https://github.com/leptoskit/quant/issues"));
+		assert!(support.contains("href=\"/privacy\""));
+		assert!(!support.contains("id=\"hero-title\""));
 	}
 
 	fn render_page(route: routes::Route) -> String {
