@@ -72,7 +72,8 @@ jobs:
           # guest and the generated Xcode project for a device, unsigned:
           # signing needs an Apple team, which CI does not have.
           - target: ios
-            runner: macos-latest
+            # Exercise Intel on PR reruns; fresh, push, and release runs stay on macos-latest.
+            runner: ${{ !(github.event_name == 'pull_request' && github.run_attempt > 1) && 'macos-latest' || 'macos-15-intel' }}
             packages: -p quant_app -p quant_model -p quant_phone
           - target: relay
             runner: ubuntu-latest
