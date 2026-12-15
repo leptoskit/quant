@@ -12,7 +12,7 @@ resources and release artifacts remain destinations of this one application.
 
 | Destination | Artifact and location | First release path |
 | --- | --- | --- |
-| `landing` | SSR server and browser bundle; `deploy/landing/` | Staging, then public website. No vault credentials or database. |
+| `landing` | SSR server and browser bundle; `deploy/landing/` | Staging, then public website via the main-only LeptosKit Cloud workflow (section 12) or the Fly reference path (section 6). No vault credentials or database. |
 | `relay` | Relay server image; `deploy/relay/` (the root `Dockerfile` is a copy for LeptosKit Cloud) | LeptosKit Cloud with one always-on replica (section 12), or Fly staging then an invite-gated pilot on one persistent instance (section 7). |
 | `desktop` | Signed macOS app plus the `quant` CLI/daemon | Local install, owner pilot, then signed public distribution after packaging gates pass. |
 | `desktop-preview` | Quant Preview macOS app (`dev.leptoskit.quant.preview`) with labelled synthetic data and no vault service or Touch ID plugin | Local design review and screenshots only. See the [preview guide](ui-preview.md). |
@@ -237,7 +237,9 @@ signed package and its checksums. The build directory is for local builds.
 
 ## 6. Deploy and verify the landing site
 
-The existing Fly files are the reference hosting path. Fly app names here are
+The existing Fly files are a reference and fallback hosting path; the
+main-only production website workflow deploys to LeptosKit Cloud project
+`quant` with `--app-target landing` (section 12). Fly app names here are
 deployment resources, not additional Leptoskit applications or workspaces.
 Use explicit `--app` and `--config` arguments to avoid the template names or
 an accidental environment selection.
@@ -911,55 +913,118 @@ successful CI run with an already deployed release.
 
 ## 12. LeptosKit Cloud
 
-LeptosKit Cloud is the SDK's managed hosting, and the relay is ready to ship
-there. The vault, the daemon and the capture pipeline stay on the owner's
-machine, as with any other host; the relay only joins clients to the daemon
-and sees TLS bytes. Fly remains the path for the landing site.
+LeptosKit Cloud is the SDK's managed hosting. The landing site and relay deploy
+there as separate projects with separate environments: the website in project
+`quant` with `--app-target landing`, and the relay in project `quant-relay`.
+The vault, the daemon and the capture pipeline stay on the owner's machine, as
+with any other host; the relay only joins clients to the daemon and sees TLS
+bytes. The Fly files in sections 6 and 7 remain reference/alternative hosting
+paths and the landing and relay fallbacks until the Cloud acceptance gates
+pass.
 
-### How the relay is wired for Cloud
+### How the relay and website are wired for Cloud
 
-At the pinned SDK, `lk cloud` reads `leptoskit.toml` without a target and the
-Cloud builder builds only the repository's root `Dockerfile`. So:
+At the pinned SDK, `lk cloud` reads the root `leptoskit.toml`; `--app-target`
+selects a named target (its database, services and frontend) for that command.
+For this repository's root application, the Cloud worker uses the archive's
+root `Dockerfile` unless `[cloud].dockerfile` or an app directory selects
+another path. The production workflow makes that layout explicit in each
+isolated export:
 
-- The root `Dockerfile` is a byte-for-byte copy of `deploy/relay/Dockerfile`.
-  `scripts/check-project.py` fails when they differ, and
-  `scripts/update-leptoskit.py` and `sync-leptoskit.yml` update both.
-- The top-level `[db]` names the relay's SQLite database. Every named target
-  sets its own database, so it reaches only `lk cloud`, where it gives the
-  relay a 1 GiB volume at `/data` with daily backups and sets `DATABASE_URL`
-  to `sqlite:///data/app.db`.
+- The repository's root `Dockerfile` is a byte-for-byte copy of
+  `deploy/relay/Dockerfile`. `scripts/check-project.py` fails when they differ,
+  and `scripts/update-leptoskit.py` and `sync-leptoskit.yml` update both.
+- The top-level `[db]` names the relay's SQLite database. It gives the relay a
+  1 GiB volume at `/data`, sets `DATABASE_URL` for the SQLite file there, and
+  keeps the relay at one replica. The relay image also defaults to
+  `/data/relay.sqlite3`. Cloud's `lk cloud db` backup/restore commands cover
+  managed Postgres, not this SQLite volume; automatic SQLite backups are not
+  proven or relied on here. Before a production relay upgrade, take and verify
+  a consistent out-of-band copy of `/data` and record a restore drill.
 - `[cloud.environments.production]` runs exactly one always-on replica
   (`size = "xs"`, `min = 1`, `max = 1`, `sleep = "never"`), because the relay
   keeps its connection routing in process memory.
-- Cloud has no way to run `relay invite add` in a container, so the relay adds
-  the codes in the `RELAY_INVITES` secret (separated by commas or spaces) when
-  it starts. Codes already in the database, spent or not, are left alone, so a
-  restart never reopens one.
+- Registration is invite-only by default. Invite codes are credentials: do not
+  put them in Cloud secrets or variables, GitHub environments or secrets, or
+  workflow environment variables. The Cloud workflow does not deploy or expose
+  a remote admin command, and this repository does not currently have a
+  proven way to issue an invite directly into a Cloud container. Provisioning
+  an invite into the Cloud relay's persistent SQLite volume remains an open
+  operational gate; complete it with a tested, least-privilege procedure
+  before opening the pilot. Do not set `RELAY_REGISTRATION` to `open` in
+  production.
 
-`lk cloud estimate` shows the plan without signing in. It must read one
-`production` environment with `dialect = "sqlite"` and scale 1 to 1.
+`lk cloud estimate` shows the resolved plan without signing in. It must read
+one `production` environment with `dialect = "sqlite"` and scale 1 to 1.
+
+### Production deployment workflows
+
+`.github/workflows/production.yml` is a manual, main-only `workflow_dispatch`
+workflow with independent `website` and `relay` targets. Its `ref-guard` job
+rejects any ref other than `refs/heads/main`; both deployment jobs also require
+`github.ref == 'refs/heads/main'`. Restrict each GitHub environment to `main`
+and add required reviewers there as defense in depth. The two projects and
+their environments stay separate: do not share a deploy token between
+`production-website` and `production-relay`.
+
+| Target | Project and Cloud command | Isolated export | Data and runtime | GitHub environment |
+| --- | --- | --- | --- | --- |
+| `website` | `quant`, `lk cloud deploy --project quant --app-target landing --environment production --url https://cloud.leptoskit.dev` | `scripts/package-cloud-release.sh website <sha> <dir>` copies `deploy/landing/Dockerfile` to the export's root `Dockerfile` and removes the root `[db]` table from the export's `leptoskit.toml`. | No services, database or runtime secret access; the deploy job only uses `production-website`'s project-scoped `LEPTOSKIT_CLOUD_TOKEN`. | `production-website` with its own `LEPTOSKIT_CLOUD_TOKEN` secret. |
+| `relay` | `quant-relay`, `lk cloud deploy --project quant-relay --environment production --url https://cloud.leptoskit.dev` (no `--app-target`) | `scripts/package-cloud-release.sh relay <sha> <dir>` verifies the existing root `Dockerfile` is still a byte-for-byte copy of `deploy/relay/Dockerfile` and leaves the root manifest intact. | Retains the root SQLite `[db]` table and one always-on `production` replica (`min = 1`, `max = 1`, `sleep = "never"`). The deploy job only uses `production-relay`'s project-scoped `LEPTOSKIT_CLOUD_TOKEN`. | `production-relay` with its own `LEPTOSKIT_CLOUD_TOKEN` secret. |
+
+Both targets export only files from `git archive` at the checked-out commit, so
+local edits, untracked files and credentials cannot enter the build context.
+Both jobs install the same pinned CLI release through
+`scripts/install-leptoskit-cli.sh`: it reads the SDK pin with
+`python3 scripts/leptoskit_sdk.py version`, requires that pin to match the
+pinned CLI release URL and SHA-256 (`0.5.1`, verified before extracting the
+`lk` archive entry), and checks `lk --version` against the pin. Update those
+release constants together when the SDK pin moves. CLI installation and
+isolated packaging run without secrets.
+
+Before submitting each deployment, the final deploy step queries
+`lk cloud deployments --project <slug> --environment production --json` and
+refuses if any deployment is `queued`, `building`, `migrating` or
+`rolling_out`, including deployments submitted outside this workflow. The
+GitHub concurrency group only serializes workflow runs of the same target; it
+cannot see external Cloud deployments, so the preflight is required. The
+`LEPTOSKIT_CLOUD_TOKEN` for each project is injected only into that final
+inline deploy step for the preflight and `lk cloud deploy`; it never appears in
+source, command-line arguments, logs or the upload archive, and no repository
+script runs with the token. Do not add invite credentials to secrets,
+variables or environment.
+
+The workflow selects existing projects by slug, so `quant` and `quant-relay`
+do not require a committed `[cloud].project` value. Provision or link those
+projects once before dispatching a production deployment. No credential-sync
+environment, 1Password read, runtime secret sync or automatic rotation is
+configured by this repository today.
 
 ### First deployment
 
+Provision or link the two Cloud projects once, then sign in locally and inspect
+the plan. The production workflow uses the explicit project slugs and does not
+depend on a committed `[cloud].project`; if a manual `lk cloud launch` writes
+one, review it separately. The control-plane commands in the workflow target
+`https://cloud.leptoskit.dev`.
+
 ```sh
-export LEPTOSKIT_CLOUD_URL=https://cloud.example.com   # the operator's control plane
 lk cloud login
 lk cloud estimate
-RELAY_INVITES=$(openssl rand -hex 12) lk cloud secret set RELAY_INVITES --from-env RELAY_INVITES
-lk cloud launch      # creates the project, writes [cloud].project, ships the first release
-lk cloud status      # the HTTPS hostname and readiness
-lk cloud logs --follow
+lk cloud project list
 ```
 
-Keep the invite code: it is what `quant relay` needs on the owner's machine.
-`lk cloud launch` writes `project` into `[cloud]`; commit that line. From then
-on plain `lk deploy` ships the relay to Cloud, and `lk cloud rollback <n>`
-returns to an earlier release. To issue another invite, add it to the secret
-(`lk cloud secret set RELAY_INVITES --from-env RELAY_INVITES` with both codes)
-and redeploy.
+Use `lk cloud status`, `lk cloud logs --follow`, and
+`lk cloud deployments` to inspect an environment, and `lk cloud rollback <n>`
+to return to an earlier live deployment. For the website project, pass
+`--app-target landing` when running manual `lk cloud` commands against an
+export. For the relay project, keep the root SQLite manifest and one always-on
+replica. Do not add invite credentials to Cloud secrets or environment
+variables.
 
-Then point the owner's daemon at it, with the hostname from
-`lk cloud status`, and check it stays connected:
+Once invite provisioning for the Cloud relay is available through a tested
+least-privilege procedure (see above), point the owner's daemon at the relay,
+using the hostname from `lk cloud status`, and check it stays connected:
 
 ```sh
 quant relay set wss://<relay-host> --invite <code>
@@ -977,12 +1042,22 @@ the release:
   `lk cloud logs`.
 - A `wss://` connection survives more than two minutes idle through Cloud's
   proxy (the relay's idle timeout is `RELAY_IDLE_SECS`, 300 by default).
-- A restart (`lk deploy` of the same source) keeps registrations and spent
-  invites, and `lk cloud db backups` lists a backup that restores.
+- A restart (`lk cloud deploy` of the same source) keeps registrations, spent
+  invites and usage counters. A separately taken consistent copy of the SQLite
+  data restores into a fresh volume with those rows intact. Cloud's
+  `lk cloud db` backup commands cover managed Postgres, not SQLite; do not
+  record a restore gate as met until an actual SQLite backup and restore drill
+  succeeds.
+- Invite provisioning on the Cloud relay is completed without storing invite
+  codes in Cloud secrets, GitHub secrets/environments or workflow environment
+  variables, and without relying on a remote admin command that is not
+  deployed. A fresh daemon with the invite connects once and a daemon without
+  one is refused.
 - A phone and the CLI reach the daemon through the relay from outside the home
   network.
 
-Until they pass, keep the Fly relay as the fallback described in section 7.
+Until they pass, keep the Fly landing and relay fallbacks described in
+sections 6 and 7.
 
 ## Optional desktop Drive backup
 
