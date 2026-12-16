@@ -1,0 +1,413 @@
+name: android-store
+
+# Signed Android signing/verification layer:
+#   - on a published stable GitHub release, verify the release tag resolves to
+#     a commit on main inline before running any repository script, then build
+#     and verify the Play AAB and the separately signed Solana dApp Store APK;
+#   - on workflow_dispatch, run only from main as a credential-free unsigned
+#     dry run that validates the package/version/build contract.
+#
+# This workflow never calls the Google Play or Solana store APIs, never uploads
+# drafts, never submits for review and never rolls out a store release. Verified
+# signed artifacts are uploaded as short-lived GitHub Actions artifacts for an
+# operator to submit manually. Signing credentials stay in protected environments
+# and isolated MonoSecret profiles. Each signing build explicitly includes only
+# its four intended signing fields; the ephemeral OP_SERVICE_ACCOUNT_TOKEN is
+# scrubbed from the build subprocess environment before any repository script
+# runs.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Manual unsigned credential-free dry run only (no build, signing or store action)"
+        required: true
+        type: boolean
+        default: true
+      phone_version_code:
+        description: "Reserved phone versionCode (overrides vars.ANDROID_PHONE_VERSION_CODE)"
+        required: false
+        type: string
+        default: ""
+      upload_cert_sha256:
+        description: "Expected Play upload certificate SHA-256 (overrides vars.ANDROID_UPLOAD_CERT_SHA256)"
+        required: false
+        type: string
+        default: ""
+      solana_upload_cert_sha256:
+        description: "Expected Solana upload certificate SHA-256 (overrides vars.ANDROID_SOLANA_UPLOAD_CERT_SHA256)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-store
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name }}
+  PHONE_VERSION_CODE: ${{ inputs.phone_version_code || vars.ANDROID_PHONE_VERSION_CODE }}
+  UPLOAD_CERT_SHA256: ${{ inputs.upload_cert_sha256 || vars.ANDROID_UPLOAD_CERT_SHA256 }}
+  SOLANA_UPLOAD_CERT_SHA256: ${{ inputs.solana_upload_cert_sha256 || vars.ANDROID_SOLANA_UPLOAD_CERT_SHA256 }}
+  EXPECTED_COMMIT: ${{ github.sha }}
+
+jobs:
+  validate:
+    name: validate release or main dry run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      dry_run: ${{ steps.validate.outputs.dry_run }}
+      signing: ${{ steps.validate.outputs.signing }}
+      app_version: ${{ steps.validate.outputs.app_version }}
+      version_code: ${{ steps.validate.outputs.version_code }}
+      package: ${{ steps.validate.outputs.package }}
+    steps:
+      - name: Refuse non-main or non-dry-run manual dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [[ ${REF_TYPE:-} != branch || ${REF:-} != "refs/heads/${DEFAULT_BRANCH}" ]]; then
+            printf '::error::manual workflow_dispatch runs are limited to refs/heads/%s; got %s\n' "$DEFAULT_BRANCH" "$REF" >&2
+            exit 1
+          fi
+          if [[ ${INPUT_DRY_RUN:-} != true ]]; then
+            printf '::error::manual workflow_dispatch runs are dry-run only and unsigned credential-free\n' >&2
+            exit 1
+          fi
+
+      - name: Checkout event commit without persisted credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Trusted inline verify published stable release tag resolves to main
+        id: guard
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.sha }}
+          EVENT_REF: ${{ github.ref }}
+          EVENT_REF_TYPE: ${{ github.ref_type }}
+          EVENT_REF_NAME: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_DRAFT: ${{ github.event.release.draft }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          die() {
+            printf 'android-store guard: %s\n' "$*" >&2
+            exit 1
+          }
+          [[ -n ${EVENT_NAME:-} ]] || die "event name is required"
+          [[ ${EVENT_SHA:-} =~ ^[0-9a-f]{40}$ ]] || die "GITHUB_SHA must be a 40-hex commit SHA"
+          [[ ${DEFAULT_BRANCH:-} =~ ^[A-Za-z0-9._/-]+$ ]] || die "default branch has unexpected characters"
+          origin_main="refs/remotes/origin/$DEFAULT_BRANCH"
+          git rev-parse --verify "$origin_main^{commit}" >/dev/null 2>&1 ||
+            die "missing $origin_main; fetch full history and default branch"
+
+          case "$EVENT_NAME" in
+          release)
+            [[ ${RELEASE_DRAFT:-} == false ]] || die "only published (non-draft) releases may run signing"
+            [[ ${RELEASE_PRERELEASE:-} == false ]] || die "only stable (non-prerelease) releases may run signing"
+            [[ ${RELEASE_TAG:-} =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+              die "release tag must be a stable vMAJOR.MINOR.PATCH tag"
+            [[ ${EVENT_REF_TYPE:-} == tag && ${EVENT_REF:-} == "refs/tags/$RELEASE_TAG" && ${EVENT_REF_NAME:-} == "$RELEASE_TAG" ]] ||
+              die "release event ref does not name $RELEASE_TAG"
+            tag_commit=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}" 2>/dev/null) ||
+              die "release tag $RELEASE_TAG is not present in the checkout"
+            [[ $tag_commit == "$EVENT_SHA" ]] ||
+              die "release tag $RELEASE_TAG resolves to $tag_commit, not the event commit $EVENT_SHA"
+            git merge-base --is-ancestor "$EVENT_SHA" "$origin_main" ||
+              die "release tag $RELEASE_TAG does not resolve to a commit carried by $DEFAULT_BRANCH"
+            printf 'Trusted inline guard passed: published stable release tag %s resolves to main commit %s\n' "$RELEASE_TAG" "$EVENT_SHA"
+            ;;
+          workflow_dispatch)
+            [[ ${INPUT_DRY_RUN:-} == true ]] ||
+              die "manual workflow_dispatch runs are dry-run only and unsigned credential-free"
+            [[ ${EVENT_REF_TYPE:-} == branch && ${EVENT_REF:-} == "refs/heads/$DEFAULT_BRANCH" && ${EVENT_REF_NAME:-} == "$DEFAULT_BRANCH" ]] ||
+              die "manual dry-runs must start from refs/heads/$DEFAULT_BRANCH"
+            main_commit=$(git rev-parse --verify "$origin_main^{commit}" 2>/dev/null) ||
+              die "missing $origin_main"
+            [[ $EVENT_SHA == "$main_commit" ]] ||
+              die "manual dry-run commit $EVENT_SHA is not the current $DEFAULT_BRANCH commit $main_commit"
+            printf 'Trusted inline guard passed: manual unsigned dry-run from %s at %s\n' "$DEFAULT_BRANCH" "$EVENT_SHA"
+            ;;
+          *)
+            die "unsupported event '$EVENT_NAME'; expected a published release or a main-only manual dry run"
+            ;;
+          esac
+
+      - name: Validate package, version, signer and input contract
+        id: validate
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_DRAFT: ${{ github.event.release.draft }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: bash scripts/store/android/validate-release.sh
+
+  build-play:
+    name: build and verify signed Play AAB
+    needs: validate
+    if: github.event_name == 'release' && needs.validate.outputs.dry_run == 'false' && needs.validate.outputs.signing == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: android-play-review
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout validated commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Install pinned Rust toolchain and Android targets
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-linux-android wasm32-unknown-unknown
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android SDK components
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" "platforms;android-36" "build-tools;36.0.0" \
+            "ndk;27.1.12297006" "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >>"$GITHUB_ENV"
+      - name: Install pinned LeptosKit CLI
+        run: |
+          set -euo pipefail
+          bin_dir="$RUNNER_TEMP/leptoskit-cli-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          bash scripts/install-leptoskit-cli.sh "$bin_dir"
+          ln -s "$bin_dir/lk" "$bin_dir/leptoskit"
+          echo "$bin_dir" >>"$GITHUB_PATH"
+      - name: Install pinned bundletool verifier
+        run: |
+          set -euo pipefail
+          bundletool_version=1.18.3
+          bundletool_asset=bundletool-all-1.18.3.jar
+          expected_sha256=a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
+          metadata="$RUNNER_TEMP/bundletool-release-${bundletool_version}.json"
+          jar="$RUNNER_TEMP/$bundletool_asset"
+          curl --fail --location --silent --show-error --retry 3 \
+            --output "$metadata" \
+            https://api.github.com/repos/google/bundletool/releases/tags/1.18.3
+          metadata_digest=$(jq -er --arg asset "$bundletool_asset" '
+            [.assets[] | select(.name == $asset) | .digest] as $digests
+            | if ($digests | length) == 1 and $digests[0] != null
+              then $digests[0]
+              else error("release metadata must contain exactly one asset digest for " + $asset)
+              end
+          ' "$metadata") || {
+            printf 'bundletool release metadata has no unique SHA-256 digest for %s\n' "$bundletool_asset" >&2
+            exit 1
+          }
+          if [[ $metadata_digest != "sha256:$expected_sha256" ]]; then
+            printf 'bundletool release metadata digest %s does not match expected sha256:%s\n' \
+              "$metadata_digest" "$expected_sha256" >&2
+            exit 1
+          fi
+          curl --fail --location --silent --show-error --retry 3 \
+            --output "$jar" \
+            https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual_sha256=$(sha256sum "$jar" | awk '{print $1}')
+          elif command -v shasum >/dev/null 2>&1; then
+            actual_sha256=$(shasum -a 256 "$jar" | awk '{print $1}')
+          else
+            actual_sha256=$(openssl dgst -sha256 "$jar" | awk '{print $NF}')
+          fi
+          if [[ $actual_sha256 != "$expected_sha256" ]]; then
+            printf 'bundletool jar SHA-256 %s does not match expected %s\n' \
+              "$actual_sha256" "$expected_sha256" >&2
+            exit 1
+          fi
+          version=$(java -jar "$jar" version)
+          test "$version" = "$bundletool_version"
+          echo "BUNDLETOOL_JAR=$jar" >>"$GITHUB_ENV"
+      - name: Install pinned Monosecret and 1Password CLI
+        run: bash scripts/store/android/install-monosecret.sh "$RUNNER_TEMP/monosecret-bin"
+      - name: Build and verify signed Play AAB
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/android-store/play"
+          monosecret --file scripts/store/android/monosecret.toml \
+            --reason "Quant Android Play signing build for ${EXPECTED_COMMIT}" \
+            run --profile play_build \
+            --include LEPTOSKIT_ANDROID_KEYSTORE_BASE64 \
+            --include LEPTOSKIT_ANDROID_KEYSTORE_PASSWORD \
+            --include LEPTOSKIT_ANDROID_KEY_ALIAS \
+            --include LEPTOSKIT_ANDROID_KEY_PASSWORD \
+            -- \
+            bash scripts/store/android/build-and-verify.sh play "$stage"
+      - name: Package Play artifact with checksums and secret-free metadata
+        run: bash scripts/store/android/package-artifacts.sh play "$RUNNER_TEMP/android-store/play"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: quant-android-play-aab
+          path: ${{ runner.temp }}/android-store/play
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove temporary signing and staging material
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/android-store" "$RUNNER_TEMP"/leptoskit-keystore-*
+
+  build-solana:
+    name: build and verify signed Solana APK
+    needs: validate
+    if: github.event_name == 'release' && needs.validate.outputs.dry_run == 'false' && needs.validate.outputs.signing == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: android-solana
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout validated commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Install pinned Rust toolchain and Android targets
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-linux-android wasm32-unknown-unknown
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android SDK components
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" "platforms;android-36" "build-tools;36.0.0" \
+            "ndk;27.1.12297006" "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >>"$GITHUB_ENV"
+      - name: Install pinned LeptosKit CLI
+        run: |
+          set -euo pipefail
+          bin_dir="$RUNNER_TEMP/leptoskit-cli-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          bash scripts/install-leptoskit-cli.sh "$bin_dir"
+          ln -s "$bin_dir/lk" "$bin_dir/leptoskit"
+          echo "$bin_dir" >>"$GITHUB_PATH"
+      - name: Install pinned bundletool verifier
+        run: |
+          set -euo pipefail
+          bundletool_version=1.18.3
+          bundletool_asset=bundletool-all-1.18.3.jar
+          expected_sha256=a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
+          metadata="$RUNNER_TEMP/bundletool-release-${bundletool_version}.json"
+          jar="$RUNNER_TEMP/$bundletool_asset"
+          curl --fail --location --silent --show-error --retry 3 \
+            --output "$metadata" \
+            https://api.github.com/repos/google/bundletool/releases/tags/1.18.3
+          metadata_digest=$(jq -er --arg asset "$bundletool_asset" '
+            [.assets[] | select(.name == $asset) | .digest] as $digests
+            | if ($digests | length) == 1 and $digests[0] != null
+              then $digests[0]
+              else error("release metadata must contain exactly one asset digest for " + $asset)
+              end
+          ' "$metadata") || {
+            printf 'bundletool release metadata has no unique SHA-256 digest for %s\n' "$bundletool_asset" >&2
+            exit 1
+          }
+          if [[ $metadata_digest != "sha256:$expected_sha256" ]]; then
+            printf 'bundletool release metadata digest %s does not match expected sha256:%s\n' \
+              "$metadata_digest" "$expected_sha256" >&2
+            exit 1
+          fi
+          curl --fail --location --silent --show-error --retry 3 \
+            --output "$jar" \
+            https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual_sha256=$(sha256sum "$jar" | awk '{print $1}')
+          elif command -v shasum >/dev/null 2>&1; then
+            actual_sha256=$(shasum -a 256 "$jar" | awk '{print $1}')
+          else
+            actual_sha256=$(openssl dgst -sha256 "$jar" | awk '{print $NF}')
+          fi
+          if [[ $actual_sha256 != "$expected_sha256" ]]; then
+            printf 'bundletool jar SHA-256 %s does not match expected %s\n' \
+              "$actual_sha256" "$expected_sha256" >&2
+            exit 1
+          fi
+          version=$(java -jar "$jar" version)
+          test "$version" = "$bundletool_version"
+          echo "BUNDLETOOL_JAR=$jar" >>"$GITHUB_ENV"
+      - name: Install pinned Monosecret and 1Password CLI
+        run: bash scripts/store/android/install-monosecret.sh "$RUNNER_TEMP/monosecret-bin"
+      - name: Build and verify signed Solana APK
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/android-store/solana"
+          monosecret --file scripts/store/android/monosecret.toml \
+            --reason "Quant Android Solana signing build for ${EXPECTED_COMMIT}" \
+            run --profile solana_build \
+            --include LEPTOSKIT_SOLANA_KEYSTORE_BASE64 \
+            --include LEPTOSKIT_SOLANA_KEYSTORE_PASSWORD \
+            --include LEPTOSKIT_SOLANA_KEY_ALIAS \
+            --include LEPTOSKIT_SOLANA_KEY_PASSWORD \
+            -- \
+            bash scripts/store/android/build-and-verify.sh solana "$stage"
+      - name: Package Solana artifact with checksums and secret-free metadata
+        run: bash scripts/store/android/package-artifacts.sh solana "$RUNNER_TEMP/android-store/solana"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: quant-android-solana-apk
+          path: ${{ runner.temp }}/android-store/solana
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove temporary signing and staging material
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/android-store" "$RUNNER_TEMP"/leptoskit-keystore-*
+
+  dry-run:
+    name: unsigned credential-free dry run
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.validate.outputs.dry_run == 'true' && needs.validate.outputs.signing == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout validated main commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Validate unsigned dry-run contract without credentials
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/android-store/dry-run"
+          bash scripts/store/android/build-and-verify.sh --dry-run play "$stage/play"
+          bash scripts/store/android/build-and-verify.sh --dry-run solana "$stage/solana"
+      - name: Remove temporary dry-run staging directory
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/android-store"
