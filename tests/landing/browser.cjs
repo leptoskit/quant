@@ -134,20 +134,20 @@ async function checkMotion(page) {
     await checkType(page);
     await checkNav(page);
     await checkLayout(page, false);
-    await checkTheme(page, 'system', 'Colour theme: following your system. Press to use paper.');
+    await checkTheme(page, 'system', 'Colour theme: system. Press to use light mode.');
     await page.screenshot({ path: path.join(output, 'desktop-hero.png') });
     await page.screenshot({ path: path.join(output, 'desktop-light.png'), fullPage: true });
     await captureSteps('desktop-light-steps.png');
     await checkMotion(page);
     await page.locator('#theme-toggle').press('Enter');
     assert(await page.locator('#theme-toggle').evaluate(el => el.matches(':focus-visible')));
-    await checkTheme(page, 'light', 'Colour theme: paper. Press to use chalk.');
+    await checkTheme(page, 'light', 'Colour theme: light. Press to use dark mode.');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
     await checkFrames();
     await page.locator('#theme-toggle').click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     await checkFrames();
-    await checkTheme(page, 'dark', 'Colour theme: chalk. Press to follow your system.');
+    await checkTheme(page, 'dark', 'Colour theme: dark. Press to follow your system.');
     await captureSteps('desktop-dark-steps.png');
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(output, 'desktop-dark-hero.png') });
@@ -156,7 +156,7 @@ async function checkMotion(page) {
     await page.locator('html[data-hydrated="true"]').waitFor();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     await checkFrames();
-    await checkTheme(page, 'dark', 'Colour theme: chalk. Press to follow your system.');
+    await checkTheme(page, 'dark', 'Colour theme: dark. Press to follow your system.');
     await page.locator('#faq-0-button').click();
     await page.waitForFunction(() => document.querySelector('#faq-0-button')?.getAttribute('aria-expanded') === 'true');
     assert(await page.locator('#faq-0-answer').isVisible());
@@ -239,7 +239,7 @@ async function checkMotion(page) {
     await page.locator('#permissions').screenshot({ path: path.join(output, 'mobile-dark-agents.png') });
     await page.screenshot({ path: path.join(output, 'mobile.png'), fullPage: true });
     await page.locator('#theme-toggle').click();
-    await checkTheme(page, 'system', 'Colour theme: following your system. Press to use paper.');
+    await checkTheme(page, 'system', 'Colour theme: system. Press to use light mode.');
     const paper = await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor);
     await page.emulateMedia({ colorScheme: 'dark' });
     assert.notEqual(await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor), paper);
@@ -258,7 +258,7 @@ async function checkMotion(page) {
     }
     const staticPage = await browser.newPage({ javaScriptEnabled: false, reducedMotion: 'reduce' });
     await staticPage.goto(baseURL);
-    await checkTheme(staticPage, 'system', 'Colour theme: following your system. Press to use paper.');
+    await checkTheme(staticPage, 'system', 'Colour theme: system. Press to use light mode.');
     await checkLayout(staticPage, false);
     await staticPage.goto(baseURL + '/not-a-page');
     await checkType(staticPage);
