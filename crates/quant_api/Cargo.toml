@@ -1,6 +1,6 @@
 [package]
 name = "quant_api"
-description = "Request and response types of the Quant daemon's HTTP API."
+description = "Request and response types of the whelmo daemon's HTTP API."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

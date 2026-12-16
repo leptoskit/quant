@@ -97,8 +97,8 @@ verify_bundle_files() {
 	*) fail "$label app.wasm must be a WebAssembly guest" ;;
 	esac
 	expect_plist "$info" CFBundleIdentifier string "$BUNDLE_ID" "$label"
-	expect_plist "$info" CFBundleName string Quant "$label"
-	expect_plist "$info" CFBundleDisplayName string Quant "$label"
+	expect_plist "$info" CFBundleName string whelmo "$label"
+	expect_plist "$info" CFBundleDisplayName string whelmo "$label"
 	expect_plist "$info" CFBundleExecutable string App "$label"
 	expect_plist "$info" CFBundlePackageType string APPL "$label"
 	expect_plist "$info" LSUIElement bool true "$label"
@@ -127,8 +127,8 @@ if [ "$mode" = unsigned ]; then
 	[ "$(lipo -archs "$cli" | tr -d '[:space:]')" = arm64 ] ||
 		fail "built quant must be Apple silicon arm64 only"
 	expect_plist "$app/Contents/Info.plist" CFBundleIdentifier string "$BUNDLE_ID" "built app"
-	expect_plist "$app/Contents/Info.plist" CFBundleName string Quant "built app"
-	expect_plist "$app/Contents/Info.plist" CFBundleDisplayName string Quant "built app"
+	expect_plist "$app/Contents/Info.plist" CFBundleName string whelmo "built app"
+	expect_plist "$app/Contents/Info.plist" CFBundleDisplayName string whelmo "built app"
 	expect_plist "$app/Contents/Info.plist" CFBundleExecutable string App "built app"
 	expect_plist "$app/Contents/Info.plist" CFBundlePackageType string APPL "built app"
 	expect_plist "$app/Contents/Info.plist" LSUIElement bool true "built app"

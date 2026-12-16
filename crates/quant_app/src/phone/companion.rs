@@ -337,10 +337,10 @@ fn pending_card(
 	let check = state.clone();
 	let forget = state.clone();
 	let detail = if approve.is_some() {
-		"In desktop Quant, open Agents → Waiting for approval and approve this code. Recording \
+		"In desktop whelmo, open Agents → Waiting for approval and approve this code. Recording \
 		 keeps working. Or run this in a terminal on your computer:"
 	} else {
-		"In desktop Quant, open Agents → Waiting for approval and approve this code. Recording \
+		"In desktop whelmo, open Agents → Waiting for approval and approve this code. Recording \
 		 keeps working."
 	};
 	View()
@@ -400,7 +400,7 @@ fn pending_other_card(
 		.child(
 			Text(format!(
 				"Code {code} is already waiting. Choose what you want below, then approve the \
-				 updated code in desktop Quant under Agents → Waiting for approval."
+				 updated code in desktop whelmo under Agents → Waiting for approval."
 			))
 			.class(theme::MUTED),
 		)

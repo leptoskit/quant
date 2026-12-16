@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDisplayName</key>
-    <string>Quant</string>
+    <string>whelmo</string>
     <key>CFBundleIdentifier</key>
     <string>$(QUANT_WATCH_BUNDLE_ID).complication</string>
     <key>CFBundleShortVersionString</key>

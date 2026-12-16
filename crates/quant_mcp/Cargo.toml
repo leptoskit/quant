@@ -1,6 +1,6 @@
 [package]
 name = "quant_mcp"
-description = "An MCP server that gives an AI agent access to a Quant vault, limited to the grant its owner approved."
+description = "An MCP server that gives an AI agent access to a whelmo vault, limited to the grant its owner approved."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

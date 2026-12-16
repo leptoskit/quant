@@ -49,11 +49,11 @@ pub fn Relay() -> Element {
 		.children(
 			Fragment::new()
 				.with(View().id("relay-intro").child(Para(
-					"Your vault stays on your Mac. Off your home network, a phone, a sensor \
-					 bridge or an MCP server on another computer reaches it through a relay: your \
-					 Mac keeps one outbound connection open, the relay joins the two ends and \
-					 copies bytes. TLS runs end to end inside that pipe, from the client to your \
-					 Mac, with the certificate pinned from the pairing link.",
+					"Your whelmo vault stays on your Mac. Off your home network, a phone, a \
+					 sensor bridge or an MCP server on another computer reaches it through a \
+					 relay: your Mac keeps one outbound connection open, the relay joins the two \
+					 ends and copies bytes. TLS runs end to end inside that pipe, from the client \
+					 to your Mac, with the certificate pinned from the pairing link.",
 				)))
 				.with(Diagram())
 				.with(

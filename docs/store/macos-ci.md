@@ -1,10 +1,15 @@
-# Quant macOS store CI: unsigned dry run and signed Developer ID release verification
+# whelmo macOS store CI: unsigned dry run and signed Developer ID release verification
 
 `.github/workflows/macos-store.yml` has two focused outcomes. Publishing a
 stable GitHub release (`release: types: [published]`) automatically runs the
 signed verification job inside the protected `macos-store` environment for
 Apple Developer team `3DM9TGDHP3` on Apple silicon. A manual `workflow_dispatch`
 run on `refs/heads/main` is a credential-free unsigned dry run only.
+The existing Apple shared iOS/macOS record is `6848247378`; it accepted the
+app name `whelmo` exactly, and both drafts are manual release. This workflow
+performs signed verification only and has no upload, submission or release
+step; verify the record's current review or availability status in App Store
+Connect before submission.
 
 There is no public upload, release asset publication, Actions artifact upload,
 call to a store API or submission step. The workflow has no
@@ -232,7 +237,7 @@ non-blank microphone and speech purpose strings), matching single architecture,
 both code signatures (Developer ID Application certificate chain and team,
 hardened runtime, secure timestamp), reviewed entitlements and app profile
 identifiers, and a disposable expansion of the ZIP. `verify.sh` additionally
-requires the unsigned inputs to carry `CFBundleName`/`CFBundleDisplayName` Quant
+requires the unsigned inputs to carry `CFBundleName`/`CFBundleDisplayName` whelmo
 and only the `arm64` architecture.
 
 Notarization, stapling and Gatekeeper assessment follow section 8:

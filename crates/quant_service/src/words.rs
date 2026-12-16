@@ -14,12 +14,12 @@ use quant_model::Settings;
 /// stands in the way.
 pub fn headline(link: &Link, capture: Option<&CaptureState>, tz: &TimeZone) -> String {
 	match link {
-		Link::Starting => "Connecting to Quant…".to_owned(),
-		Link::Unreachable { .. } => "Quant isn't running".to_owned(),
+		Link::Starting => "Connecting to whelmo…".to_owned(),
+		Link::Unreachable { .. } => "whelmo isn't running".to_owned(),
 		Link::Pending { code } => format!("Waiting for approval · {code}"),
 		Link::Revoked => "Access revoked".to_owned(),
 		Link::Ready => {
-			capture.map_or_else(|| "Connecting to Quant…".to_owned(), |c| recording(c, tz))
+			capture.map_or_else(|| "Connecting to whelmo…".to_owned(), |c| recording(c, tz))
 		}
 	}
 }
@@ -256,7 +256,7 @@ mod tests {
 				None,
 				&utc()
 			),
-			"Quant isn't running"
+			"whelmo isn't running"
 		);
 		assert_eq!(
 			headline(

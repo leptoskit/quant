@@ -239,7 +239,7 @@ impl Job {
 			Job::History(_) => "Unlock to see your history".to_owned(),
 			Job::Forget(_) | Job::ForgetSpan(_) => "Unlock to delete from your history".to_owned(),
 			Job::CaptureSettings | Job::ChangeCapture(_) => {
-				"Unlock to change what Quant captures".to_owned()
+				"Unlock to change what whelmo captures".to_owned()
 			}
 			_ => return None,
 		})
@@ -908,7 +908,7 @@ impl Worker {
 					// key; a revoked device is forgotten when the device list
 					// next loads.
 					Some("unauthenticated") => {
-						"Touch ID didn't unlock Quant; try again or use your passphrase".to_owned()
+						"Touch ID didn't unlock whelmo; try again or use your passphrase".to_owned()
 					}
 					_ => problem(&error),
 				};
@@ -1009,7 +1009,7 @@ impl Worker {
 						"Nothing recorded in that window".to_owned()
 					}
 					ClientError::Api { status: 404, .. } => {
-						"This version of Quant can't save audio yet".to_owned()
+						"This version of whelmo can't save audio yet".to_owned()
 					}
 					_ => problem(&e),
 				}
@@ -1080,7 +1080,7 @@ impl Worker {
 			(Link::Ready, Some(client)) => Ok(client.clone()),
 			(Link::Pending { code }, _) => Err(format!("Approve this app first (code {code})")),
 			(Link::Revoked, _) => Err("The owner revoked this app".to_owned()),
-			_ => Err("Quant isn't running".to_owned()),
+			_ => Err("whelmo isn't running".to_owned()),
 		}
 	}
 
@@ -1388,7 +1388,7 @@ async fn fetch_owner_data(owner: Option<OwnerSession>) -> Option<Result<OwnerDat
 /// A failed call, for people.
 fn problem(error: &ClientError) -> String {
 	match error {
-		ClientError::Unreachable { .. } => "Quant isn't running".to_owned(),
+		ClientError::Unreachable { .. } => "whelmo isn't running".to_owned(),
 		ClientError::Api { error, .. } if error.code == "locked" => error.message.clone(),
 		ClientError::Api { error, .. } if error.code == "forbidden" => {
 			format!("Not allowed: {}", error.message)
@@ -1404,13 +1404,13 @@ fn phone_hello_problem(error: &ClientError, endpoint: &Endpoint) -> String {
 	match error {
 		ClientError::Unreachable { .. } => {
 			format!(
-				"Quant isn't running. Start it with `quant service install --tcp 0.0.0.0:{port}` \
+				"whelmo isn't running. Start it with `quant service install --tcp 0.0.0.0:{port}` \
 				 (or `quant daemon --tcp 0.0.0.0:{port}`), then try again."
 			)
 		}
 		error => {
 			format!(
-				"{} · Make sure Quant serves phones with `quant service install --tcp \
+				"{} · Make sure whelmo serves phones with `quant service install --tcp \
 				 0.0.0.0:{port}`, then try again.",
 				problem(error)
 			)
@@ -1421,7 +1421,7 @@ fn phone_hello_problem(error: &ClientError, endpoint: &Endpoint) -> String {
 /// What to do when the daemon has no TLS listener for phones.
 fn local_only(port: u16) -> String {
 	format!(
-		"Quant is running, but it isn't listening for phones. Run `quant service install --tcp \
+		"whelmo is running, but it isn't listening for phones. Run `quant service install --tcp \
 		 0.0.0.0:{port}` (or `quant daemon --tcp 0.0.0.0:{port}`), then try again."
 	)
 }
@@ -1479,9 +1479,9 @@ fn pairing_link_with(
 		PairingLink::relay_only(fingerprint, &hello.vault_id, relay, rid)
 	} else {
 		return Err(
-			"Quant is listening over TLS, but this daemon didn't report its bind address or port, \
-			 so the app can't verify a pairing link. Update and restart the daemon, or run `quant \
-			 link --host <address> --port <port>` in a terminal."
+			"whelmo is listening over TLS, but this daemon didn't report its bind address or \
+			 port, so the app can't verify a pairing link. Update and restart the daemon, or run \
+			 `quant link --host <address> --port <port>` in a terminal."
 				.to_owned(),
 		);
 	};
@@ -1501,8 +1501,8 @@ fn advertised_host_port(
 ) -> Result<Option<(String, u16)>, String> {
 	let Some((host, port)) = quant_relay::link::split_host_port(advertised) else {
 		return Err(format!(
-			"Quant reported an unusable network address ({advertised}). Check its `--tcp` setting \
-			 or run `quant link --host <address> --port <port>`."
+			"whelmo reported an unusable network address ({advertised}). Check its `--tcp` \
+			 setting or run `quant link --host <address> --port <port>`."
 		));
 	};
 
@@ -1532,7 +1532,7 @@ fn advertised_host_port(
 fn loopback_only(host: &str, port: u16) -> String {
 	let bound = quant_relay::link::format_host_port(host, port);
 	format!(
-		"Quant's network listener is bound only to {bound} (loopback), so a phone cannot reach \
+		"whelmo's network listener is bound only to {bound} (loopback), so a phone cannot reach \
 		 it. Restart it with `quant service install --tcp 0.0.0.0:{port}` (or `quant daemon --tcp \
 		 0.0.0.0:{port}`), then try again."
 	)
@@ -1683,8 +1683,8 @@ fn short_hostname() -> Option<&'static str> {
 
 fn device_name() -> String {
 	match short_hostname() {
-		Some(host) => format!("Quant desktop on {host}"),
-		None => "Quant desktop".to_owned(),
+		Some(host) => format!("whelmo desktop on {host}"),
+		None => "whelmo desktop".to_owned(),
 	}
 }
 

@@ -83,7 +83,7 @@ impl Console {
 		let _ = logo.set_attribute("alt", "");
 		let _ = logo.set_attribute("width", "48");
 		let _ = logo.set_attribute("height", "48");
-		let brand_name = el_text(&doc, "span", None, "Quant");
+		let brand_name = el_text(&doc, "span", None, "whelmo");
 		append(&brand, &[&logo, &brand_name]);
 		let local = el_text(&doc, "span", Some("local"), "Local vault");
 		append(&masthead, &[&brand, &local]);
@@ -100,7 +100,7 @@ impl Console {
 			&doc,
 			"p",
 			None,
-			"Use your vault passphrase to see what Quant is recording on this machine.",
+			"Use your vault passphrase to see what whelmo is recording on this machine.",
 		);
 		append(&intro, &[&h1, &intro_p]);
 

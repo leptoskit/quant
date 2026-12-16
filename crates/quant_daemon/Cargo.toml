@@ -1,6 +1,6 @@
 [package]
 name = "quant_daemon"
-description = "quantd: holds the unlocked vault, runs capture, and serves the signed Quant API on a private socket."
+description = "quantd: holds the unlocked vault, runs capture, and serves the signed whelmo API on a private socket."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

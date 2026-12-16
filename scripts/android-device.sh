@@ -197,7 +197,7 @@ install() {
 
 open_app() {
 	control open --app "$PACKAGE"
-	say "Opened Quant on $ANDROID_SERIAL."
+	say "Opened whelmo on $ANDROID_SERIAL."
 }
 
 recent() {
@@ -209,9 +209,9 @@ recent() {
 	# wanted and keep the app's own lines.
 	control logs --tail 5000
 	if [ -n "$pid" ]; then
-		grep -E "\\( *$pid\\)" "$(artifact)" | tail -n "$lines" || say "Quant has logged nothing recently."
+		grep -E "\\( *$pid\\)" "$(artifact)" | tail -n "$lines" || say "whelmo has logged nothing recently."
 	else
-		say "Quant is not running, so this is the whole system log."
+		say "whelmo is not running, so this is the whole system log."
 		tail -n "$lines" "$(artifact)"
 	fi
 }
@@ -229,7 +229,7 @@ logs() {
 	need_device
 	local pid
 	pid="$("$ADB" shell pidof -s "$PACKAGE" | tr -d '\r' || true)"
-	[ -n "$pid" ] || fail "Quant is not running. Open it with \`scripts/android-device.sh open\`."
+	[ -n "$pid" ] || fail "whelmo is not running. Open it with \`scripts/android-device.sh open\`."
 	"$ADB" logcat -v time --pid="$pid"
 }
 
@@ -281,7 +281,7 @@ status() {
 	local version pid
 	version="$("$ADB" shell dumpsys package "$PACKAGE" | sed -n 's/^ *versionName=//p' | head -n 1 | tr -d '\r')"
 	if [ -z "$version" ]; then
-		say "Quant is not installed on $ANDROID_SERIAL."
+		say "whelmo is not installed on $ANDROID_SERIAL."
 		return
 	fi
 	say "Installed: $PACKAGE $version on $ANDROID_SERIAL"
@@ -357,7 +357,7 @@ case "$command" in
 	open) open_app ;;
 	stop)
 		control stop-app --identifier "$PACKAGE"
-		say "Stopped Quant on $ANDROID_SERIAL."
+		say "Stopped whelmo on $ANDROID_SERIAL."
 		;;
 	logs) logs ;;
 	recent) recent "$@" ;;

@@ -16,7 +16,7 @@ mod daemon;
 #[command(
 	name = "quantd",
 	version,
-	about = "The Quant daemon, without a console window"
+	about = "The whelmo daemon, without a console window"
 )]
 struct Cli {
 	/// The vault directory. Defaults to the platform data dir.

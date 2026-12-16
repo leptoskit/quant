@@ -31,9 +31,9 @@ class ComplicationDataSource : SuspendingComplicationDataSourceService() {
         val description = status?.state?.label ?: "Open for status"
         val data = ShortTextComplicationData.Builder(
             text = PlainComplicationText.Builder(value).build(),
-            contentDescription = PlainComplicationText.Builder("Quant. $description").build(),
+            contentDescription = PlainComplicationText.Builder("whelmo. $description").build(),
         )
-            .setTitle(PlainComplicationText.Builder("Quant").build())
+            .setTitle(PlainComplicationText.Builder("whelmo").build())
 
         if (status != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

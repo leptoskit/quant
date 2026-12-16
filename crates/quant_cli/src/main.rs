@@ -56,7 +56,7 @@ use quant_store::VaultPaths;
 #[command(
 	name = "quant",
 	version,
-	about = "Quantify your life, and decide which AI may read it."
+	about = "whelmo: remember your life, and decide which AI may read it."
 )]
 struct Cli {
 	/// The vault directory. Defaults to the platform data dir.
@@ -265,7 +265,7 @@ enum Command {
 		#[arg(long = "class", value_enum, value_delimiter = ',')]
 		classes: Vec<ClassArg>,
 	},
-	/// See and manage the claims Quant holds about you (asks for the
+	/// See and manage the claims whelmo holds about you (asks for the
 	/// passphrase).
 	Claims {
 		#[command(subcommand)]
@@ -283,7 +283,7 @@ enum Command {
 		#[arg(long)]
 		agent: Option<String>,
 	},
-	/// Your profile: what you told Quant about yourself, then the rest by
+	/// Your profile: what you told whelmo about yourself, then the rest by
 	/// confidence (asks for the passphrase).
 	Profile,
 	/// Register custom streams for new hardware.
@@ -967,7 +967,7 @@ fn init(cx: &Ctx, no_keychain: bool) -> Result<()> {
 	if cx.paths.exists() {
 		bail!("a vault already exists at {}", cx.paths.root.display());
 	}
-	println!("Creating a Quant vault at {}.", cx.paths.root.display());
+	println!("Creating a whelmo vault at {}.", cx.paths.root.display());
 	println!(
 		"Choose a passphrase of at least {} characters. Without it the vault cannot be",
 		quant_crypto::MIN_PASSPHRASE
@@ -1406,7 +1406,7 @@ async fn learn(cx: &Ctx, action: LearnAction) -> Result<()> {
 async fn mcp(cx: &Ctx, scopes: &[String], setup: bool) -> Result<()> {
 	if setup {
 		let exe = std::env::current_exe()?;
-		println!("Register Quant with Claude Code:\n");
+		println!("Register whelmo with Claude Code:\n");
 		println!(
 			"  claude mcp add quant -- {} mcp --profile {}",
 			exe.display(),
@@ -1462,7 +1462,7 @@ async fn link(cx: &Ctx, host: Option<String>, port: Option<u16>) -> Result<()> {
 			.build()
 	);
 	println!("{link}\n");
-	println!("Paste this link into the Quant app on your phone. The app shows a pairing code");
+	println!("Paste this link into the whelmo app on your phone. The app shows a pairing code");
 	println!("and the command that approves it: `quant approve <code>` with the scopes the");
 	println!("phone should write, such as");
 	println!("--scope health:write --scope motion:write --scope location:write --scope apps:write");

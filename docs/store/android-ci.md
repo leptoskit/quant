@@ -1,6 +1,6 @@
 # Android store CI
 
-This workflow is the signing and verification layer for the Quant phone
+This workflow is the signing and verification layer for the whelmo phone
 artifacts. It does not modify the app's Gradle build or `leptoskit.toml`, and
 it never calls a Google Play or Solana store API. It has two destinations:
 

@@ -1,6 +1,6 @@
 [package]
 name = "quant_access"
-description = "Scopes, grants, rate limits, request signing, redaction, and the audit chain that guard a Quant vault."
+description = "Scopes, grants, rate limits, request signing, redaction, and the audit chain that guard a whelmo vault."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

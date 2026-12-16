@@ -1,22 +1,30 @@
-# Brand
+# whelmo
 
-The Quant mark is the letter Q drawn as a measurement. Its left side is one continuous stroke; its right side breaks into five dots that shrink as they go, like a signal being sampled: life is continuous, and Quant measures it in discrete quanta. The coral tail is the one thing that leaves the circle, the reading you choose to let out.
+A violet wave folds into a w. The coral sun is the one thing you can pick out above the swell, like a pattern emerging from a busy day. The space between the two shapes keeps the sun distinct even in a one-colour menu bar.
 
-| File              | Use                                                                                                                                                |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mark.svg`        | The mark in color; follows the reader's light or dark appearance.                                                                                   |
-| `lockup.svg`      | The mark with the monoline wordmark.                                                                                                                |
-| `wordmark.svg`    | The wordmark alone, in `currentColor`.                                                                                                              |
-| `mono.svg`        | One color (`currentColor`), for template images such as the menu-bar icon (`assets/app/tray/icon.png`).                                             |
-| `icon.svg`        | The macOS app icon: the mark on the 824-pixel rounded square of Apple's 1024-pixel grid; set as `[app.icons.macos].image` in `leptoskit.toml`.    |
-| `icon-square.svg` | Full bleed, for platforms that mask the icon themselves (iOS, Android adaptive icons) and social previews; set as `[app.icons].image`.             |
-| `splash.svg`      | The launch-screen image: the mark centred on a transparent 1024 canvas inside Android 12's circle; set as `[app.launch_screen].image`.             |
+Always write whelmo in lowercase, even at the start of a sentence. The hand-drawn w echoes the wave, the e tilts up like a smile and the l curls at the foot. Keep the lettering as outlines so every platform shows the same name.
 
-Colors: Night `#0E0C24` (icon gradient from `#1A1645`), violet `#9D90FF` on dark and `#5B4CF5` on light, coral `#FF7A59` on dark and `#F0603C` on light. The phone app's full palette lives in `crates/quant_app/src/theme.rs`.
+| File | Use |
+| --- | --- |
+| `mark.svg` | Standalone symbol. The landing favicon is an identical copy. |
+| `lockup.svg` | Symbol and name, with light and dark colours for use on paper or night. |
+| `wordmark.svg` | Lettering alone. Set `color` on the inline SVG to choose its ink. |
+| `mono.svg` | Single-colour symbol in `currentColor`. Source for the 36 × 36 RGBA tray template. |
+| `icon.svg` | macOS icon with an 824 × 824 rounded tile inside the 1024 grid. |
+| `icon-square.svg` | Opaque, full-bleed app icon for platforms that apply their own mask. |
+| `splash.svg` | Transparent 1024 launch image. The 512 symbol sits in the middle, so a 200 px launch image lines up with the 100 px app drawing. |
 
-To redraw the menu-bar icon after changing the mark:
+Use violet `#5B4CF5` and coral `#E04F2C` on light surfaces. On night `#0E0C24`, use violet `#9D90FF`, coral `#FF7A59` and lettering `#F4F1FF`. The landing page uses its own paper and chalk inks. Keep the icon gradients on the app tiles only.
+
+## Updating the artwork
+
+The app and landing page share `geometry.rs`. Its tests compare the wave, sun and lettering with these exports. Keep the path order and coordinates in sync. Leave at least one sun radius of clear space around the mark in layouts. At small sizes use the symbol on its own.
+
+From the repository root, regenerate the favicon and tray template with ImageMagick 7, then check the artwork.
 
 ```sh
-sed 's/viewBox="0 0 512 512"/viewBox="48 48 416 416"/; s/currentColor/#000000/g' assets/brand/mono.svg > /tmp/tray.svg
-magick -background none -density 300 /tmp/tray.svg -resize 36x36 assets/app/tray/icon.png
+cp assets/brand/mark.svg assets/landing/favicon.svg
+magick -background none -size 576x576 assets/brand/mono.svg \
+  -filter Box -resize 36x36 -depth 8 -strip PNG32:assets/app/tray/icon.png
+xmllint --nonet --noout assets/brand/*.svg assets/landing/favicon.svg
 ```

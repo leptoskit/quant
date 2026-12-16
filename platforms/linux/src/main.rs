@@ -61,11 +61,11 @@ mod application {
 		let host = Rc::new(RefCell::new(host));
 		let plugins = Rc::new(RefCell::new(plugins));
 		let failure = Rc::new(RefCell::new(None));
-		let window =
-			host.borrow()
-				.surface()
-				.backend()
-				.create_window("Quant", INITIAL_WIDTH, INITIAL_HEIGHT);
+		let window = host.borrow().surface().backend().create_window(
+			"whelmo",
+			INITIAL_WIDTH,
+			INITIAL_HEIGHT,
+		);
 		let frames = Rc::new(RiveFrames {
 			host: Rc::downgrade(&host),
 			window: window.downgrade(),

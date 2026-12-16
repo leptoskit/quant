@@ -39,7 +39,7 @@ class TileService : AndroidXTileService() {
     private fun entry(label: String): TimelineBuilders.TimelineEntry.Builder {
         val column = LayoutElementBuilders.Column.Builder()
             .setWidth(DimensionBuilders.expand())
-            .addContent(LayoutElementBuilders.Text.Builder().setText("Quant").build())
+            .addContent(LayoutElementBuilders.Text.Builder().setText("whelmo").build())
             .addContent(LayoutElementBuilders.Text.Builder().setText(label).build())
             .build()
 

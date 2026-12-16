@@ -1,6 +1,7 @@
 # Google Play listing draft
 
-**Status:** draft only. Do not upload or submit. The Android phone app is a
+**Status:** draft only. Submission and release are manual; this draft and the
+store workflows do not upload or submit. The Android phone app is a
 development build at the base revision and the release gates in
 [`docs/deployment-plan.md`](../../docs/deployment-plan.md) are open.
 
@@ -15,33 +16,36 @@ development build at the base revision and the release gates in
   dedicated Play track under the same listing (`docs/deployment-plan.md:651-663`)
 - Category suggestion for owner confirmation: Lifestyle (not Medical; recheck
   current Play categories before submission)
-- Contact/support: public GitHub issue tracker and deployed `/support` URL;
-  privacy policy: deployed `/privacy` URL. The final HTTPS origin is not set
-  in the repository (`deploy/landing/fly.toml` still has a template app name).
+- Contact/support: public GitHub issue tracker and proposed
+  `https://whelmo.com/support`; privacy policy: proposed
+  `https://whelmo.com/privacy`. The custom domain `whelmo.com` is purchased,
+  but these links are proposed store fields, not claims that either page is
+  already live; deploy and verify both HTTPS URLs and their content before
+  submission (see `docs/deployment-plan.md` section 12).
 
 ## Listing draft
 
 ### App name (max 30 characters)
 
 ```text
-Quant: Private Phone Collector
+whelmo Private Phone Collector
 ```
 
 ### Short description (max 80 characters)
 
 ```text
-Private phone collector for your own encrypted Quant vault.
+Local, private, specific: collect for your own whelmo vault.
 ```
 
 ### Full description (max 4000 characters)
 
 ```text
-Quant for Android is a private phone collector for a Quant vault that you run on your own computer. It records the readings you allow, queues them in an encrypted local spool while offline, and delivers them to your vault over TLS pinned to the pairing link's certificate fingerprint. It is a companion app, not a standalone service, and does not create a Quant account or cloud vault.
+Make sense of your life. whelmo for Android is a local, private, and specific phone collector for a whelmo vault that you run on your own computer. It records the readings you allow, queues them in an encrypted local spool while offline, and delivers them to your vault over TLS pinned to the pairing link's certificate fingerprint. It is a companion app, not a standalone service, and does not create a whelmo account or cloud vault.
 
 PAIRING PREREQUISITES
-- A Quant vault and daemon running on your computer and reachable from the phone over your local network, or through a configured relay.
-- A quant://link from quant link on the computer or Connect a phone in desktop Quant.
-- Open the link on the phone or paste it into Quant. Review the Connect card, tap Connect, then approve the matching pairing code on your computer with the write scopes you choose. Opening a link alone does not pair a phone; you choose Connect and approve the code.
+- A whelmo vault and daemon running on your computer and reachable from the phone over your local network, or through a configured relay.
+- A quant://link from quant link on the computer or Connect a phone in desktop whelmo.
+- Open the link on the phone or paste it into whelmo. Review the Connect card, tap Connect, then approve the matching pairing code on your computer with the write scopes you choose. Opening a link alone does not pair a phone; you choose Connect and approve the code.
 - The app does not scan QR codes and requests no camera permission. Use the phone's camera or another QR reader to open the link.
 
 WHAT THE COLLECTOR RECORDS (ONLY WITH YOUR PERMISSION)
@@ -51,14 +55,14 @@ WHAT THE COLLECTOR RECORDS (ONLY WITH YOUR PERMISSION)
 - Health Connect records you allow, such as heart rate, resting heart rate, HRV, SpO2, steps, sleep, workouts, skin temperature, calories, distance and floors.
 - Steps and motion activity where granted (health.steps, motion.*).
 - Readings from paired Bluetooth health sensors (heart rate, HRV, SpO2, skin temperature and generic sensor.ble.*) where Bluetooth is granted.
-- Watch companion readings only if you pair a Wear OS Quant development build.
+- Watch companion readings only if you pair a Wear OS whelmo development build.
 
 By default the phone pairs as a write-only collector using write scopes; those scopes do not grant read access to vault data. Each permission is requested separately when you ask for that source. Turning off Collect on this phone stops capture and discards incoming readings.
 
 OPTIONAL VAULT AND ASK TABS
 You can request a separate companion identity with its own key and an owner-approved grant:
 - Vault (summary scopes): browse permitted streams and view bounded counts, averages, durations and units over 24 hours or 7 days. Vault shows permitted summaries, not raw records, text or media, and does not receive your passphrase.
-- Ask (companion:write): send a question to an approved agent in your vault and read the agent's submitted reply and citations once that agent answers. Quant does not invent a reply.
+- Ask (companion:write): send a question to an approved agent in your vault and read the agent's submitted reply and citations once that agent answers. whelmo does not invent a reply.
 Either capability can work alone, changes need owner approval on your computer, and collection and delivery work without either. Companion results are kept in memory only.
 
 PRIVACY AND STORAGE
@@ -70,12 +74,12 @@ PRIVACY AND STORAGE
 CURRENT LIMITS
 This is an early development build. Collection stops when you swipe the app away or restart the phone until you open it again. The app does not record calls or ambient microphone audio.
 
-Quant is open source under the Unlicense. Source, phone guide and support are at github.com/leptoskit/quant.
+whelmo is open source under the Unlicense. Source, phone guide and support are at github.com/leptoskit/whelmo.
 ```
 
 ## Review notes for the Play Console (draft)
 
-- **App access:** The app requires a reachable owner-run Quant vault and
+- **App access:** The app requires a reachable owner-run whelmo vault and
   owner approval of a pairing code. It has no account login. Provide a safe
   reviewer procedure or synthetic test vault in the review notes; do not put
   pairing links, vault keys, passphrases, or owner data in the repository or
@@ -109,6 +113,6 @@ Quant is open source under the Unlicense. Source, phone guide and support are at
 | Device measurements and permission lifecycle | Open. Repeat emulator checks and physical-device permission/background/battery/thermal/network-loss/low-storage tests on the exact candidate; the recorded emulator pilot is on an earlier revision. | `docs/deployment-plan.md:617-628,859-891`, `docs/phone.md:494-514` |
 | 16 KB page compatibility | Open. Check generated APKs and ELF libraries before Play testing. | `docs/deployment-plan.md:718-725` |
 | Play Data Safety and health/background-location/Usage Access declarations | Open. Owner completes current console forms; map collected location, health/fitness, app activity, device/power and motion data, encryption in transit, local app-data deletion by uninstall, and separate owner deletion of delivered vault data. Revocation stops the vault accepting the phone but does not delete delivered readings. Recheck current Play policy online. | `docs/phone.md:40-58,452-481`, `platforms/android/app/src/main/AndroidManifest.xml:9-19`, `docs/deployment-plan.md:643-647` |
-| Privacy policy and support URLs | Open. Deploy landing with `/privacy` and `/support`, then supply real public HTTPS URLs; no production origin is checked in. | `deploy/landing/fly.toml:1-7`, `docs/landing.md`, `crates/landing_app/src/routes/privacy.rs`, `crates/landing_app/src/routes/support.rs` |
+| Privacy policy and support URLs | Open. Proposed store links are `https://whelmo.com/support` and `https://whelmo.com/privacy` on the purchased `whelmo.com` domain. Deploy the landing site, verify both HTTPS URLs return the intended pages, and record the verified links before submission; this draft does not claim they are already live. | `docs/deployment-plan.md` section 12, `docs/landing.md`, `crates/landing_app/src/routes/privacy.rs`, `crates/landing_app/src/routes/support.rs` |
 | Wear OS listing split | Open. The watch is a separate AAB/track and separate listing scope; do not advertise watch hardware support as part of this phone AAB until its own gates pass. | `docs/deployment-plan.md:651-663,619` |
 | Solana dApp Store cross-listing | Open. The same Android package has no Solana features at this revision; see [the Solana draft](solana-dapp-store.md). Do not cross-list without store eligibility confirmation. | Repository-wide absence of Solana code |

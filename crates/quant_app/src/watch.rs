@@ -214,7 +214,7 @@ pub fn WatchScreen(state: State) -> Element {
 		View()
 			.class("items-center justify-center gap-2 px-6 py-7")
 			.child(
-				Text("QUANT")
+				Text("whelmo")
 					.class("text-[10px] font-semibold text-amber-300")
 					.test_id("watch-title"),
 			)

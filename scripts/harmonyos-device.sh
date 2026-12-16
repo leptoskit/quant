@@ -94,7 +94,7 @@ verify_hap() {
 		 .module.name == "entry" and .module.type == "entry" and
 		 (.module.deviceTypes | sort) == $types)
 	' >/dev/null; then
-		fail "HAP is not the Quant entry module for $target (deviceTypes $device_types): $source_hap"
+		fail "HAP is not the whelmo entry module for $target (deviceTypes $device_types): $source_hap"
 	fi
 	if ! java -jar "$sign_tool" verify-app -inFile "$package" \
 		-outCertChain "$scratch/chain.cer" -outProfile "$scratch/profile.p7b" ||

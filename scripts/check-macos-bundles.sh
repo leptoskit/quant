@@ -38,10 +38,10 @@ for target in desktop-preview desktop; do
   scripts/build-macos.sh "$target" "$@"
   if [[ $target == desktop ]]; then
     id=dev.leptoskit.quant
-    name=Quant
+    name=whelmo
   else
     id=dev.leptoskit.quant.preview
-    name='Quant Preview'
+    name='whelmo Preview'
   fi
   echo "Verifying $target"
   codesign --verify --deep --strict --verbose=2 -R="identifier \"$id\"" "$app"

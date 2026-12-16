@@ -15,7 +15,7 @@ private func quantDesktopStop()
 @MainActor
 final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     fileprivate static let isPreview = Bundle.main.bundleIdentifier == "dev.leptoskit.quant.preview"
-    fileprivate static let windowTitle = isPreview ? "Quant Preview" : "Quant"
+    fileprivate static let windowTitle = isPreview ? "whelmo Preview" : "whelmo"
     private var window: NSWindow?
     private var controller: LeptosKitMacViewController?
     private var terminating = false
@@ -41,7 +41,7 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ?? FileManager.default.temporaryDirectory
         let cache = caches.appendingPathComponent(Bundle.main.bundleIdentifier ?? "Quant")
         guard quantDesktopStart(cache.path) == 0 else {
-            fail(CocoaError(.featureUnsupported), title: "Quant couldn't start")
+            fail(CocoaError(.featureUnsupported), title: "whelmo couldn't start")
             return
         }
         Snapshots.startIfAsked(self)
@@ -66,7 +66,7 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 wasm: Data(contentsOf: url), register: GeneratedPlugins.register
             )
         } catch {
-            fail(error, title: "Quant couldn't open its window")
+            fail(error, title: "whelmo couldn't open its window")
             return nil
         }
         let window = NSWindow(
@@ -135,7 +135,7 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let app = NSMenu()
         app.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         if Self.isPreview {
-            app.addItem(withTitle: "Quit Quant Preview", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            app.addItem(withTitle: "Quit whelmo Preview", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         }
         appItem.submenu = app
         menu.addItem(appItem)

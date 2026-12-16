@@ -1,6 +1,6 @@
 [package]
 name = "quant_learn"
-description = "On-device learning for Quant: loopback embeddings and extraction with grounding rules, so captured text can never plant claims."
+description = "On-device learning for whelmo: loopback embeddings and extraction with grounding rules, so captured text can never plant claims."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

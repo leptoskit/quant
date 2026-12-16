@@ -96,7 +96,7 @@ jobs:
           - Previous: \`${CURRENT_VERSION}\`
           - Release: https://crates.io/crates/leptoskit/${TARGET_VERSION}
 
-          Every crate Quant uses and the \`leptoskit_cli\` build CLI published at
+          Every crate whelmo uses and the \`leptoskit_cli\` build CLI published at
           \`${TARGET_VERSION}\`, so the SDK and the CLI stay one release. Verification (\`ci\`,
           \`application-targets\` and \`containers\`) runs in
           [sync-leptoskit](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}).

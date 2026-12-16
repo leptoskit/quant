@@ -31,7 +31,7 @@ default_branch=${DEFAULT_BRANCH:-main}
 [[ $default_branch =~ ^[A-Za-z0-9._/-]+$ ]] || android_store_die "DEFAULT_BRANCH has unexpected characters"
 
 if ! app_version=$(android_store_app_version "$root"); then
-	android_store_die "leptoskit.toml does not describe the stable Quant Android package"
+	android_store_die "leptoskit.toml does not describe the stable whelmo Android package"
 fi
 version_code=$(android_store_version_code "${PHONE_VERSION_CODE:-}")
 

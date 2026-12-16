@@ -1,4 +1,4 @@
-//! Lightweight browser hydrator for the server-rendered Quant landing page.
+//! Lightweight browser hydrator for the server-rendered whelmo landing page.
 //!
 //! All page markup, hand-drawn Skribble SVGs, and appearance-scoped CSS rules
 //! (`data-lk-appearance="light"|"dark"`) are pre-rendered by SSR. In the
@@ -20,14 +20,14 @@ use web_sys::HtmlInputElement;
 use web_sys::Window;
 
 const STORAGE_KEY: &str = "quant-landing-appearance";
-const REPOSITORY: &str = "https://github.com/leptoskit/quant";
+const REPOSITORY: &str = "https://github.com/leptoskit/whelmo";
 const HELD_CLAIM: &str = "Prefers tea when travelling";
 
 const QUESTIONS: [(&str, &str); 5] = [
 	(
-		"Is Quant open source?",
-		"Yes. The vault, the daemon, the CLI, the MCP server, the relay and this site are all in \
-		 one repository, released under the Unlicense: public domain, no strings.",
+		"Is whelmo open source?",
+		"Yes. The vault, the daemon, the CLI, the MCP server, the relay and this site live in one \
+		 repository under the Unlicense: public domain, no strings.",
 	),
 	(
 		"Does any server ever hold my key?",
@@ -37,11 +37,11 @@ const QUESTIONS: [(&str, &str); 5] = [
 	),
 	(
 		"Can I get my data out, and delete it?",
-		"Nothing is held anywhere but your vault. You can read it back through the CLI (quant \
-		 search, quant series, quant overview), and save audio as an .m4a with quant rewind \
-		 export. quant purge deletes records by stream and time range, with their derived \
-		 records, claims and embeddings, and secure_delete overwrites the pages. Purging needs \
-		 your passphrase.",
+		"Nothing is held anywhere but your vault. You can read your history back with quant \
+		 search, quant series and quant overview, save audio as an .m4a with quant rewind export, \
+		 or delete records by stream and time range with quant purge, along with their derived \
+		 records, claims and embeddings; secure_delete overwrites the pages. Purging needs your \
+		 passphrase.",
 	),
 	(
 		"What if an agent has a shell on my machine?",

@@ -365,7 +365,7 @@ jobs:
             --file scripts/store/macos/monosecret.toml \
             --profile ci \
             --scope build \
-            --reason "Quant macOS Developer ID release verification for ${CANDIDATE_COMMIT}" \
+            --reason "whelmo macOS Developer ID release verification for ${CANDIDATE_COMMIT}" \
             -- bash scripts/store/macos/sign.sh \
               --repo "$GITHUB_WORKSPACE" \
               --commit "$CANDIDATE_COMMIT" \

@@ -1,6 +1,6 @@
 //! The phone's one palette, and the mark it draws.
 //!
-//! Quant is always night: every color here is picked against `#0E0C24`, so
+//! whelmo uses a night palette. Each color is picked against `#0E0C24`, so
 //! the system controls (such as the collecting switch) draw dark too. The
 //! phone and the desktop window share the mark and the icons; the window's
 //! own classes are in [`crate::ui`].
@@ -11,12 +11,14 @@ use leptoskit::native::Color;
 use leptoskit::native::Paint;
 use leptoskit::native::PathData;
 use leptoskit::native::Stroke;
-use leptoskit::native::StrokeScaling;
 use leptoskit::native::VectorPath;
 use leptoskit::native::ViewBox;
 use leptoskit::prelude::Element;
 use leptoskit::prelude::Vector;
 use leptoskit::prelude::View;
+
+#[path = "../../../assets/brand/geometry.rs"]
+mod geometry;
 
 /// The full-screen container: night fills the window.
 pub const SCREEN: &str = "flex-1 min-h-screen bg-[#0E0C24]";
@@ -95,182 +97,37 @@ pub const ICON_BAD: &str = "w-5 h-5 text-[#FF8FA3]";
 
 /// The mark's violet.
 pub const VIOLET: Color = Color::rgba(0x9D, 0x90, 0xFF, 0xFF);
-/// The tail that leaves the circle.
+/// The sun above the wave.
 pub const CORAL: Color = Color::rgba(0xFF, 0x7A, 0x59, 0xFF);
-/// The wordmark's ink.
-pub const INK: Color = Color::rgba(0xF4, 0xF1, 0xFF, 0xFF);
-/// The splash's one breath of ring, translucent violet.
+
+/// These layers share the same frame as the static mark and system splash.
 #[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
-pub const HALO: Color = Color::rgba(0x9D, 0x90, 0xFF, 0x66);
-
-/// The Q's continuous left side.
-const MARK_ARC: &str = "M301.55 426A176 176 0 1 1 256 80";
-/// The coral tail that leaves the circle.
-const MARK_TAIL: &str = "M330.95 330.95L429.95 429.95";
-/// The five dots, as (centre x, centre y, radius), shrinking clockwise.
-const MARK_DOTS: [(f32, f32, f32); 5] = [
-	(321.93, 92.82, 24.0),
-	(378.26, 129.4, 20.88),
-	(416.78, 184.41, 17.76),
-	(431.89, 249.86, 14.64),
-	(421.39, 316.2, 11.52),
-];
-/// The mark's stroke width, in view box units.
-const MARK_STROKE: f32 = 48.0;
-
-/// The mark's view box.
-fn mark_box() -> ViewBox {
-	ViewBox::new(0.0, 0.0, 512.0, 512.0).expect("a positive size")
-}
-
-/// A mark stroke: in the drawing's own units, so it scales with the mark.
-fn mark_stroke(color: Color) -> Stroke {
-	Stroke::new(color, MARK_STROKE)
-		.expect("a positive width")
-		.round()
-		.scaling(StrokeScaling::Drawing)
-}
-
-/// A path stroked as given.
-fn stroked(data: PathData, stroke: Stroke) -> VectorPath {
-	VectorPath::new(data).stroke(stroke)
-}
-
-/// Parsed paths for the mark: arc, five dots, and tail, cached once.
-fn logo_paths() -> &'static [VectorPath; 7] {
-	static PATHS: OnceLock<[VectorPath; 7]> = OnceLock::new();
-	PATHS.get_or_init(|| {
-		let arc = stroked(
-			PathData::parse(MARK_ARC).expect("a valid arc"),
-			mark_stroke(VIOLET),
-		);
-		let dot = |(x, y, radius)| {
-			VectorPath::new(PathData::circle(x, y, radius).expect("a positive radius")).fill(VIOLET)
-		};
-		let tail = stroked(
-			PathData::parse(MARK_TAIL).expect("a valid tail"),
-			mark_stroke(CORAL),
-		);
-		[
-			arc,
-			dot(MARK_DOTS[0]),
-			dot(MARK_DOTS[1]),
-			dot(MARK_DOTS[2]),
-			dot(MARK_DOTS[3]),
-			dot(MARK_DOTS[4]),
-			tail,
-		]
-	})
-}
-
-/// The Q's continuous left side, as its own full-size layer.
-#[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
-pub fn mark_arc() -> Element {
-	Vector(mark_box())
+pub fn mark_wave() -> Element {
+	Vector(geometry::mark_box())
 		.class("absolute inset-0")
-		.path(logo_paths()[0].clone())
+		.path(geometry::wave().fill(VIOLET))
 }
 
-/// One of the five dots, as its own full-size layer, so it rotates and
-/// scales about the mark's centre with every other layer.
+/// The sun moves independently of the wave on launch.
 #[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
-pub fn mark_dot(index: usize) -> Element {
-	Vector(mark_box())
+pub fn mark_sun() -> Element {
+	Vector(geometry::mark_box())
 		.class("absolute inset-0")
-		.path(logo_paths()[1..=MARK_DOTS.len()][index].clone())
+		.path(geometry::sun().fill(CORAL))
 }
 
-/// The coral tail that leaves the circle.
-#[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
-pub fn mark_tail() -> Element {
-	Vector(mark_box())
-		.class("absolute inset-0")
-		.path(logo_paths()[6].clone())
-}
-
-/// The soft ring the splash breathes out from the mark.
-#[cfg(any(not(target_arch = "wasm32"), feature = "phone"))]
-pub fn mark_halo() -> Element {
-	static HALO_PATH: OnceLock<VectorPath> = OnceLock::new();
-	let path = HALO_PATH.get_or_init(|| {
-		stroked(
-			PathData::circle(256.0, 256.0, 176.0).expect("a positive radius"),
-			Stroke::new(HALO, 6.0)
-				.expect("a positive width")
-				.scaling(StrokeScaling::Drawing),
-		)
-	});
-	Vector(mark_box())
-		.class("absolute inset-0 opacity-0")
-		.path(path.clone())
-}
-
-/// The static mark: the arc, the five dots and the tail in one square. The
-/// caller gives it a size, such as `"w-8 h-8"`.
+/// The complete whelmo mark in a square frame.
 pub fn logo(size: &'static str) -> Element {
-	logo_paths()
-		.iter()
-		.cloned()
-		.fold(Vector(mark_box()).class(size), Element::path)
-		.accessibility_label("Quant")
+	Vector(geometry::mark_box())
+		.class(size)
+		.path(geometry::wave().fill(VIOLET))
+		.path(geometry::sun().fill(CORAL))
+		.accessibility_label("whelmo")
 }
 
-/// One letter of the wordmark.
-#[derive(Clone, Copy)]
-enum Letter {
-	/// A round letter, drawn as a circle.
-	Circle(f32, f32, f32),
-	/// A line the monoline letters trace.
-	Line(&'static str),
-}
-
-/// The wordmark's letters, in drawing order.
-const WORDMARK: [Letter; 7] = [
-	Letter::Circle(50.0, 50.0, 39.0),
-	Letter::Line("M89 11V150"),
-	Letter::Line("M139 11V50A39 39 0 0 0 217 50V11M217 11V89"),
-	Letter::Circle(306.0, 50.0, 39.0),
-	Letter::Line("M345 11V89"),
-	Letter::Line("M395 11V89M395 50A39 39 0 0 1 473 50V89"),
-	Letter::Line("M536 -36V62A27 27 0 0 0 563 89H574M512 11H570"),
-];
-
-/// The wordmark's view box, with room for the letters' strokes.
-fn wordmark_box() -> ViewBox {
-	ViewBox::new(-12.0, -48.0, 598.0, 210.0).expect("a positive size")
-}
-
-/// The wordmark's stroke: in the drawing's own units, so it scales.
-fn wordmark_stroke() -> Stroke {
-	Stroke::new(INK, 22.0)
-		.expect("a positive width")
-		.round()
-		.scaling(StrokeScaling::Drawing)
-}
-
-/// One wordmark letter as a painted path.
-fn wordmark_path(letter: Letter) -> VectorPath {
-	let data = match letter {
-		Letter::Circle(x, y, radius) => PathData::circle(x, y, radius).expect("a positive radius"),
-		Letter::Line(path) => PathData::parse(path).expect("a valid wordmark path"),
-	};
-	stroked(data, wordmark_stroke())
-}
-
-/// Parsed wordmark letter paths, cached once.
-fn wordmark_paths() -> &'static [VectorPath; 7] {
-	static PATHS: OnceLock<[VectorPath; 7]> = OnceLock::new();
-	PATHS.get_or_init(|| WORDMARK.map(wordmark_path))
-}
-
-/// The wordmark alone. Its ratio is 598:210, so `"w-[150px] h-[53px]"` is
-/// the splash size and `"w-[68px] h-[24px]"` sits in the top bar.
+/// The six outlined letters, centred within the caller's frame.
 pub fn wordmark(size: &'static str) -> Element {
-	wordmark_paths()
-		.iter()
-		.cloned()
-		.fold(Vector(wordmark_box()).class(size), Element::path)
-		.accessibility_label("quant")
+	geometry::wordmark().class(size).class("text-[#F4F1FF]")
 }
 
 /// A line icon, drawn in a 24 x 24 box.
@@ -523,24 +380,21 @@ mod tests {
 			let _ = icon.vector_path();
 		}
 
-		assert!(PathData::parse(MARK_ARC).is_ok());
-		assert!(PathData::parse(MARK_TAIL).is_ok());
-		assert_eq!(logo_paths().len(), 7);
-		let _ = logo("w-8 h-8");
-		let _ = mark_arc();
-		for index in 0..MARK_DOTS.len() {
-			let _ = mark_dot(index);
-		}
-		let _ = mark_tail();
-		let _ = mark_halo();
-
-		for letter in WORDMARK {
-			match letter {
-				Letter::Circle(x, y, radius) => assert!(PathData::circle(x, y, radius).is_ok()),
-				Letter::Line(path) => assert!(PathData::parse(path).is_ok(), "{path}"),
-			}
-		}
-		assert_eq!(wordmark_paths().len(), WORDMARK.len());
-		let _ = wordmark("w-[68px] h-[24px]");
+		let mark = logo("w-8 h-8");
+		assert_eq!(mark.props.accessibility_label.as_deref(), Some("whelmo"));
+		let drawing = mark.props.drawing.as_ref().expect("the static whelmo mark");
+		let wave = mark_wave();
+		let wave = wave.props.drawing.as_ref().expect("launch wave");
+		let sun = mark_sun();
+		let sun = sun.props.drawing.as_ref().expect("launch sun");
+		assert_eq!(drawing.view_box(), wave.view_box());
+		assert_eq!(drawing.view_box(), sun.view_box());
+		assert_eq!(drawing.paths(), [wave.paths(), sun.paths()].concat());
+		let name = wordmark("w-[68px] h-[24px]");
+		assert_eq!(name.props.accessibility_label.as_deref(), Some("whelmo"));
+		assert_eq!(
+			name.props.drawing.as_ref().expect("wordmark").paths().len(),
+			6
+		);
 	}
 }

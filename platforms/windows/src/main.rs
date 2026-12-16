@@ -61,7 +61,7 @@ mod application {
 	static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 	pub(super) fn run() -> runtime::AppResult<()> {
-		let window = Rc::new(WindowsWindow::new("Quant", INITIAL_WIDTH, INITIAL_HEIGHT)?);
+		let window = Rc::new(WindowsWindow::new("whelmo", INITIAL_WIDTH, INITIAL_HEIGHT)?);
 		WINDOW.store(window.handle().0 as isize, Ordering::Release);
 		let mut backend = WindowsBackend::new()?;
 		backend.set_dpi(window.dpi());

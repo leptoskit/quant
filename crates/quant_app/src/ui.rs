@@ -328,7 +328,7 @@ use kit::Tone;
 /// The steps under the pairing QR code.
 const PHONE_SCAN: &str = "Open the camera on your phone and point it at this code.";
 const PHONE_FALLBACK: &str = "If the camera can't open quant:// links, select the link below and \
-                              copy it into the Quant app on your phone.";
+                              copy it into the whelmo app on your phone.";
 const PHONE_APPROVE: &str =
 	"When the phone appears under Agents, check its pairing code matches, then approve it.";
 
@@ -791,10 +791,10 @@ fn body(state: &State) -> Element {
 
 fn link_card(link: &Link, daemon: Option<&str>) -> Element {
 	let (title, detail) = match link {
-		Link::Starting => ("Connecting to Quant…".to_owned(), String::new()),
+		Link::Starting => ("Connecting to whelmo…".to_owned(), String::new()),
 		Link::Unreachable { reason } => {
 			(
-				"Quant isn't running".to_owned(),
+				"whelmo isn't running".to_owned(),
 				format!("Start it with `quant service install` or `quant daemon`. ({reason})"),
 			)
 		}
@@ -802,7 +802,7 @@ fn link_card(link: &Link, daemon: Option<&str>) -> Element {
 			(
 				format!("Waiting for approval · {code}"),
 				format!(
-					"Run `quant approve {code}` in a terminal, or unlock and approve “Quant \
+					"Run `quant approve {code}` in a terminal, or unlock and approve “whelmo \
 					 desktop” under Agents."
 				),
 			)
@@ -810,7 +810,7 @@ fn link_card(link: &Link, daemon: Option<&str>) -> Element {
 		Link::Revoked => {
 			(
 				"Access revoked".to_owned(),
-				"The owner revoked this app. Delete desktop.identity.json from Quant's clients \
+				"The owner revoked this app. Delete desktop.identity.json from whelmo's clients \
 				 folder to pair it again."
 					.to_owned(),
 			)
@@ -859,7 +859,7 @@ fn phone_card_for(state: &State, panel: PhonePanel) -> Element {
 						.child(Text("Your phone").class(CARD_TITLE))
 						.child(
 							Text(
-								"Pair the Quant app on your phone with this computer. The phone \
+								"Pair the whelmo app on your phone with this computer. The phone \
 								 sends what it notices here; your vault stays on this computer.",
 							)
 							.class(MUTED),
@@ -1012,7 +1012,7 @@ fn moments_tab(state: &State) -> Element {
 				(
 					live,
 					if !live {
-						Some("Quant isn't connected right now.")
+						Some("whelmo isn't connected right now.")
 					} else if stalled {
 						Some("Only audio already recorded can be saved.")
 					} else {
@@ -1715,7 +1715,7 @@ fn devices_tab(state: &State) -> Element {
 		.child(kit::page(
 			"Devices",
 			"Your phone sends what it notices to this computer. The devices below can also unlock \
-			 Quant.",
+			 whelmo.",
 			None,
 		))
 		.child(phone_card(&phone))
@@ -1747,7 +1747,7 @@ fn devices_tab(state: &State) -> Element {
 					let unlock = state.clone();
 					View()
 						.class("gap-3")
-						.child(Text("CAN UNLOCK QUANT").class(EYEBROW))
+						.child(Text("Can unlock whelmo").class(EYEBROW))
 						.child(
 							View()
 								.class(
@@ -1787,7 +1787,7 @@ fn this_computer(state: &State) -> Element {
 				.class("gap-3")
 				.child(Text("THIS COMPUTER").class(EYEBROW))
 				.child(View().class(CARD).child(kit::setting(
-					"Open Quant at login",
+					"Open whelmo at login",
 					"Start recording as soon as you sign in to this computer.",
 					enabled,
 					"open-at-login",
@@ -1809,7 +1809,7 @@ fn devices_view(
 	let touch_id = availability.available || availability.reason.is_some() || device_id.is_some();
 	let mut list = View()
 		.class("gap-3")
-		.child(Text("CAN UNLOCK QUANT").class(EYEBROW));
+		.child(Text("Can unlock whelmo").class(EYEBROW));
 	if devices.is_empty() {
 		list = list.child(
 			View()
@@ -1823,7 +1823,7 @@ fn devices_view(
 				))
 				.child(
 					Text(
-						"Only your passphrase unlocks Quant. Devices you enroll, such as a Mac \
+						"Only your passphrase unlocks whelmo. Devices you enroll, such as a Mac \
 						 with Touch ID, show here.",
 					)
 					.class("flex-1 text-[13px] leading-relaxed text-[#B4AEE0]"),
@@ -1942,7 +1942,7 @@ fn device_row(
 				.class("gap-3 mt-2 p-3 rounded-xl border border-[#7A2E45] bg-[#2A1222]")
 				.child(
 					Text(format!(
-						"{} won't be able to unlock Quant any more. Your passphrase still will.",
+						"{} won't be able to unlock whelmo any more. Your passphrase still will.",
 						device.label
 					))
 					.class(BODY)
@@ -2114,9 +2114,9 @@ fn action_words(action: &str) -> Option<&'static str> {
 		"grant.revoke" => "Removed an agent's access",
 		"pair.request" => "Asked to read your memory",
 		"pair.deny" => "Was turned away",
-		"owner.unlock" => "Unlocked Quant",
-		"owner.lock" => "Locked Quant",
-		"capture.configure" => "Changed what Quant records",
+		"owner.unlock" => "Unlocked whelmo",
+		"owner.lock" => "Locked whelmo",
+		"capture.configure" => "Changed what whelmo records",
 		"capture.pause" => "Paused recording",
 		"capture.resume" => "Resumed recording",
 		"stream.register" => "Added a device",
@@ -2252,7 +2252,7 @@ fn outcome_badge(outcome: &str) -> Element {
 fn locked(state: &State, title: &str, text: &str) -> Element {
 	View()
 		.class("gap-5")
-		.child(kit::page(title, "Private until you unlock Quant.", None))
+		.child(kit::page(title, "Private until you unlock whelmo.", None))
 		.child(lock_card(state, text))
 }
 
@@ -2269,7 +2269,7 @@ fn lock_card(state: &State, text: &str) -> Element {
 		.child(
 			View()
 				.class("items-center gap-1.5")
-				.child(Text("Quant is locked").class("text-xl font-bold text-[#F4F1FF]"))
+				.child(Text("whelmo is locked").class("text-xl font-bold text-[#F4F1FF]"))
 				.child(
 					Text(text.to_owned())
 						.class("max-w-[380px] text-sm leading-relaxed text-center text-[#B4AEE0]"),
@@ -2360,7 +2360,7 @@ pub(crate) mod touch_id {
 			state.problem.set(reply.error);
 			return;
 		};
-		match keys.sign(ALIAS, &message, "Unlock Quant").await {
+		match keys.sign(ALIAS, &message, "Unlock whelmo").await {
 			Ok(signature) => {
 				let reply = crate::bridge::send(&Command::UnlockWithDevice {
 					device,
@@ -2498,16 +2498,15 @@ pub fn finish_phone_link(
 	if current.load(Ordering::SeqCst) != generation {
 		return;
 	}
-	let panel = match reply.data {
-		Some(ReplyData::PhoneLink(link)) if reply.ok => PhonePanel::Ready(link),
-		_ => {
-			PhonePanel::Unavailable(
-				reply
-					.error
-					.unwrap_or_else(|| "Quant didn't return a pairing link. Try again.".to_owned()),
-			)
-		}
-	};
+	let panel =
+		match reply.data {
+			Some(ReplyData::PhoneLink(link)) if reply.ok => PhonePanel::Ready(link),
+			_ => {
+				PhonePanel::Unavailable(reply.error.unwrap_or_else(|| {
+					"whelmo didn't return a pairing link. Try again.".to_owned()
+				}))
+			}
+		};
 	phone.set(panel);
 }
 
@@ -2583,9 +2582,9 @@ fn locked_detail(snapshot: &Snapshot) -> String {
 			"Not recording. No source is running.".to_owned()
 		}
 		Link::Ready => "Still recording.".to_owned(),
-		Link::Starting => "Connecting to Quant…".to_owned(),
+		Link::Starting => "Connecting to whelmo…".to_owned(),
 		Link::Pending { .. } => "Waiting for the owner to approve this app.".to_owned(),
-		Link::Unreachable { .. } => "Offline. Start Quant to resume.".to_owned(),
+		Link::Unreachable { .. } => "Offline. Start whelmo to resume.".to_owned(),
 		Link::Revoked => "Access revoked. Pair this app again to use it.".to_owned(),
 	}
 }
@@ -2997,7 +2996,7 @@ mod tests {
 				.props
 				.text
 				.as_deref(),
-			Some("Offline. Start Quant to resume.")
+			Some("Offline. Start whelmo to resume.")
 		);
 	}
 
@@ -3029,10 +3028,10 @@ mod tests {
 		// Changing capture needs the vault open: the tap opens the sidebar's
 		// unlock prompt instead of queuing a command for a later unlock.
 		tester.tap(&Finder::test_id("resume")).unwrap();
-		tester.get_by_text("Quant is locked").unwrap();
+		tester.get_by_text("whelmo is locked").unwrap();
 		assert!(sent.lock().unwrap().is_empty());
 		tester.tap(&Finder::test_id("unlock-cancel")).unwrap();
-		assert!(tester.query_by_text("Quant is locked").unwrap().is_none());
+		assert!(tester.query_by_text("whelmo is locked").unwrap().is_none());
 		assert!(sent.lock().unwrap().is_empty());
 	}
 
@@ -3043,14 +3042,14 @@ mod tests {
 		tester.tap(&Finder::test_id("tab-Clips")).unwrap();
 		assert_eq!(state.tab.get(), Tab::Moments);
 		tester.tap(&Finder::test_id("unlock-open-compact")).unwrap();
-		tester.get_by_text("Quant is locked").unwrap();
+		tester.get_by_text("whelmo is locked").unwrap();
 	}
 
 	#[test]
 	fn the_passphrase_is_sent_once_and_cleared() {
 		let (mut tester, state, sent) = harness(ready());
 		tester.tap(&Finder::test_id("unlock-open")).unwrap();
-		tester.get_by_text("Quant is locked").unwrap();
+		tester.get_by_text("whelmo is locked").unwrap();
 		tester
 			.enter_text(&Finder::test_id("passphrase"), "correct horse")
 			.unwrap();
@@ -3080,7 +3079,7 @@ mod tests {
 			.enter_text(&Finder::test_id("passphrase"), "half typed")
 			.unwrap();
 		tester.tap(&Finder::test_id("unlock-cancel")).unwrap();
-		assert!(tester.query_by_text("Quant is locked").unwrap().is_none());
+		assert!(tester.query_by_text("whelmo is locked").unwrap().is_none());
 		assert_eq!(state.tab.get(), Tab::Status);
 		assert!(!state.unlocking.get());
 		assert_eq!(state.passphrase.get(), "");
@@ -3096,7 +3095,7 @@ mod tests {
 			.unwrap();
 		tester.tap(&Finder::test_id("tab-Clips")).unwrap();
 		assert_eq!(state.tab.get(), Tab::Moments);
-		assert!(tester.query_by_text("Quant is locked").unwrap().is_none());
+		assert!(tester.query_by_text("whelmo is locked").unwrap().is_none());
 		assert!(!state.unlocking.get());
 		assert_eq!(state.passphrase.get(), "");
 
@@ -3105,7 +3104,7 @@ mod tests {
 		tester.pump();
 		state.snapshot.set(ready());
 		tester.pump();
-		assert!(tester.query_by_text("Quant is locked").unwrap().is_none());
+		assert!(tester.query_by_text("whelmo is locked").unwrap().is_none());
 	}
 
 	#[test]
@@ -3122,7 +3121,7 @@ mod tests {
 
 		state.snapshot.set(ready());
 		tester.pump();
-		assert!(tester.query_by_text("Quant is locked").unwrap().is_none());
+		assert!(tester.query_by_text("whelmo is locked").unwrap().is_none());
 	}
 
 	#[test]
@@ -3497,7 +3496,7 @@ mod tests {
 		tester.tap(&Finder::test_id("tab-History")).unwrap();
 		tester
 			.get_by_text(
-				"Your history is private, even from this window. Unlock to see what Quant \
+				"Your history is private, even from this window. Unlock to see what whelmo \
 				 captured and delete any of it.",
 			)
 			.unwrap();
@@ -3707,7 +3706,7 @@ mod tests {
 		tester.tap(&Finder::test_id("tab-Capture")).unwrap();
 		tester
 			.get_by_text(
-				"Unlock to choose what Quant captures: the listener, calls, screenshots, and the \
+				"Unlock to choose what whelmo captures: the listener, calls, screenshots, and the \
 				 apps it never records.",
 			)
 			.unwrap();
@@ -4058,7 +4057,7 @@ mod tests {
 			.get_by_text("Unlock to manage owner devices.")
 			.unwrap();
 		tester.tap(&Finder::test_id("devices-unlock")).unwrap();
-		tester.get_by_text("Quant is locked").unwrap();
+		tester.get_by_text("whelmo is locked").unwrap();
 		tester.tap(&Finder::test_id("unlock-cancel")).unwrap();
 		assert_eq!(state.tab.get(), Tab::Devices);
 		tester.get_by_text("Connect a phone").unwrap();

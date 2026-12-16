@@ -1,4 +1,4 @@
-//! Where Quant runs: what is available now, and what is coming.
+//! Where whelmo runs: what is available now, and what is coming.
 
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
@@ -9,7 +9,7 @@ use crate::components::Para;
 use crate::components::Section;
 use crate::theme;
 
-/// One place Quant runs, and whether it can be had today.
+/// One place whelmo runs, and whether it can be had today.
 struct Platform {
 	/// The platform's name.
 	name: &'static str,
@@ -25,20 +25,20 @@ const PLATFORMS: [Platform; 4] = [
 	Platform {
 		name: "macOS menu bar",
 		body: "A remote for the daemon: see what each source is doing, pause and resume, save the \
-		       last minutes of audio, approve agents, and read the audit log. It can open at \
-		       login. You build it from source today; Touch ID unlock needs a build signed with \
+		       last minutes of audio, approve agents, and read the audit log. It opens at login \
+		       if you want. Build it from source today; Touch ID unlock needs a build signed with \
 		       your own Apple developer identity.",
 		available: true,
 	},
 	Platform {
 		name: "CLI and MCP server",
-		body: "quant on the command line, and quant mcp for Claude Code and other agents, \
-		       installed from source with cargo. The tools an agent sees follow its grant.",
+		body: "whelmo's command-line tools install as quant: quant on the command line, and quant \
+		       mcp for Claude Code and other agents. The tools an agent sees follow its grant.",
 		available: true,
 	},
 	Platform {
 		name: "Android collector",
-		body: "An always-on collector, built with leptoskit, that spools captures on the phone \
+		body: "An always-on collector, built with LeptosKit, that spools captures on the phone \
 		       and sends them to your vault. The daemon already accepts signed, write-only \
 		       uploads from devices; the app itself is not released yet.",
 		available: false,

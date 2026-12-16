@@ -1,6 +1,6 @@
 [package]
 name = "relay"
-description = "The Quant relay: a blind pipe between clients and quant daemon."
+description = "The whelmo relay: a blind pipe between clients and quant daemon."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

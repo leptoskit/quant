@@ -1,6 +1,6 @@
 [package]
 name = "quant_collector"
-description = "The phone side of Quant: an encrypted local spool capture code writes into, and an uploader that drains it to the desktop vault."
+description = "The phone side of whelmo: an encrypted local spool capture code writes into, and an uploader that drains it to the desktop vault."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

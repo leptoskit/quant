@@ -40,11 +40,11 @@ setting() {
 target=${LEPTOSKIT_APP_TARGET:-$(setting app default_target)}
 case "$target" in
     desktop)
-        name=Quant
+        name=whelmo
         role='<key>LSUIElement</key><true/>'
         ;;
     desktop-preview)
-        name='Quant Preview'
+        name='whelmo Preview'
         role=''
         ;;
     *)

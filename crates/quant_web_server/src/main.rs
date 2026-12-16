@@ -11,10 +11,10 @@ mod guest;
 mod web;
 
 #[derive(Parser)]
-#[command(about = "Serve the Quant owner console on IPv4 loopback")]
+#[command(about = "Serve the whelmo owner console on IPv4 loopback")]
 struct Args {
 	/// Use the same vault directory as `quant daemon`. Defaults to
-	/// `QUANT_HOME` or the platform's Quant data directory.
+	/// `QUANT_HOME` or the platform's whelmo data directory.
 	#[arg(long)]
 	vault: Option<PathBuf>,
 	/// Listen on this port at 127.0.0.1.
@@ -37,7 +37,7 @@ async fn main() -> std::io::Result<()> {
 		app = app.merge(guest::router(&assets, &vault, address)?);
 	}
 
-	println!("Quant owner web listening on http://{address}");
+	println!("whelmo owner web listening on http://{address}");
 	axum::serve(listener, app)
 		.with_graceful_shutdown(async {
 			let _ = tokio::signal::ctrl_c().await;

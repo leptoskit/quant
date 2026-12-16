@@ -1,4 +1,4 @@
-# Quant on a phone
+# whelmo on a phone
 
 The phone app starts as a write-only collector. It records where the phone is,
 which apps were in front, its battery and thermal state, and health or sensor
@@ -51,10 +51,10 @@ the iOS simulator.
 
 An iPhone records less app usage: iOS gives apps no way to see which other apps
 were in front, so it sends no `apps.focus`, only the lock and unlock events in
-`device.state`, and only while Quant is running. Its thermal state has no raw
+`device.state`, and only while whelmo is running. Its thermal state has no raw
 value beside the four levels.
 
-See [Quant on watches and wearables](wearables.md) for dedicated Apple Watch,
+See [whelmo on watches and wearables](wearables.md) for dedicated Apple Watch,
 Wear OS / Samsung Galaxy Watch, Huawei Watch, and BLE strap documentation.
 Ambient microphone audio and calls are not collected by the phone app; see
 [calls on a phone](#calls-on-a-phone).
@@ -76,10 +76,10 @@ not keep their audio if it tried:
   and has no way for an app to record one. The Phone app can record and
   transcribe a call itself on iOS 18.1 and later, saving both into Notes and
   telling everyone on the call that it is being recorded
-  ([Apple](https://support.apple.com/en-us/121583)). Quant does not read Notes.
+  ([Apple](https://support.apple.com/en-us/121583)). whelmo does not read Notes.
 
 To keep a call's audio and transcript in your vault, take the call on your
-Mac. Quant on the Mac notices calls in Zoom, FaceTime, Teams, Slack, WhatsApp,
+Mac. whelmo on the Mac notices calls in Zoom, FaceTime, Teams, Slack, WhatsApp,
 Meet in a browser and the other apps listed under
 [Capture](desktop.md#capture), and keeps both sides by default. An iPhone call
 can ring on the Mac and be answered there with
@@ -199,7 +199,7 @@ open the project in Xcode, choose a team under Signing & Capabilities and
 press Run. The project is rewritten by every build; change `platforms/ios`
 instead.
 
-Quant requires iOS 17.0. Both build commands pass that minimum to Rust and
+whelmo requires iOS 17.0. Both build commands pass that minimum to Rust and
 the native C and C++ dependencies to match Leptoskit's generated Xcode
 project. They check the linked executable and every object in the native
 archive. Objects built for an earlier iOS version can link into the app.
@@ -260,30 +260,30 @@ reach it.
 quant service install --tcp 0.0.0.0:7717
 ```
 
-On this Mac you can skip the terminal. Open Quant's window, choose **Status**,
+On this Mac you can skip the terminal. Open whelmo's window, choose **Status**,
 and press **Connect a phone**. It shows the same `quant://link` that
 `quant link` prints, with the QR code drawn on this Mac, and a read-only field
 holding the link for a camera or scanner that cannot open `quant://` links.
 When the phone appears under **Agents**, check that its pairing code matches
 the one on the phone, then approve it.
 
-The window never starts or changes the daemon. If the card says Quant is not
+The window never starts or changes the daemon. If the card says whelmo is not
 listening for phones, or is bound only to loopback, run
 `quant service install --tcp 0.0.0.0:7717` (or
 `quant daemon --tcp 0.0.0.0:7717`) yourself, then open the card again. The link
 uses the TLS bind address and port the daemon actually advertises (including
 non-default ports and bracketed IPv6 hosts), rather than guessing port 7717.
 
-**Over Wi-Fi.** With the phone on the same network, open desktop Quant (or run
-`quant link`). Scan the QR code shown by desktop Quant with the phone's own
-camera, or open the `quant://link` from a message or another app; Quant shows
+**Over Wi-Fi.** With the phone on the same network, open desktop whelmo (or run
+`quant link`). Scan the QR code shown by desktop whelmo with the phone's own
+camera, or open the `quant://link` from a message or another app; whelmo shows
 the vault destination for review before sending anything. Pasting the link into
 the app remains available as a fallback. Either way, tap Connect.
 
-Opening the link only offers the Connect card. Quant does not pair, replace a
+Opening the link only offers the Connect card. whelmo does not pair, replace a
 paired vault, start or stop collection, or discard readings until you tap
 Connect, and the vault still asks you to approve the phone's code in desktop
-Quant or with `quant approve`.
+whelmo or with `quant approve`.
 
 **Over the USB cable.** No shared network is needed while the cable is in.
 Tap the link field in the app, then:
@@ -334,9 +334,9 @@ collection permission prompts.
 To enable **Vault**, **Ask**, or both:
 
 1. Open **Vault** or **Ask**, turn on **View stats** or **Ask agents**, and tap
-   **Request access**. Quant generates a separate companion signing key and
+   **Request access**. whelmo generates a separate companion signing key and
    shows one pairing code and approval command.
-2. On your computer, open **Agents** → **Waiting for approval** in desktop Quant
+2. On your computer, open **Agents** → **Waiting for approval** in desktop whelmo
    and approve the code with the scopes you want (or run the printed
    `quant approve ...` command):
    - `*:summary` (or narrower stream/family summary scopes) for **Vault**.
@@ -352,7 +352,7 @@ companion code so existing access stays on until you approve the change.
   units come strictly from each stream's declared schema.
 - **Ask** lists approved agents from your vault's companion directory and sends
   questions with an idempotency key retained across retries. Approved agents
-  retrieve questions when they check their Quant inbox; Quant never infers
+  retrieve questions when they check their whelmo inbox; whelmo never infers
   whether an agent is online and never invents a reply when none has been
   submitted.
 
@@ -377,8 +377,8 @@ On an iPhone there are two steps, both the system's own prompts:
 
 | Permission | What happens without it |
 | --- | --- |
-| Location | No location. The app usage and power readings still arrive while Quant is open. |
-| Location all the time ("Change to Always Allow") | Location arrives only while Quant is open. With it, updates keep Quant running in the background, and the blue location indicator shows while they do. |
+| Location | No location. The app usage and power readings still arrive while whelmo is open. |
+| Location all the time ("Change to Always Allow") | Location arrives only while whelmo is open. With it, updates keep whelmo running in the background, and the blue location indicator shows while they do. |
 
 iOS has no notification, Usage Access or battery exemption to ask for, so the
 app does not show those steps. It cannot read the "Always" grant without
@@ -423,11 +423,11 @@ foreground service, announced by a notification, before it allows background
 location; iOS has no such service, and keeps an app running for as long as it
 receives location updates it started for the background. Delivery on an
 iPhone is driven by location replies and the screen's one-minute timer, which
-run while Quant does.
+run while whelmo does.
 
 The `background` plugin does something smaller on an iPhone: it schedules iOS
 app refresh, which wakes the service at most every fifteen minutes, and only
-when iOS chooses, to deliver what is waiting while Quant is suspended. iOS
+when iOS chooses, to deliver what is waiting while whelmo is suspended. iOS
 ends an app that registers a background task after it has finished
 launching, so `platforms/ios/App.swift` registers the plugin's handlers in
 `application(_:didFinishLaunchingWithOptions:)`, and the screen's start only
@@ -499,7 +499,7 @@ quant series device.battery --from -6h
   is the sign. Collection does not restart after a reboot until you open the
   app.
 - **The app does not scan QR codes itself.** Open a `quant://link` from another
-  app or with the phone's own camera or QR reader. Quant keeps the link behind
+  app or with the phone's own camera or QR reader. whelmo keeps the link behind
   a Connect card and never pairs or replaces a vault until you tap it; pasting
   the link remains available. No camera permission is requested.
 - **Background timers are unproven.** Location and delivery are driven by
@@ -515,8 +515,8 @@ quant series device.battery --from -6h
 
 ## iOS limits
 
-- **Collection stops when Quant is swiped away or the iPhone restarts**,
-  until Quant is opened again. iOS relaunches an app in the background for
+- **Collection stops when whelmo is swiped away or the iPhone restarts**,
+  until whelmo is opened again. iOS relaunches an app in the background for
   significant location changes and visits, which the location plugin
   supports, but the screen that hands readings to the service only exists
   while a window does. Collecting after a relaunch needs the host to start
@@ -526,7 +526,7 @@ quant series device.battery --from -6h
   resume paused updates while the app is in the background. Visits and
   significant changes would cost less and record less. Nothing has been
   measured on an iPhone.
-- **App usage is only lock and unlock**, buffered while Quant runs. Screen
+- **App usage is only lock and unlock**, buffered while whelmo runs. Screen
   Time data reaches only report extensions, which cannot send it back to the
   app.
 - **Simulator coverage is limited.** CI builds the app for a device,

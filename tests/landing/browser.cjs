@@ -1,5 +1,6 @@
 // Exercise the built, hydrated app against an already running local server.
-// Run: QUANT_SITE_URL=http://127.0.0.1:4202 npm run test:browser
+// Run: WHELMO_SITE_URL=http://127.0.0.1:4202 npm run test:browser
+// (QUANT_SITE_URL and QUANT_LANDING_URL remain accepted for existing CI.)
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -90,7 +91,8 @@ async function checkMotion(page) {
 }
 
 (async () => {
-  const baseURL = process.env.QUANT_SITE_URL || 'http://127.0.0.1:4202';
+  const baseURL = process.env.WHELMO_SITE_URL || process.env.QUANT_SITE_URL ||
+    process.env.QUANT_LANDING_URL || 'http://127.0.0.1:4202';
   const output = path.resolve(__dirname, '../../test-results');
   await fs.mkdir(output, { recursive: true });
   const browser = await chromium.launch({ timeout: 20000, headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
@@ -130,6 +132,10 @@ async function checkMotion(page) {
     assert.equal((await context.request.get(`${baseURL}/api/not-a-function`)).status(), 404);
     await page.locator('html[data-hydrated="true"]').waitFor({ timeout: 30000 });
     await checkFrames();
+    assert((await page.title()).includes('whelmo'));
+    assert((await page.title()).includes('Make sense of your life'));
+    assert((await page.locator('meta[name="description"]').getAttribute('content')).includes('whelmo'));
+    assert((await page.locator('h1').textContent()).includes('Make sense of your life'));
     assert.equal(await page.locator('h1').count(), 1);
     await checkType(page);
     await checkNav(page);

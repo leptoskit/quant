@@ -1,6 +1,6 @@
 [package]
 name = "quant_relay"
-description = "The Quant relay protocol: rendezvous ids, signed challenges, and the wire both ends speak."
+description = "The whelmo relay protocol: rendezvous ids, signed challenges, and the wire both ends speak."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

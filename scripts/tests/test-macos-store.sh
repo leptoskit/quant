@@ -509,7 +509,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cat >"$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.leptoskit.quant</string><key>CFBundleName</key><string>Quant</string><key>CFBundleDisplayName</key><string>Quant</string><key>CFBundleExecutable</key><string>App</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>${version}</string><key>CFBundleVersion</key><string>1</string><key>LSUIElement</key><true/><key>NSPrincipalClass</key><string>NSApplication</string><key>LSMinimumSystemVersion</key><string>14.0</string></dict></plist>
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.leptoskit.quant</string><key>CFBundleName</key><string>whelmo</string><key>CFBundleDisplayName</key><string>whelmo</string><key>CFBundleExecutable</key><string>App</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>${version}</string><key>CFBundleVersion</key><string>1</string><key>LSUIElement</key><true/><key>NSPrincipalClass</key><string>NSApplication</string><key>LSMinimumSystemVersion</key><string>14.0</string></dict></plist>
 EOF
 cat >"$app/Contents/MacOS/App" <<'EOF'
 #!/usr/bin/env bash
@@ -803,7 +803,7 @@ segedit)
 	cat >"$out" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.leptoskit.quant.daemon</string><key>CFBundleExecutable</key><string>quant</string><key>CFBundleName</key><string>Quant</string><key>CFBundleShortVersionString</key><string>${MOCK_DAEMON_VERSION:-0.1.0}</string><key>CFBundleVersion</key><string>${MOCK_DAEMON_VERSION:-0.1.0}</string><key>NSMicrophoneUsageDescription</key><string>Quant records audio you choose to capture.</string><key>NSSpeechRecognitionUsageDescription</key><string>Quant transcribes recordings you choose.</string></dict></plist>
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.leptoskit.quant.daemon</string><key>CFBundleExecutable</key><string>quant</string><key>CFBundleName</key><string>whelmo</string><key>CFBundleShortVersionString</key><string>${MOCK_DAEMON_VERSION:-0.1.0}</string><key>CFBundleVersion</key><string>${MOCK_DAEMON_VERSION:-0.1.0}</string><key>NSMicrophoneUsageDescription</key><string>whelmo records audio you choose to capture.</string><key>NSSpeechRecognitionUsageDescription</key><string>whelmo transcribes recordings you choose.</string></dict></plist>
 EOF
 	logline "segedit"
 	;;

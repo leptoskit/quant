@@ -25,7 +25,7 @@ const HELD_CLAIM: &str = "Prefers tea when travelling";
 const LADDER: [(&str, &str); 4] = [
 	("Owner", "what you state, and your corrections"),
 	("Owner-authored", "what you write yourself"),
-	("Observed", "what Quant derives, grounded in your records"),
+	("Observed", "what whelmo derives, grounded in your records"),
 	("Inferred", "what an agent proposes, held until you approve"),
 ];
 
@@ -45,15 +45,16 @@ pub fn Memory() -> Element {
 					View()
 						.id("memory-intro")
 						.child(Para(
-							"Quant also holds claims about you: preferences, routines, values, \
-							 goals. Each one points at the records it came from, and each has an \
-							 authority. Your corrections outrank what you wrote, which outranks \
-							 what Quant observed, which outranks what an agent proposed.",
+							"whelmo keeps a small profile of claims about you: preferences, \
+							 routines, values, goals. Every claim links to the records behind it \
+							 and carries an authority. Your correction outranks what you wrote, \
+							 which outranks what whelmo observed, which outranks what an agent \
+							 proposed.",
 						))
 						.child(Para(
 							"Agents can learn who you are, but they can only propose. A proposal \
-							 is held, seen by no one but you, until you approve it. The world \
-							 never reads any of it unless a grant you approved allows it.",
+							 stays held, seen by no one but you, until you approve it. Nothing \
+							 reaches another tool unless a grant you approved allows it.",
 						)),
 				)
 				.with(View().id("memory-cards").child(Profile()).child(Ladder())),

@@ -5,5 +5,5 @@ try {
   await init({ module_or_path: "/pkg/quant_app_bg.wasm" });
   boot.remove();
 } catch {
-  boot.textContent = "Quant could not start. Reload this page to try again.";
+  boot.textContent = "whelmo could not start. Reload this page to try again.";
 }

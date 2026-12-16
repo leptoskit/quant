@@ -1,6 +1,6 @@
 # Reaching a vault from anywhere
 
-Quant's promise is that only the owner can read their vault. Every way of reaching it from outside the home network has to keep that promise against the operator of whatever server sits in the middle, not just against strangers. This page sets out the options and which ones Quant builds.
+whelmo's promise is that only the owner can read their vault. Every way of reaching it from outside the home network has to keep that promise against the operator of whatever server sits in the middle, not just against strangers. This page sets out the options and which ones whelmo builds.
 
 ## The question that decides everything: who can use the key?
 
@@ -31,7 +31,7 @@ For people who want agents to reach their vault while their own machines are off
 
 What protects the key is the whole design:
 
-- **Never a server-held key.** A key the server can unwrap on its own makes every vault readable by the operator, by anyone who compromises the server, and by anyone who can compel either. That is ordinary SaaS encryption at rest, and it protects only against stolen disks and backups. Quant will not offer it.
+- **Never a server-held key.** A key the server can unwrap on its own makes every vault readable by the operator, by anyone who compromises the server, and by anyone who can compel either. That is ordinary SaaS encryption at rest, and it protects only against stolen disks and backups. whelmo will not offer it.
 - **Unlock windows (interim).** The key is wrapped under the owner's passphrase or passkey. The owner unlocks the vault for a window ("the next 8 hours", from the phone with a passkey), the worker holds the key in memory until the window ends, and agents work only during it. Outside the window, nothing on the server can open the vault. Inside it, a malicious operator who changes the running code could read it, so this protects against breaches of storage and the database, not against the operator.
 - **Attested enclaves (the goal).** The worker runs in a confidential-computing enclave (AWS Nitro Enclaves, AMD SEV-SNP, or Intel TDX). Each vault key is wrapped under a key-management policy that releases it only to an enclave whose measured code matches a published, reproducible build, which is what `leptoskit verify` already checks for backends. The operator runs the hardware but cannot read the enclave's memory or swap in other code without the key being withheld. This is the model Apple uses for Private Cloud Compute, and it is the only hosted design in which "from anywhere, unattended" and "the operator cannot read it" are both true.
 
@@ -46,4 +46,4 @@ A shared host does not share a vault. Each owner gets their own directory, their
 - **The relay stays data-blind.** The front door routes by rendezvous id to the right daemon and then copies bytes. It carries no owner data, no account of what was asked, and no answer; it knows the rid, connection times, addresses, and byte counts — the same metadata as the public relay above.
 - **What the operator can see:** that a vault exists at an address, when its daemon was online, how much traffic moved, and what the host itself measures (CPU, disk, process start and stop). **What the operator cannot see:** the contents of any vault, which questions an agent asked, which answers were recorded, which records were served, the audit chain, or another owner's existence in the vault's own tables. The audit trail belongs to the owner, in their vault, readable only with their session.
 
-Per-owner limits (connections, bytes, CPU, and disk) belong to the host's scheduler and are enforced outside the vault; they can slow an owner down but cannot read for them. This is ordinary multi-tenancy done with the strongest boundary available — separate processes and separate keys — and it is the only shared-host design Quant will build without an enclave, because the alternative (one process, one key per row) makes every owner's data one bug away from the next.
+Per-owner limits (connections, bytes, CPU, and disk) belong to the host's scheduler and are enforced outside the vault; they can slow an owner down but cannot read for them. This is ordinary multi-tenancy done with the strongest boundary available — separate processes and separate keys — and it is the only shared-host design whelmo will build without an enclave, because the alternative (one process, one key per row) makes every owner's data one bug away from the next.

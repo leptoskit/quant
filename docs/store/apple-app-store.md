@@ -1,6 +1,7 @@
 # Apple App Store listing draft
 
-**Status:** draft only. Do not upload, submit, or publish. The iPhone app is an
+**Status:** draft only. Submission and release are manual; this draft and the
+store workflows do not upload, submit, or publish. The iPhone app is an
 unsigned development build at the base revision, has no distribution signing
 set up, and the iOS gates in
 [`docs/deployment-plan.md`](../../docs/deployment-plan.md) remain open.
@@ -8,55 +9,61 @@ set up, and the iOS gates in
 ## Store facts to keep on the console record
 
 - Bundle id: `dev.leptoskit.quant`
+- Existing Apple shared iOS/macOS record: `6848247378`. The record accepted the
+  app name `whelmo` exactly. Both drafts are manual release; this draft does
+  not assert the record's current review or availability status, so verify
+  App Store Connect before submission.
 - Current plist version/build: `0.1.0` / `1` (generated build sets them from
   `leptoskit.toml`)
 - Minimum iOS: 17.0 (`docs/phone.md:202-205`, `docs/deployment-plan.md:630-635`)
 - Device family: iPhone companion collector; Apple Watch is a separate watchOS
   development package and must not be promised in this phone listing.
-- Support URL: deployed `/support`; privacy policy URL: deployed `/privacy`.
-  The final HTTPS origin is not checked into the repository
-  (`deploy/landing/fly.toml` has a template app name).
+- Support URL: proposed `https://whelmo.com/support`; privacy policy URL:
+  proposed `https://whelmo.com/privacy`. The custom domain `whelmo.com` is
+  purchased, but these links are proposed store fields, not claims that either
+  page is already live; deploy and verify both HTTPS URLs and their content
+  before submission (see `docs/deployment-plan.md` section 12).
 
 ## Listing draft
 
 ### App name (max 30 characters)
 
 ```text
-Quant Phone Collector
+whelmo
 ```
 
 ### Subtitle (max 30 characters)
 
 ```text
-Collector for your Quant vault
+Local, private, specific.
 ```
 
 ### Promotional text (max 170 characters)
 
 ```text
-Quant for iPhone sends the location, health, motion and power readings you allow to your own Quant vault. Pairing needs your vault link and your approval.
+Make sense of your life. whelmo for iPhone sends the readings you allow to your own local, private whelmo vault. Pairing needs your vault link and your approval.
 ```
 
 ### Keywords (max 100 characters)
 
 ```text
-quant,collector,privacy,health,vault,location,personal,data,selfhosted
+whelmo,collector,privacy,health,vault,location,personal,local,data,selfhosted
 ```
 
 ### Description (max 4000 characters)
 
 ```text
-Quant for iPhone is a private collector for a Quant vault running on your own computer. It sends the location, health, motion and power readings you allow to that vault, keeping an encrypted local spool while offline. It is a companion app, not a standalone service, and does not create a Quant account or cloud vault.
+Make sense of your life. whelmo for iPhone is a local, private, and specific collector for a whelmo vault running on your own computer. It sends the location, health, motion and power readings you allow to that vault, keeping an encrypted local spool while offline. It is a companion app, not a standalone service, and does not create a whelmo account or cloud vault.
 
 PAIRING PREREQUISITES
-- A Quant vault and daemon running on your computer and reachable from the iPhone over your local network or through a configured relay.
-- A quant://link from quant link on the computer or Connect a phone in desktop Quant.
-- Open the link or paste it into Quant, review the vault destination, tap Connect, then approve the matching pairing code and write scopes on your computer. Opening a link alone does not pair a phone or replace a vault; you choose Connect and approve the code.
-- Quant does not scan QR codes and requests no camera permission.
+- A whelmo vault and daemon running on your computer and reachable from the iPhone over your local network or through a configured relay.
+- A quant://link from quant link on the computer or Connect a phone in desktop whelmo.
+- Open the link or paste it into whelmo, review the vault destination, tap Connect, then approve the matching pairing code and write scopes on your computer. Opening a link alone does not pair a phone or replace a vault; you choose Connect and approve the code.
+- whelmo does not scan QR codes and requests no camera permission.
 
 WHAT THE IPHONE COLLECTOR RECORDS (ONLY WITH PERMISSION)
 - Location fixes while in use, or background updates when you grant Always Allow (location.fix).
-- Lock and unlock events in device.state while Quant is running. iOS does not let apps see which other apps were in front, so there is no apps.focus capture.
+- Lock and unlock events in device.state while whelmo is running. iOS does not let apps see which other apps were in front, so there is no apps.focus capture.
 - Battery level, charging, low-power mode and thermal state (device.battery, device.power).
 - Apple Health records you allow, such as heart rate, HRV, SpO2, steps, sleep, workouts and wrist temperature.
 - Step counts and motion activity where granted (health.steps, motion.*).
@@ -67,7 +74,7 @@ By default the iPhone pairs as a write-only collector using write scopes; those 
 OPTIONAL VAULT AND ASK TABS
 You can request a separate companion identity with its own key and owner-approved grant:
 - Vault (summary scopes): browse permitted streams and view bounded counts, averages, durations and units over 24 hours or 7 days. Vault shows permitted summaries, not raw records, text or media, and does not receive your passphrase.
-- Ask (companion:write): send a question to an approved agent and read the agent's submitted reply and citations once that agent answers. Quant does not invent a reply.
+- Ask (companion:write): send a question to an approved agent and read the agent's submitted reply and citations once that agent answers. whelmo does not invent a reply.
 Either capability can work alone, changes need owner approval on your computer, and collection works without either. Companion results stay in memory only.
 
 PRIVACY AND STORAGE
@@ -77,15 +84,15 @@ PRIVACY AND STORAGE
 - Uninstalling deletes local app data on the phone. Readings already in the vault remain there until you delete them there. Revoking the phone's grant on your computer stops the vault accepting the phone; it does not delete readings already delivered.
 
 CURRENT LIMITS
-This is an early development build. Collection stops when Quant is swiped away or the iPhone restarts, until you open it again. iOS app usage is limited to lock and unlock events while Quant runs. The app does not record calls or ambient microphone audio. Quant's vault, CLI and desktop apps are separate software you run yourself.
+This is an early development build. Collection stops when whelmo is swiped away or the iPhone restarts, until you open it again. iOS app usage is limited to lock and unlock events while whelmo runs. The app does not record calls or ambient microphone audio. whelmo's vault, CLI and desktop apps are separate software you run yourself.
 
-Quant is open source under the Unlicense. Source, phone guide and support are at github.com/leptoskit/quant.
+whelmo is open source under the Unlicense. Source, phone guide and support are at github.com/leptoskit/whelmo.
 ```
 
 ## Review notes for App Review (draft)
 
 - **App access and pairing:** The iPhone app cannot collect, show Vault stats,
-  or use Ask until it pairs with a reachable owner-run Quant vault and the
+  or use Ask until it pairs with a reachable owner-run whelmo vault and the
   owner approves its pairing code. Its UI is intentionally gated: a fresh
   install has no Collect, Vault, Ask, or permission controls; opening a
   `quant://link` only presents a review card and does not connect on its own.
@@ -113,12 +120,12 @@ Quant is open source under the Unlicense. Source, phone guide and support are at
 
 | Requirement | Status / action | Evidence |
 | --- | --- | --- |
-| Signed archive and App Store Connect record | Open. Build a signed device archive with the operator's Apple team/profile outside the checkout; current Xcode device build is unsigned. | `docs/phone.md:159-221,538-541`, `docs/deployment-plan.md:630-641` |
+| Signed archive and App Store Connect record | Open. Build a signed device archive with the operator's Apple team/profile outside the checkout for the existing shared iOS/macOS record `6848247378`; current Xcode device build is unsigned, and submission and release remain manual. | `docs/phone.md:159-221,538-541`, `docs/deployment-plan.md:630-641` |
 | iOS 17.0 minimum on artifacts | Open. Run `scripts/build-ios.sh device` and `simulator` against the pinned SDK, check the linked app and every native-archive object declares iOS 17.0 or earlier, then exercise the oldest supported iOS version on a signed artifact. | `docs/deployment-plan.md:630-635` |
 | Physical-device validation | Open. No physical iPhone, system permission prompt, background/locked run, battery or thermal measurement has been completed; the simulator UI test is not a substitute. | `docs/phone.md:30-38,516-537`, `docs/deployment-plan.md:617-628,873-875` |
 | App Privacy answers | Open. Owner completes current App Store Connect privacy answers for location, health/fitness, motion, device/power and any diagnostics; confirm whether data sent only to the user's own server counts as collection under current Apple definitions. Recheck current Apple policy online. | `docs/phone.md:40-58,452-481`, `docs/phone.md:538-541` |
 | Export compliance for encryption | Open. The app uses SQLCipher, TLS, and Ed25519; the repo says an export compliance answer for encryption is required, and the checked-in Info.plist has no `ITSAppUsesNonExemptEncryption` answer. Owner/legal must answer accurately. | `docs/phone.md:538-541`, `docs/architecture.md:14-21,27-31` |
 | Privacy manifest (`PrivacyInfo.xcprivacy`) | Open. No `PrivacyInfo.xcprivacy` is present in `platforms/ios` at the base; verify current required-reason API/SDK privacy-manifest requirements and add the necessary manifest as a separate release change before submission. | Repository search at base; `platforms/ios/Info.plist:1-46` |
 | HealthKit capability/entitlement and purpose strings | Open. Usage strings for Health, Location, Motion, and Bluetooth exist in the source plist; confirm the generated project includes required capabilities/entitlements for HealthKit and background modes on signed archives. | `platforms/ios/Info.plist:32-45`, `docs/phone.md:391-450` |
-| Support and privacy policy URLs | Open. Deploy landing with `/privacy` and `/support`, then supply real public HTTPS URLs. | `deploy/landing/fly.toml:1-7`, `crates/landing_app/src/routes/privacy.rs`, `crates/landing_app/src/routes/support.rs` |
-| App Review notes and safe demo path | Open. Reviewers need instructions for running a disposable Quant vault and approving a phone, or another owner-approved safe test path; do not commit pairing links, keys or owner data. | `docs/phone.md:254-325`, `docs/deployment-plan.md:876-891` |
+| Support and privacy policy URLs | Open. Proposed store links are `https://whelmo.com/support` and `https://whelmo.com/privacy` on the purchased `whelmo.com` domain. Deploy the landing site, verify both HTTPS URLs return the intended pages, and record the verified links before submission; this draft does not claim they are already live. | `docs/deployment-plan.md` section 12, `crates/landing_app/src/routes/privacy.rs`, `crates/landing_app/src/routes/support.rs` |
+| App Review notes and safe demo path | Open. Reviewers need instructions for running a disposable whelmo vault and approving a phone, or another owner-approved safe test path; do not commit pairing links, keys or owner data. | `docs/phone.md:254-325`, `docs/deployment-plan.md:876-891` |

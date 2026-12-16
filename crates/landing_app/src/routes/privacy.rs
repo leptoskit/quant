@@ -15,19 +15,19 @@ use crate::theme;
 pub struct Privacy;
 
 /// The architecture notes this page summarises.
-const ARCHITECTURE: &str = "https://github.com/leptoskit/quant/blob/main/docs/architecture.md";
+const ARCHITECTURE: &str = "https://github.com/leptoskit/whelmo/blob/main/docs/architecture.md";
 
 /// The topics of the page: a heading and its paragraphs, each paragraph a
 /// plain statement of what the docs say.
 const TOPICS: [(&str, &[&str]); 7] = [
 	(
-		"What Quant records",
+		"What whelmo records",
 		&[
-			"On your Mac: the text on your screens, read on the device from screenshots; which \
-			 app and window has focus; and counts of keys, clicks and scrolls per minute, never \
-			 what you typed. The rolling audio buffer holds the last day when microphone access \
-			 is allowed. You can pause recording; live speech transcription is a separate opt-in \
-			 source.",
+			"On your Mac, whelmo records the text on your screens, read on the device from \
+			 screenshots; which app and window has focus; and counts of keys, clicks and scrolls \
+			 per minute, never what you typed. The rolling audio buffer holds the last day when \
+			 microphone access is allowed. You can pause recording; live speech transcription is \
+			 a separate opt-in source.",
 			"Heart rate, sleep, steps and other sensors arrive through devices you pair. Password \
 			 managers and detected private browsing windows are excluded from screenshots. Review \
 			 your exclusions before relying on them.",
@@ -49,9 +49,9 @@ const TOPICS: [(&str, &[&str]); 7] = [
 		"Who can read it",
 		&[
 			"Nobody, by default. An agent that connects sees one tool, which tells it how to ask \
-			 you for access. You approve what it gets: scopes such as health:summary (averages, \
-			 never a raw sample), a lookback window, limits on requests, records and bytes, and \
-			 secrets redacted from anything it reads.",
+			 you for access. You approve exactly what it gets in an explicit grant: scopes such \
+			 as health:summary (averages, never a raw sample), a lookback window, limits on \
+			 requests, records and bytes, and secrets redacted from anything it reads.",
 			"A grant can also deny whole sensitivity classes: health, intimate, location, others \
 			 and financial. A denied class is treated exactly like data that is out of scope. \
 			 Approving, purging, changing capture and reading the full audit log need your \
@@ -90,7 +90,7 @@ const TOPICS: [(&str, &[&str]); 7] = [
 	(
 		"Where it stops",
 		&[
-			"Quant is early software with a single owner by design. It protects your vault from \
+			"whelmo is early software with a single owner by design. It protects your vault from \
 			 agents, strangers and a relay. It cannot protect it from someone who has your \
 			 account or an unlocked vault process, or someone who has your passphrase. Touch ID \
 			 proves you are holding your Mac, not who you are. Do not take this page's word for \
@@ -156,9 +156,9 @@ pub fn Page(navigation: &crate::routes::Navigation) -> Element {
 						),
 				)
 				.child(View().id("privacy-lede").role(Role::Paragraph).child(Text(
-					"Quant exists so that the most sensitive data you have stays yours. This page \
-					 says how, and where that stops. Everything on it comes from the project's \
-					 own notes.",
+					"whelmo exists so that the most sensitive data you have stays yours. This \
+					 page says how, and where that stops. Everything on it comes from the \
+					 project's own notes.",
 				))),
 		)
 		.child(View().id("privacy-topics").children(topics))

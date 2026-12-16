@@ -12,12 +12,12 @@ use crate::components::Section;
 use crate::store::Store;
 use crate::theme;
 
-/// The principles Quant holds itself to, each a short promise.
+/// The principles whelmo holds itself to, each a short promise.
 const PRINCIPLES: [(&str, &str); 4] = [
 	(
 		"Open source",
-		"All of it is in one public repository, released into the public domain under the \
-		 Unlicense.",
+		"All of it is in one public repository at github.com/leptoskit/whelmo, released into the \
+		 public domain under the Unlicense.",
 	),
 	(
 		"No server key",
@@ -31,17 +31,17 @@ const PRINCIPLES: [(&str, &str); 4] = [
 	),
 	(
 		"Local first",
-		"Capture, the vault, search and learning all run on your machine. The network is only \
-		 what you turn on.",
+		"Capture, the vault, search and learning all run on your device. The network is only what \
+		 you turn on.",
 	),
 ];
 
 /// A question and its answer. The answer is exactly what the docs say.
 const QUESTIONS: [(&str, &str); 5] = [
 	(
-		"Is Quant open source?",
-		"Yes. The vault, the daemon, the CLI, the MCP server, the relay and this site are all in \
-		 one repository, released under the Unlicense: public domain, no strings.",
+		"Is whelmo open source?",
+		"Yes. The vault, the daemon, the CLI, the MCP server, the relay and this site live in one \
+		 repository under the Unlicense: public domain, no strings.",
 	),
 	(
 		"Does any server ever hold my key?",
@@ -51,11 +51,11 @@ const QUESTIONS: [(&str, &str); 5] = [
 	),
 	(
 		"Can I get my data out, and delete it?",
-		"Nothing is held anywhere but your vault. You can read it back through the CLI (quant \
-		 search, quant series, quant overview), and save audio as an .m4a with quant rewind \
-		 export. quant purge deletes records by stream and time range, with their derived \
-		 records, claims and embeddings, and secure_delete overwrites the pages. Purging needs \
-		 your passphrase.",
+		"Nothing is held anywhere but your vault. You can read your history back with quant \
+		 search, quant series and quant overview, save audio as an .m4a with quant rewind export, \
+		 or delete records by stream and time range with quant purge, along with their derived \
+		 records, claims and embeddings; secure_delete overwrites the pages. Purging needs your \
+		 passphrase.",
 	),
 	(
 		"What if an agent has a shell on my machine?",

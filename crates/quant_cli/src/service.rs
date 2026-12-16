@@ -297,7 +297,7 @@ fn linux(paths: &VaultPaths, action: &Action, exe: &std::path::Path) -> Result<(
 			std::fs::write(
 				&unit,
 				format!(
-					"[Unit]\nDescription=Quant daemon\n\n[Service]\nExecStart={} --vault {} \
+					"[Unit]\nDescription=whelmo daemon\n\n[Service]\nExecStart={} --vault {} \
 					 daemon{}\nRestart=on-failure\nNice=5\n\n[Install]\nWantedBy=default.target\n",
 					exe.display(),
 					paths.root.display(),

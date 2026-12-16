@@ -1,16 +1,18 @@
-<h1><img src="assets/brand/lockup.svg" alt="Quant" height="72"></h1>
+<h1><img src="assets/brand/lockup.svg" alt="whelmo" height="72"></h1>
 
-Quantify your life, and decide exactly which AI may read it.
+**Make sense of your life.** Local, private, specific.
 
-Quant records what you do — what is on your screens, what you hear and say, which apps you use, and what your body is doing (heart rate, sleep, steps, posture, location, and any sensor you strap on later) — into an encrypted vault on your own machine. AI agents reach that vault through an MCP server, but only with a grant you approved, scoped like GitHub's fine-grained permissions, rate limited, redacted, and written to a tamper-evident audit log.
+whelmo records what you do — what is on your screens, what you hear and say, which apps you use, and what your body is doing (heart rate, sleep, steps, posture, location, and any sensor you strap on later) — into an encrypted vault on your own machine. AI agents reach that vault through an MCP server, but only with a grant you approved, scoped like GitHub's fine-grained permissions, rate limited, redacted, and written to a tamper-evident audit log.
 
 > **Status: early.** The vault, access control, daemon, CLI, MCP server, and macOS capture work and are tested end to end. The Android collector (built with [leptoskit](https://github.com/leptoskit/leptoskit)) builds and runs as a [development app](docs/phone.md); it has not been measured on devices or released. Single user by design.
+>
+> **Name and continuity.** whelmo is the product name; binaries, `Quant.app`, archives, crate and package names, bundle identifiers, data paths, environment variables, profiles, service labels, `quant://` links and the existing `Quant Audio` backup folder keep their existing `quant` names so current vaults, grants, pairings, scripts and upgrades continue without migration. See [rename and continuity](docs/deployment-plan.md#rename-and-continuity). Source: [`leptoskit/whelmo`](https://github.com/leptoskit/whelmo).
 
 **New here?** [Start recording today](docs/start-here.md) covers macOS, Linux, Windows and an Android phone in one page.
 
 ## Why
 
-Questions like "how did I sleep after late coffee?", "when do I focus best?", or "what did we agree on in Tuesday's call?" are answerable from data you already produce. The data is also the most sensitive you have. Quant treats both facts as requirements:
+Questions like "how did I sleep after late coffee?", "when do I focus best?", or "what did we agree on in Tuesday's call?" are answerable from data you already produce. The data is also the most sensitive you have. whelmo treats both facts as requirements:
 
 - **Everything is captured, quietly.** Capture runs in a background daemon at low priority, skips frames that did not change, pauses when you are idle or the screen is locked, and keeps the password managers it knows and the private browsing windows it detects out of screenshots.
 - **Nothing is readable by default.** A new agent sees one tool that tells it how to ask you for access.
@@ -63,7 +65,7 @@ cargo install --path crates/quant_cli
 quant init                 # choose a passphrase; the key also goes in your keychain
 quant service install      # run the daemon at login
 
-# Register Quant as a stdio server in Claude Code's local scope for this project.
+# Register whelmo as a stdio server in Claude Code's local scope for this project.
 claude mcp add --transport stdio --scope local quant -- \
   quant mcp --profile claude --scope '*:summary'
 ```
@@ -76,14 +78,14 @@ scopes you mean to share:
 quant approve K7QD-M2XA --scope health:summary --scope apps:summary --lookback-hours 720
 ```
 
-Claude Code lists the server's tools when it connects. Until you approve, Quant
+Claude Code lists the server's tools when it connects. Until you approve, whelmo
 advertises only `quant_access_status`; the grant then decides the rest:
 `summary` scopes add the aggregate reads, `read` adds records and search, and
-`raw` adds screenshots and audio. Quant does not push tool-list updates, so
+`raw` adds screenshots and audio. whelmo does not push tool-list updates, so
 after approving run `/mcp` in Claude Code and choose **Reconnect** (or restart
 it). `quant_access_status` then shows the granted scopes; `claude mcp get quant`
 shows the registration and `claude mcp list` reports its connection status.
-Claude Code's own tool permissions still apply: a Quant grant decides what the
+Claude Code's own tool permissions still apply: a whelmo grant decides what the
 server offers, not what Claude Code may run without asking.
 
 Anything a granted tool returns is sent to the model provider you chose for
@@ -100,7 +102,7 @@ quant capture set --exclude-app com.apple.Notes --ocr accurate
 quant capture pause --minutes 30   # or `quant capture resume`
 ```
 
-Calls are noticed from which app holds the microphone (Zoom, FaceTime, Teams, Slack, WhatsApp, Meet in a browser and others, on macOS 14.2 or later). By default each call's stretch of the Rewind buffer, both sides mixed, is kept as a clip titled "Call on Zoom" and transcribed on the Mac, so an agent you approve can read the transcript. Any MCP agent with `audio:read` gets `quant_transcripts`, which lists calls (app, start, end and transcript, or why there is none), saved moments and speech in full, oldest first; add `comms:read` so it can name the app of a call it could not hear. Transcripts reach only agents you approved, for the range and purpose they ask with, and what an agent reads goes to the model provider it runs on. Recording laws differ: in many places, such as California and Germany, everyone on the call must agree first, so tell people you are recording. Turn call recording off in the window's **Capture** tab, or with `quant capture set` and the `calls` settings in `quant capture show`. The Capture tab also sets the listener, screenshot hours and the apps that are never captured. Phones do not let Quant record calls: Android keeps a call's audio from other apps and iOS has no recording API, so take a call on the Mac to keep it ([calls on a phone](docs/phone.md#calls-on-a-phone)).
+Calls are noticed from which app holds the microphone (Zoom, FaceTime, Teams, Slack, WhatsApp, Meet in a browser and others, on macOS 14.2 or later). By default each call's stretch of the Rewind buffer, both sides mixed, is kept as a clip titled "Call on Zoom" and transcribed on the Mac, so an agent you approve can read the transcript. Any MCP agent with `audio:read` gets `quant_transcripts`, which lists calls (app, start, end and transcript, or why there is none), saved moments and speech in full, oldest first; add `comms:read` so it can name the app of a call it could not hear. Transcripts reach only agents you approved, for the range and purpose they ask with, and what an agent reads goes to the model provider it runs on. Recording laws differ: in many places, such as California and Germany, everyone on the call must agree first, so tell people you are recording. Turn call recording off in the window's **Capture** tab, or with `quant capture set` and the `calls` settings in `quant capture show`. The Capture tab also sets the listener, screenshot hours and the apps that are never captured. Phones do not let whelmo record calls: Android keeps a call's audio from other apps and iOS has no recording API, so take a call on the Mac to keep it ([calls on a phone](docs/phone.md#calls-on-a-phone)).
 
 Everything captured shows up in the window's **History** tab (or `quant history`), where you can delete one item or a whole stretch of time: `quant forget <id>`, or `quant purge --stream '*' --from -1h --overlapping` for "the last hour, everywhere". See [the desktop app](docs/desktop.md#history).
 
@@ -131,7 +133,7 @@ apps recording through the sound server (Zoom, Teams, Slack, Discord, Signal,
 Telegram, Skype, WhatsApp and Webex, plus Meet or Zoom in Chrome, Chromium,
 Firefox, Brave, Edge, Vivaldi or Opera). Clips are transcribed on the machine
 by [whisper.cpp](https://github.com/ggml-org/whisper.cpp): install its
-`whisper-cli`, download a model, and point Quant at it with
+`whisper-cli`, download a model, and point whelmo at it with
 `quant capture set --whisper-model ~/models/ggml-base.en.bin`.
 
 Everything below about Rewind, saving moments, history and agents works the
@@ -156,7 +158,7 @@ quant status
 
 Turn on **Let desktop apps access your microphone** in Settings, Privacy &
 security, Microphone: Windows records there which app is using the microphone,
-and Quant reads that to notice calls. The daemon serves the vault on a
+and whelmo reads that to notice calls. The daemon serves the vault on a
 loopback TLS port whose address and certificate fingerprint live in the vault
 folder (`%LOCALAPPDATA%\Quant`), so only your account can reach it.
 Transcripts use `whisper-cli.exe` from whisper.cpp, as on Linux.
@@ -185,13 +187,13 @@ Pair a phone over the local network (TLS, certificate pinned by the link):
 
 ```sh
 quant service install --tcp 0.0.0.0:7717
-quant link                        # prints a link to paste into the Quant app
+quant link                        # prints a link to paste into the whelmo app
 ```
 
 The app shows a pairing code. Approve it with the write scopes for what the
 phone records, for example
 `quant approve <code> --scope location:write --scope apps:write --scope device:write`.
-[Quant on a phone](docs/phone.md) covers building the Android app, running it
+[whelmo on a phone](docs/phone.md) covers building the Android app, running it
 on a phone attached over USB with `scripts/android-device.sh`, and pairing over
 the cable.
 The phone collector stores background location as `location.fix`, app usage as
@@ -214,7 +216,7 @@ quant audit                # who read what, and whether the log was tampered wit
 
 ## Importing history
 
-Quant's own capture starts the moment the daemon does, but you may already have years of history in other tools. `quant import` pulls it in through the same signed ingest path as everything else — the importer pairs like a device, needs write scopes for the families it touches, and never opens the vault directly:
+whelmo's own capture starts the moment the daemon does, but you may already have years of history in other tools. `quant import` pulls it in through the same signed ingest path as everything else — the importer pairs like a device, needs write scopes for the families it touches, and never opens the vault directly:
 
 ```sh
 quant import screenpipe                          # ~/.screenpipe/db.sqlite, read-only
@@ -228,7 +230,7 @@ Screenpipe frames become `apps.focus` spans (a gap of more than twice the median
 
 ## Custom hardware
 
-Anything that can print numbers can feed Quant. Register the stream, give the device its own write-only grant, and pipe samples in:
+Anything that can print numbers can feed whelmo. Register the stream, give the device its own write-only grant, and pipe samples in:
 
 ```sh
 quant stream add sensor.vest.accel --channel x:m/s2 --channel y:m/s2 --channel z:m/s2 \
@@ -244,7 +246,7 @@ cat /dev/cu.usbmodem1101 | quant --profile vest ingest --stream sensor.vest.acce
 
 ## Who you are
 
-Quant also holds **claims** about you — preferences, values, routines, facts, relationships, goals, and commitments — each with evidence pointing at the records it came from, ranked by authority (your corrections, then what you wrote, then what Quant observed, then what an agent proposed).
+whelmo also holds **claims** about you — preferences, values, routines, facts, relationships, goals, and commitments — each with evidence pointing at the records it came from, ranked by authority (your corrections, then what you wrote, then what whelmo observed, then what an agent proposed).
 
 ```sh
 quant tell "Prefers espresso after lunch" --topic coffee.timing   # states a claim
@@ -278,7 +280,7 @@ The app's **Questions** tab shows the same ledger: who asked, why, which model, 
 
 ## Learning on the device
 
-Quant can also learn, using models that run on your own machine only:
+whelmo can also learn, using models that run on your own machine only:
 
 ```sh
 quant learn set --embed-endpoint http://127.0.0.1:11434 --embed-model nomic-embed-text --embed-dims 768 \
@@ -320,7 +322,7 @@ A scope is `<target>:<permission>`. Targets are `*`, a family (`health`), or a s
 
 ## One application, multiple targets
 
-Quant has one root [`leptoskit.toml`](leptoskit.toml), one Cargo workspace and
+whelmo has one root [`leptoskit.toml`](leptoskit.toml), one Cargo workspace and
 one lockfile. Each destination selects packages from that workspace; the
 public website and relay deploy independently without becoming separate apps.
 

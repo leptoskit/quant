@@ -1,6 +1,6 @@
 [package]
 name = "quant_core"
-description = "Record model, stream registry, and identifiers shared by every Quant component."
+description = "Record model, stream registry, and identifiers shared by every whelmo component."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
