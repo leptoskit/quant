@@ -33,6 +33,7 @@ final class AppUITests: XCTestCase {
         )
         waitForLaunchAnimation(app)
         XCTAssertTrue(app.buttons["Connect to my vault"].exists)
+        XCTAssertTrue(app.buttons["Explore sample vault"].exists)
 
         // The paired navigation and every companion capability are absent
         // before pairing: Collect, Vault, and Ask cannot be reached yet.
@@ -113,6 +114,8 @@ final class AppUITests: XCTestCase {
         )
         XCTAssertTrue(app.staticTexts["Your vault is out of reach"].exists)
         XCTAssertTrue(app.switches["Collect on this phone"].exists)
+        XCTAssertFalse(app.buttons["Explore sample vault"].exists)
+        XCTAssertFalse(app.staticTexts["SAMPLE DATA"].exists)
 
         // Vault and Ask are opt-in. Before a grant each shows its access
         // request, not data, and neither asks for collection permissions.
@@ -164,6 +167,104 @@ final class AppUITests: XCTestCase {
         app.buttons["Use another link"].tap()
         XCTAssertTrue(app.staticTexts["YOUR PRIVATE MEMORY"]
             .waitForExistence(timeout: Self.stepTimeout))
+    }
+
+    /// Any unpaired phone can enter the clearly labelled, read-only Sample
+    /// vault from Welcome, inspect fictional Vault stats and Sample Ask, and
+    /// return cleanly to the actual unpaired state without pairing, grants, or
+    /// network activity.
+    func testSampleVaultFromWelcomeAndExit() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+
+        XCTAssertTrue(
+            app.staticTexts["YOUR PRIVATE MEMORY"].waitForExistence(timeout: Self.launchTimeout),
+            "An unpaired phone did not open on the welcome screen"
+        )
+        waitForLaunchAnimation(app)
+        XCTAssertTrue(app.buttons["Explore sample vault"].exists)
+        app.buttons["Explore sample vault"].tap()
+
+        XCTAssertTrue(
+            app.staticTexts["SAMPLE DATA"].waitForExistence(timeout: Self.stepTimeout),
+            "Sample vault did not show its fictional data badge"
+        )
+        XCTAssertTrue(app.staticTexts["SAMPLE VAULT · READ-ONLY"].exists)
+        XCTAssertTrue(app.buttons["Exit sample vault"].exists)
+        XCTAssertTrue(app.buttons["Sample Vault tab"].exists)
+        XCTAssertTrue(app.buttons["Sample Ask tab"].exists)
+
+        // Paired tabs, collection, permission, and live companion controls
+        // remain absent in Sample vault.
+        XCTAssertFalse(app.buttons["Phone tab"].exists)
+        XCTAssertFalse(app.buttons["Vault tab"].exists)
+        XCTAssertFalse(app.buttons["Ask tab"].exists)
+        XCTAssertFalse(app.switches["Collect on this phone"].exists)
+        XCTAssertFalse(app.buttons["Allow location"].exists)
+        XCTAssertFalse(app.buttons["Manage access"].exists)
+        XCTAssertFalse(app.buttons["Refresh"].exists)
+
+        // Populated fictional Vault supports range switching and stream detail
+        // completely offline.
+        XCTAssertTrue(app.staticTexts["Heart rate"].waitForExistence(timeout: Self.stepTimeout))
+        XCTAssertTrue(app.staticTexts["Range: Sample day 08:00 – Sample day 20:00"].exists)
+        app.buttons["Show past 7 days"].tap()
+        XCTAssertTrue(
+            app.staticTexts["Range: Sample Mon 08:00 – Sample Sun 20:00"]
+                .waitForExistence(timeout: Self.stepTimeout)
+        )
+        app.buttons["Open Heart rate detail"].tap()
+        XCTAssertTrue(
+            app.staticTexts["Mean 66 bpm · Min 52 bpm · Max 124 bpm"]
+                .waitForExistence(timeout: Self.stepTimeout)
+        )
+        app.buttons["All streams"].tap()
+        XCTAssertTrue(app.staticTexts["Focus"].waitForExistence(timeout: Self.stepTimeout))
+
+        // Sample Ask shows prewritten fictional replies with no live composer.
+        app.buttons["Sample Ask tab"].tap()
+        XCTAssertTrue(app.staticTexts["Sample Ask"].waitForExistence(timeout: Self.stepTimeout))
+        XCTAssertTrue(app.staticTexts["Read-only sample"].exists)
+        XCTAssertTrue(app.staticTexts["Sample Health Coach"].exists)
+        XCTAssertTrue(
+            app.staticTexts.matching(
+                NSPredicate(format: "label == %@", "SAMPLE REPLY")
+            ).firstMatch.exists
+        )
+        XCTAssertFalse(app.textFields["Question for selected agent"].exists)
+        XCTAssertFalse(app.buttons["Send question"].exists)
+
+        // Exiting Sample vault returns directly to the actual unpaired Welcome
+        // screen.
+        app.buttons["Exit sample vault"].tap()
+        XCTAssertTrue(
+            app.staticTexts["YOUR PRIVATE MEMORY"].waitForExistence(timeout: Self.stepTimeout),
+            "Exiting Sample vault did not return to Welcome"
+        )
+        XCTAssertTrue(app.buttons["Connect to my vault"].exists)
+        XCTAssertFalse(app.staticTexts["SAMPLE DATA"].exists)
+        XCTAssertFalse(app.buttons["Sample Vault tab"].exists)
+        XCTAssertFalse(app.buttons["Phone tab"].exists)
+
+        // Re-entering resets cleanly, and a warm inbound quant://link exits
+        // Sample vault to show the real review card without connecting.
+        app.buttons["Explore sample vault"].tap()
+        XCTAssertTrue(
+            app.staticTexts["Range: Sample day 08:00 – Sample day 20:00"]
+                .waitForExistence(timeout: Self.stepTimeout)
+        )
+        app.open(Self.syntheticLink)
+        XCTAssertTrue(
+            app.staticTexts["Connect to this vault?"].waitForExistence(timeout: Self.stepTimeout),
+            "An inbound link while in Sample vault did not show the review card"
+        )
+        waitForLaunchAnimation(app)
+        XCTAssertFalse(app.staticTexts["SAMPLE DATA"].exists)
+        XCTAssertTrue(app.staticTexts["YOUR PRIVATE MEMORY"].exists)
+        app.buttons["Not now"].tap()
+        XCTAssertFalse(app.staticTexts["Connect to this vault?"].exists)
+        XCTAssertTrue(app.staticTexts["YOUR PRIVATE MEMORY"].exists)
     }
 
     /// The launch animation covers the screen for a moment. Its wordmark is

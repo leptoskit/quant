@@ -163,41 +163,41 @@ pub(crate) fn vault_segment(state: &State) -> Element {
 }
 
 fn range_toolbar(state: &State, active: StatsWindow, show_manage: bool) -> Element {
+	let sample = state.is_sample();
 	let day_state = state.clone();
 	let week_state = state.clone();
-	let refresh_state = state.clone();
-	let access_state = state.clone();
-	View()
-		.class("gap-3")
-		.child(
-			View()
-				.class("flex-row items-center gap-2")
-				.child(
-					Button("24 hours")
-						.class("flex-1")
-						.class(if active == StatsWindow::Day {
-							theme::COMPACT_ACTIVE
-						} else {
-							theme::COMPACT
-						})
-						.accessibility_label("Show past 24 hours")
-						.test_id("range-day")
-						.on_press(move || day_state.set_stats_window(StatsWindow::Day)),
-				)
-				.child(
-					Button("7 days")
-						.class("flex-1")
-						.class(if active == StatsWindow::Week {
-							theme::COMPACT_ACTIVE
-						} else {
-							theme::COMPACT
-						})
-						.accessibility_label("Show past 7 days")
-						.test_id("range-week")
-						.on_press(move || week_state.set_stats_window(StatsWindow::Week)),
-				),
-		)
-		.child(
+	let mut bar = View().class("gap-3").child(
+		View()
+			.class("flex-row items-center gap-2")
+			.child(
+				Button("24 hours")
+					.class("flex-1")
+					.class(if active == StatsWindow::Day {
+						theme::COMPACT_ACTIVE
+					} else {
+						theme::COMPACT
+					})
+					.accessibility_label("Show past 24 hours")
+					.test_id("range-day")
+					.on_press(move || day_state.set_stats_window(StatsWindow::Day)),
+			)
+			.child(
+				Button("7 days")
+					.class("flex-1")
+					.class(if active == StatsWindow::Week {
+						theme::COMPACT_ACTIVE
+					} else {
+						theme::COMPACT
+					})
+					.accessibility_label("Show past 7 days")
+					.test_id("range-week")
+					.on_press(move || week_state.set_stats_window(StatsWindow::Week)),
+			),
+	);
+	if !sample {
+		let refresh_state = state.clone();
+		let access_state = state.clone();
+		bar = bar.child(
 			View()
 				.class("flex-row items-center justify-between gap-2")
 				.child(
@@ -219,20 +219,24 @@ fn range_toolbar(state: &State, active: StatsWindow, show_manage: bool) -> Eleme
 							access_state.manage_access.set(now);
 						})
 				})),
-		)
+		);
+	}
+	bar
 }
 
 fn catalog_view(state: &State, ui: &VaultUiState) -> Element {
+	let sample = state.is_sample();
 	let mut root = View().class("gap-3").child(
 		View()
 			.class("gap-3 p-4 rounded-3xl border border-[#2A2560] bg-[#17143A]")
 			.child(Text(ui.window.label()).class(theme::HEADING))
-			.child(range_toolbar(state, ui.window, true))
+			.child(range_toolbar(state, ui.window, !sample))
 			.children(range_meta(
 				ui.from.as_deref(),
 				ui.to.as_deref(),
 				ui.fetched.as_deref(),
 				ui.catalog_state.loaded().then_some(ui.total_streams),
+				sample,
 			)),
 	);
 
@@ -395,6 +399,7 @@ fn stream_row(state: &State, stream: &StatsStream) -> Element {
 }
 
 fn detail_view(state: &State, ui: &VaultUiState) -> Element {
+	let sample = state.is_sample();
 	let back = state.clone();
 	let stream_id = ui.selected_stream.clone().unwrap_or_default();
 	let title = ui
@@ -430,6 +435,7 @@ fn detail_view(state: &State, ui: &VaultUiState) -> Element {
 					ui.detail_to.as_deref().or(ui.to.as_deref()),
 					ui.detail_fetched.as_deref().or(ui.fetched.as_deref()),
 					None,
+					sample,
 				)),
 		);
 
@@ -518,18 +524,27 @@ fn detail_view(state: &State, ui: &VaultUiState) -> Element {
 			root = root.child(durations_card(state, ui, group_by, groups));
 		}
 		StatsDetail::Counted => {
+			let detail_text = if sample {
+				format!(
+					"Fictional sample counts ({} {}). On a paired vault, individual record text \
+					 stays in your vault.",
+					stream.count, stream.count_unit
+				)
+			} else {
+				format!(
+					"This event stream reports record counts ({} {}). Individual record text \
+					 stays in your vault.",
+					stream.count, stream.count_unit
+				)
+			};
 			root = root.child(
 				View()
 					.class(theme::CARD)
 					.child(Text("Discrete records").class(theme::HEADING))
 					.child(
-						Text(format!(
-							"This event stream reports record counts ({} {}). Individual record \
-							 text stays in your vault.",
-							stream.count, stream.count_unit
-						))
-						.class(theme::MUTED)
-						.test_id("detail-counted"),
+						Text(detail_text)
+							.class(theme::MUTED)
+							.test_id("detail-counted"),
 					),
 			);
 		}
@@ -712,6 +727,7 @@ fn range_meta(
 	to: Option<&str>,
 	fetched: Option<&str>,
 	total_streams: Option<usize>,
+	sample: bool,
 ) -> Option<Element> {
 	let range = match (from, to) {
 		(Some(from), Some(to)) => Some(format!("Range: {from} – {to}")),
@@ -725,7 +741,9 @@ fn range_meta(
 			format!("{total} streams")
 		});
 	}
-	if let Some(fetched) = fetched {
+	if sample {
+		parts.push("Fictional sample · read-only".to_owned());
+	} else if let Some(fetched) = fetched {
 		parts.push(format!("Updated {fetched}"));
 	}
 	let tail = (!parts.is_empty()).then(|| parts.join(" · "));

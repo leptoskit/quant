@@ -18,11 +18,15 @@ pub mod collect;
 #[cfg(companion_ui)]
 pub mod companion;
 #[cfg(companion_ui)]
+pub mod sample;
+#[cfg(companion_ui)]
 pub mod splash;
 #[cfg(companion_ui)]
 pub mod vault;
 
 use std::sync::Arc;
+#[cfg(companion_ui)]
+use std::sync::OnceLock;
 
 #[cfg(companion_ui)]
 use leptoskit::native::animation::Presence;
@@ -678,50 +682,54 @@ pub struct State {
 	last_stats_access: RwSignal<StatsAccess>,
 	#[cfg(companion_ui)]
 	last_ask_access: RwSignal<StatsAccess>,
+	/// Whether this `State` instance is an isolated, read-only Sample vault
+	/// session rather than the real phone's state.
+	#[cfg(companion_ui)]
+	sample_only: bool,
+	/// Whether the isolated Sample vault is currently open from Welcome.
+	#[cfg(companion_ui)]
+	sample_open: RwSignal<bool>,
+	/// Lazily created, isolated `State` for Sample vault, kept completely
+	/// separate from the real phone's snapshot, permissions, pairing state,
+	/// companion state, and action handler.
+	#[cfg(companion_ui)]
+	sample_session: Arc<OnceLock<State>>,
 	act: Act,
 }
 
 impl State {
 	/// State that carries out actions through `act`.
 	pub fn new(act: Act) -> Self {
-		Self {
-			snapshot: RwSignal::new(Snapshot::default()),
-			permissions: RwSignal::new(Permissions::default()),
-			link: RwSignal::new(String::new()),
-			invite: RwSignal::new(None),
-			problem: RwSignal::new(None),
-			collector: RwSignal::new(None),
-			live_workout: RwSignal::new(false),
-			splash: RwSignal::new(false),
-			pairing: RwSignal::new(false),
-			#[cfg(companion_ui)]
-			segment: RwSignal::new(Segment::Phone),
-			#[cfg(companion_ui)]
-			vault_ui: RwSignal::new(vault::VaultUiState::default()),
-			#[cfg(companion_ui)]
-			ask_ui: RwSignal::new(ask::AskUiState {
-				message_limit: 50,
-				..ask::AskUiState::default()
-			}),
-			#[cfg(companion_ui)]
-			cap_stats: RwSignal::new(true),
-			#[cfg(companion_ui)]
-			cap_ask: RwSignal::new(false),
-			#[cfg(companion_ui)]
-			manage_access: RwSignal::new(false),
-			#[cfg(companion_ui)]
-			last_vault_gen: RwSignal::new(0),
-			#[cfg(companion_ui)]
-			last_vault: RwSignal::new(None),
-			#[cfg(companion_ui)]
-			last_stats_access: RwSignal::new(StatsAccess::NotRequested),
-			#[cfg(companion_ui)]
-			last_ask_access: RwSignal::new(StatsAccess::NotRequested),
-			act,
+		#[cfg(companion_ui)]
+		{
+			Self::build(RwSignal::new(vault::VaultUiState::default()), false, act)
+		}
+		#[cfg(not(companion_ui))]
+		{
+			Self {
+				snapshot: RwSignal::new(Snapshot::default()),
+				permissions: RwSignal::new(Permissions::default()),
+				link: RwSignal::new(String::new()),
+				invite: RwSignal::new(None),
+				problem: RwSignal::new(None),
+				collector: RwSignal::new(None),
+				live_workout: RwSignal::new(false),
+				splash: RwSignal::new(false),
+				pairing: RwSignal::new(false),
+				act,
+			}
 		}
 	}
 
 	pub(crate) fn act(&self, action: Action) {
+		#[cfg(companion_ui)]
+		if self.sample_only {
+			if !sample::allows(&action) {
+				return;
+			}
+		} else if self.in_sample_vault() {
+			return;
+		}
 		if self.problem.with_untracked(Option::is_some) {
 			self.problem.set(None);
 		}
@@ -743,6 +751,12 @@ impl State {
 	/// session data whenever the vault identity or companion access changes.
 	#[cfg(companion_ui)]
 	pub fn apply_snapshot(&self, snapshot: Snapshot) {
+		if self.sample_only {
+			return;
+		}
+		if !matches!(snapshot.link, Link::Unpaired) {
+			self.exit_sample_vault();
+		}
 		let prev_gen = self.last_vault_gen.get_untracked();
 		let vault_eq = self
 			.last_vault
@@ -843,9 +857,110 @@ impl State {
 
 #[cfg(companion_ui)]
 impl State {
+	fn build(vault_ui: RwSignal<vault::VaultUiState>, sample_only: bool, act: Act) -> Self {
+		Self {
+			snapshot: RwSignal::new(Snapshot::default()),
+			permissions: RwSignal::new(Permissions::default()),
+			link: RwSignal::new(String::new()),
+			invite: RwSignal::new(None),
+			problem: RwSignal::new(None),
+			collector: RwSignal::new(None),
+			live_workout: RwSignal::new(false),
+			splash: RwSignal::new(false),
+			pairing: RwSignal::new(false),
+			segment: RwSignal::new(Segment::Phone),
+			vault_ui,
+			ask_ui: RwSignal::new(ask::AskUiState {
+				message_limit: 50,
+				..ask::AskUiState::default()
+			}),
+			cap_stats: RwSignal::new(true),
+			cap_ask: RwSignal::new(false),
+			manage_access: RwSignal::new(false),
+			last_vault_gen: RwSignal::new(0),
+			last_vault: RwSignal::new(None),
+			last_stats_access: RwSignal::new(StatsAccess::NotRequested),
+			last_ask_access: RwSignal::new(StatsAccess::NotRequested),
+			sample_only,
+			sample_open: RwSignal::new(false),
+			sample_session: Arc::new(OnceLock::new()),
+			act,
+		}
+	}
+
+	/// Build an isolated, read-only Sample vault [`State`] backed by
+	/// `vault_ui` and a pure in-memory action handler `act`.
+	pub(crate) fn new_sample(vault_ui: RwSignal<vault::VaultUiState>, act: Act) -> Self {
+		Self::build(vault_ui, true, act)
+	}
+
+	/// Whether this [`State`] is an isolated, read-only Sample vault session.
+	pub fn is_sample(&self) -> bool {
+		self.sample_only
+	}
+
+	/// Whether the isolated Sample vault is currently open over an unpaired
+	/// phone.
+	pub fn in_sample_vault(&self) -> bool {
+		!self.sample_only
+			&& self.sample_open.get_untracked()
+			&& !self.pairing.get_untracked()
+			&& self
+				.snapshot
+				.with_untracked(|s| matches!(s.link, Link::Unpaired))
+	}
+
+	/// Enter the isolated, read-only Sample vault from an unpaired phone.
+	///
+	/// Returns `false` without changing anything if this phone is already
+	/// paired, currently in the pairing flow, or already a sample session.
+	pub fn enter_sample_vault(&self) -> bool {
+		if self.sample_only
+			|| self.pairing.get_untracked()
+			|| !self
+				.snapshot
+				.with_untracked(|s| matches!(s.link, Link::Unpaired))
+		{
+			return false;
+		}
+		let existed = self.sample_session.get().is_some();
+		let session = self.sample_session.get_or_init(sample::new_session);
+		if existed {
+			sample::reset_session(session);
+		}
+		self.sample_open.set(true);
+		true
+	}
+
+	/// Exit the isolated Sample vault, clearing its in-memory fixtures and
+	/// returning immediately to the phone's actual state.
+	pub fn exit_sample_vault(&self) {
+		if self.sample_only {
+			return;
+		}
+		if self.sample_open.get_untracked() {
+			self.sample_open.set(false);
+		}
+		if let Some(session) = self.sample_session.get() {
+			sample::clear_session(session);
+		}
+	}
+
+	/// The isolated [`State`] backing the active Sample vault session, if
+	/// Sample vault is currently open.
+	pub(crate) fn active_sample_state(&self) -> Option<State> {
+		if !self.in_sample_vault() {
+			return None;
+		}
+		self.sample_session.get().cloned()
+	}
+
 	/// Align the capability selection switches with what is already enabled
 	/// plus the focused segment's capability.
 	pub(crate) fn sync_capability_toggles(&self, focus: CompanionCapability) {
+		if self.sample_only {
+			return;
+		}
 		let (has_stats, has_ask) = self.snapshot.with_untracked(|s| {
 			(
 				s.stats.access == StatsAccess::Ready,
@@ -861,6 +976,21 @@ impl State {
 	/// Switch between Phone, Vault, and Ask without prompting for any OS
 	/// collection permissions.
 	pub fn select_segment(&self, segment: Segment) {
+		if self.sample_only {
+			if matches!(segment, Segment::Vault | Segment::Ask) {
+				if self.segment.get_untracked() != segment {
+					self.segment.set(segment);
+				}
+				if segment == Segment::Vault
+					&& self
+						.vault_ui
+						.with_untracked(|ui| ui.catalog_state == LoadState::Idle)
+				{
+					self.reload_vault();
+				}
+			}
+			return;
+		}
 		if self.segment.get_untracked() != segment {
 			self.segment.set(segment);
 		}
@@ -1127,45 +1257,7 @@ impl State {
 
 	/// Apply a catalog page reply if its `request_id` is still current.
 	pub fn apply_vault_catalog(&self, request_id: u64, append: bool, reply: StatsReply) {
-		self.vault_ui.update(|ui| {
-			if ui.catalog_seq != request_id {
-				return;
-			}
-			let summary = reply.summary;
-			let succeeded = summary
-				.as_ref()
-				.is_some_and(|summary| summary.window == ui.window);
-			ui.catalog_state.finish(succeeded);
-			ui.loading_more = false;
-			if let Some(summary) = summary {
-				if summary.window != ui.window {
-					return;
-				}
-				ui.from = Some(summary.from);
-				ui.to = Some(summary.to);
-				ui.fetched = Some(summary.fetched);
-				ui.total_streams = summary.total_streams.max(summary.streams.len());
-				ui.next_offset = summary.next_offset;
-				ui.error = None;
-				if append {
-					for stream in summary.streams {
-						if let Some(slot) = ui
-							.streams
-							.iter_mut()
-							.find(|existing| existing.stream == stream.stream)
-						{
-							*slot = stream;
-						} else {
-							ui.streams.push(stream);
-						}
-					}
-				} else {
-					ui.streams = summary.streams;
-				}
-			} else {
-				ui.error = reply.problem;
-			}
-		});
+		apply_vault_catalog_to(self.vault_ui, request_id, append, reply);
 	}
 
 	/// Apply a stream detail reply if its `request_id` is still current.
@@ -1176,79 +1268,20 @@ impl State {
 		append_groups: bool,
 		reply: StreamDetailReply,
 	) {
-		self.vault_ui.update(|ui| {
-			if ui.detail_seq != request_id {
-				return;
-			}
-			ui.loading_detail = false;
-			if reply.window != ui.window {
-				return;
-			}
-			if let Some(incoming) = reply.stream {
-				if ui.selected_stream.as_deref() != Some(incoming.stream.as_str()) {
-					return;
-				}
-				ui.detail_from = reply.from;
-				ui.detail_to = reply.to;
-				ui.detail_fetched = reply.fetched;
-				ui.total_channels = reply.total_channels;
-				ui.next_channel_offset = reply.next_channel_offset;
-				ui.total_groups = reply.total_groups;
-				ui.next_group_offset = reply.next_group_offset;
-				ui.detail_error = None;
-				if append_channels
-					&& let Some(existing) = ui.detail.as_mut()
-					&& let (
-						StatsDetail::Numeric {
-							channels: cur_channels,
-							channels_truncated,
-							..
-						},
-						StatsDetail::Numeric {
-							channels: new_channels,
-							channels_truncated: new_trunc,
-							..
-						},
-					) = (&mut existing.detail, &incoming.detail)
-				{
-					for ch in new_channels {
-						if !cur_channels.iter().any(|c| c.name == ch.name) {
-							cur_channels.push(ch.clone());
-						}
-					}
-					*channels_truncated = *new_trunc;
-				} else if append_groups
-					&& let Some(existing) = ui.detail.as_mut()
-					&& let (
-						StatsDetail::Durations {
-							groups: cur_groups,
-							truncated,
-							..
-						},
-						StatsDetail::Durations {
-							groups: new_groups,
-							truncated: new_trunc,
-							..
-						},
-					) = (&mut existing.detail, &incoming.detail)
-				{
-					for group in new_groups {
-						if !cur_groups.iter().any(|g| g.group == group.group) {
-							cur_groups.push(group.clone());
-						}
-					}
-					*truncated = *new_trunc;
-				} else {
-					ui.detail = Some(incoming);
-				}
-			} else {
-				ui.detail_error = reply.problem;
-			}
-		});
+		apply_stream_detail_to(
+			self.vault_ui,
+			request_id,
+			append_channels,
+			append_groups,
+			reply,
+		);
 	}
 
 	/// Refresh both the approved agent directory and this phone's messages.
 	pub fn reload_ask(&self) {
+		if self.sample_only {
+			return;
+		}
 		let mut agents_req = 0;
 		let mut messages_req = 0;
 		let mut limit = 50;
@@ -1274,6 +1307,9 @@ impl State {
 	/// Refresh only this phone's messages (used by background auto-refresh
 	/// while Ask is visible and waiting on an agent reply).
 	pub fn refresh_ask_messages(&self) {
+		if self.sample_only {
+			return;
+		}
 		let mut req = 0;
 		let mut limit = 50;
 		self.ask_ui.update(|ui| {
@@ -1290,6 +1326,9 @@ impl State {
 
 	/// Load more messages up to `limit` (bounded to 200 by the vault).
 	pub fn load_more_ask_messages(&self, limit: usize) {
+		if self.sample_only {
+			return;
+		}
 		let limit = limit.clamp(50, 200);
 		let mut req = 0;
 		self.ask_ui.update(|ui| {
@@ -1306,6 +1345,9 @@ impl State {
 
 	/// Choose which approved agent the composer addresses.
 	pub fn select_ask_recipient(&self, id: String) {
+		if self.sample_only {
+			return;
+		}
 		self.ask_ui.update(|ui| {
 			if ui.recipient_id.as_deref() != Some(id.as_str()) {
 				ui.recipient_id = Some(id);
@@ -1318,6 +1360,9 @@ impl State {
 	/// Update the editable draft question (survives segment switches; resets
 	/// any unresolved dedupe key only when the text actually changes).
 	pub fn set_ask_draft(&self, text: &str) {
+		if self.sample_only {
+			return;
+		}
 		self.ask_ui.update(|ui| {
 			if ui.draft_question != text {
 				text.clone_into(&mut ui.draft_question);
@@ -1329,6 +1374,9 @@ impl State {
 
 	/// Prepare the composer for a follow-up question to `agent_id`.
 	pub fn prepare_ask_followup(&self, agent_id: String) {
+		if self.sample_only {
+			return;
+		}
 		self.ask_ui.update(|ui| {
 			if ui.agents.iter().any(|agent| agent.id == agent_id) {
 				ui.recipient_id = Some(agent_id);
@@ -1341,6 +1389,9 @@ impl State {
 	/// Submit the composed question, blocking duplicate taps while in flight
 	/// and reusing the same `dedupe` key across unresolved retries.
 	pub fn submit_ask_question(&self) {
+		if self.sample_only {
+			return;
+		}
 		let nonce = self.snapshot.with_untracked(|s| {
 			let raw = s.session_nonce.as_str();
 			if raw.len() >= 6
@@ -1392,6 +1443,9 @@ impl State {
 
 	/// Refresh a single waiting message by id.
 	pub fn check_ask_message(&self, id: String) {
+		if self.sample_only {
+			return;
+		}
 		let mut req = 0;
 		self.ask_ui.update(|ui| {
 			ui.messages_seq = ui.messages_seq.wrapping_add(1);
@@ -1494,6 +1548,133 @@ impl State {
 }
 
 #[cfg(companion_ui)]
+pub(crate) fn apply_vault_catalog_to(
+	vault_ui: RwSignal<vault::VaultUiState>,
+	request_id: u64,
+	append: bool,
+	reply: StatsReply,
+) {
+	vault_ui.update(|ui| {
+		if ui.catalog_seq != request_id {
+			return;
+		}
+		let summary = reply.summary;
+		let succeeded = summary
+			.as_ref()
+			.is_some_and(|summary| summary.window == ui.window);
+		ui.catalog_state.finish(succeeded);
+		ui.loading_more = false;
+		if let Some(summary) = summary {
+			if summary.window != ui.window {
+				return;
+			}
+			ui.from = Some(summary.from);
+			ui.to = Some(summary.to);
+			ui.fetched = (!summary.fetched.is_empty()).then_some(summary.fetched);
+			ui.total_streams = summary.total_streams.max(summary.streams.len());
+			ui.next_offset = summary.next_offset;
+			ui.error = None;
+			if append {
+				for stream in summary.streams {
+					if let Some(slot) = ui
+						.streams
+						.iter_mut()
+						.find(|existing| existing.stream == stream.stream)
+					{
+						*slot = stream;
+					} else {
+						ui.streams.push(stream);
+					}
+				}
+			} else {
+				ui.streams = summary.streams;
+			}
+		} else {
+			ui.error = reply.problem;
+		}
+	});
+}
+
+#[cfg(companion_ui)]
+pub(crate) fn apply_stream_detail_to(
+	vault_ui: RwSignal<vault::VaultUiState>,
+	request_id: u64,
+	append_channels: bool,
+	append_groups: bool,
+	reply: StreamDetailReply,
+) {
+	vault_ui.update(|ui| {
+		if ui.detail_seq != request_id {
+			return;
+		}
+		ui.loading_detail = false;
+		if reply.window != ui.window {
+			return;
+		}
+		if let Some(incoming) = reply.stream {
+			if ui.selected_stream.as_deref() != Some(incoming.stream.as_str()) {
+				return;
+			}
+			ui.detail_from = reply.from;
+			ui.detail_to = reply.to;
+			ui.detail_fetched = reply.fetched;
+			ui.total_channels = reply.total_channels;
+			ui.next_channel_offset = reply.next_channel_offset;
+			ui.total_groups = reply.total_groups;
+			ui.next_group_offset = reply.next_group_offset;
+			ui.detail_error = None;
+			if append_channels
+				&& let Some(existing) = ui.detail.as_mut()
+				&& let (
+					StatsDetail::Numeric {
+						channels: cur_channels,
+						channels_truncated,
+						..
+					},
+					StatsDetail::Numeric {
+						channels: new_channels,
+						channels_truncated: new_trunc,
+						..
+					},
+				) = (&mut existing.detail, &incoming.detail)
+			{
+				for ch in new_channels {
+					if !cur_channels.iter().any(|c| c.name == ch.name) {
+						cur_channels.push(ch.clone());
+					}
+				}
+				*channels_truncated = *new_trunc;
+			} else if append_groups
+				&& let Some(existing) = ui.detail.as_mut()
+				&& let (
+					StatsDetail::Durations {
+						groups: cur_groups,
+						truncated,
+						..
+					},
+					StatsDetail::Durations {
+						groups: new_groups,
+						truncated: new_trunc,
+						..
+					},
+				) = (&mut existing.detail, &incoming.detail)
+			{
+				for group in new_groups {
+					if !cur_groups.iter().any(|g| g.group == group.group) {
+						cur_groups.push(group.clone());
+					}
+				}
+				*truncated = *new_trunc;
+			} else {
+				ui.detail = Some(incoming);
+			}
+		} else {
+			ui.detail_error = reply.problem;
+		}
+	});
+}
+
+#[cfg(companion_ui)]
 /// The whole screen. One stage is built at a time, keyed so a pairing step
 /// keeps its typed link and a snapshot does not rebuild the stage beneath it.
 ///
@@ -1505,7 +1686,7 @@ pub fn Screen(state: State) -> Element {
 	let splash = state.splash;
 	View()
 		.class(theme::SCREEN)
-		.child(home_header(&state))
+		.child(screen_header(&state))
 		.child(
 			ScrollView().class("flex-1").test_id("phone-scroll").child(
 				View()
@@ -1522,24 +1703,54 @@ pub fn Screen(state: State) -> Element {
 }
 
 #[cfg(companion_ui)]
-/// Pinned header shown only in [`Stage::Home`]: brand mark, recording pill,
-/// and the three-segment `Phone · Vault · Ask` navigation bar.
-fn home_header(state: &State) -> Element {
+/// Which pinned header is active above the scroll view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum HeaderKind {
+	Home,
+	Sample,
+}
+
+#[cfg(companion_ui)]
+/// Pinned header shown in [`Stage::Home`] (real paired navigation) or
+/// [`Stage::Sample`] (clearly labelled read-only Sample vault with an exit
+/// action and `Vault · Ask` navigation).
+fn screen_header(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let pairing = state.pairing;
+	let sample_open = state.sample_open;
 	let state = state.clone();
 	For(
 		move || {
 			let p = pairing.get();
-			let show = snapshot.with(|s| stage(&s.link, p) == Stage::Home);
-			show.then_some(()).into_iter().collect::<Vec<_>>()
+			let sample = sample_open.get();
+			let kind = match snapshot.with(|s| stage(&s.link, p, sample)) {
+				Stage::Home => Some(HeaderKind::Home),
+				Stage::Sample => Some(HeaderKind::Sample),
+				Stage::Welcome | Stage::Pair => None,
+			};
+			kind.into_iter().collect::<Vec<_>>()
 		},
-		|()| (),
-		move |()| {
-			View()
-				.class("gap-3 px-5 pt-safe-offset-4 pb-3 border-b border-[#2A2560] bg-[#0E0C24]")
-				.child(top_bar(&state))
-				.child(segment_bar(&state))
+		Clone::clone,
+		move |kind| {
+			match kind {
+				HeaderKind::Home => {
+					View()
+						.class(
+							"gap-3 px-5 pt-safe-offset-4 pb-3 border-b border-[#2A2560] \
+							 bg-[#0E0C24]",
+						)
+						.child(top_bar(&state))
+						.child(segment_bar(&state))
+				}
+				HeaderKind::Sample => {
+					if let Some(session) = state.active_sample_state() {
+						let exit = state.clone();
+						sample::header(&session, move || exit.exit_sample_vault())
+					} else {
+						View()
+					}
+				}
+			}
 		},
 	)
 }
@@ -1582,6 +1793,8 @@ fn segment_bar(state: &State) -> Element {
 enum Stage {
 	/// The welcome screen, before the owner asks to pair.
 	Welcome,
+	/// Isolated, read-only Sample vault opened from Welcome.
+	Sample,
 	/// Pairing: the link and the approval code.
 	Pair,
 	/// Paired, or paired and waiting for the vault to answer.
@@ -1590,10 +1803,12 @@ enum Stage {
 
 #[cfg(companion_ui)]
 /// The stage a link and the owner's choice lead to.
-fn stage(link: &Link, pairing: bool) -> Stage {
+fn stage(link: &Link, pairing: bool, sample_open: bool) -> Stage {
 	match link {
-		Link::Unpaired if !pairing => Stage::Welcome,
-		Link::Unpaired | Link::Connecting | Link::Pending { .. } => Stage::Pair,
+		Link::Unpaired if pairing => Stage::Pair,
+		Link::Unpaired if sample_open => Stage::Sample,
+		Link::Unpaired => Stage::Welcome,
+		Link::Connecting | Link::Pending { .. } => Stage::Pair,
 		Link::Unreachable { .. } | Link::Revoked | Link::Ready => Stage::Home,
 	}
 }
@@ -1602,16 +1817,25 @@ fn stage(link: &Link, pairing: bool) -> Stage {
 fn stage_view(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let pairing = state.pairing;
+	let sample_open = state.sample_open;
 	let state = state.clone();
 	For(
 		move || {
 			let p = pairing.get();
-			vec![snapshot.with(|s| stage(&s.link, p))]
+			let sample = sample_open.get();
+			vec![snapshot.with(|s| stage(&s.link, p, sample))]
 		},
 		Clone::clone,
 		move |stage| {
 			match stage {
 				Stage::Welcome => welcome_view(&state),
+				Stage::Sample => {
+					if let Some(session) = state.active_sample_state() {
+						sample::body(&session)
+					} else {
+						welcome_view(&state)
+					}
+				}
 				Stage::Pair => pair_stage(&state),
 				Stage::Home => home_view(&state),
 			}
@@ -1692,6 +1916,7 @@ fn invite_card(state: &State) -> Element {
 								.accessibility_label("Connect to the vault in the link")
 								.test_id("invite-connect")
 								.on_press(move || {
+									connect.exit_sample_vault();
 									connect.invite.set(None);
 									connect.pairing.set(true);
 									connect.send(Command::Pair { link: link.clone() });
@@ -1713,6 +1938,7 @@ fn invite_card(state: &State) -> Element {
 /// promises that make it worth handing over a phone.
 fn welcome_view(state: &State) -> Element {
 	let start = state.clone();
+	let sample = state.clone();
 	View()
 		.class("gap-4 pt-1")
 		.child(
@@ -1775,6 +2001,21 @@ fn welcome_view(state: &State) -> Element {
 				.child(
 					Text("Compare and approve the pairing code in desktop Quant on your computer.")
 						.class(theme::CAPTION),
+				)
+				.child(
+					Button("Explore sample vault")
+						.class(theme::SECONDARY)
+						.test_id("open-sample-vault")
+						.on_press(move || {
+							let _ = sample.enter_sample_vault();
+						}),
+				)
+				.child(
+					Text(
+						"Browse fictional, read-only Vault stats and Ask examples offline. \
+						 Nothing is paired or recorded.",
+					)
+					.class(theme::CAPTION),
 				),
 		)
 }
@@ -1981,9 +2222,22 @@ fn hero(state: &State) -> Element {
 /// Shown only when the encrypted spool can't be opened.
 fn storage_card(state: &State) -> Element {
 	let snapshot = state.snapshot;
+	let pairing = state.pairing;
+	let sample_open = state.sample_open;
 	let state = state.clone();
 	For(
-		move || vec![snapshot.with(|s| s.storage.clone())],
+		move || {
+			let p = pairing.get();
+			let sample = sample_open.get();
+			let storage = snapshot.with(|s| {
+				if stage(&s.link, p, sample) == Stage::Sample {
+					Storage::Open
+				} else {
+					s.storage.clone()
+				}
+			});
+			vec![storage]
+		},
 		Clone::clone,
 		move |storage| {
 			let Storage::Failed { reason } = storage else {
@@ -3688,5 +3942,365 @@ mod tests {
 		tester
 			.get_by_text("quant approve ABCD-1234 --scope '*:summary' --scope companion:write")
 			.unwrap();
+	}
+
+	#[test]
+	#[allow(clippy::too_many_lines)]
+	fn sample_vault_enters_from_welcome_shows_vault_and_ask_and_exits_to_actual_state() {
+		let (mut tester, state, done) = harness(Snapshot {
+			headline: "Not connected to your vault".into(),
+			collecting: true,
+			sources: rows(0),
+			..Snapshot::default()
+		});
+
+		tester.get_by_text("Explore sample vault").unwrap();
+		tester.tap(&Finder::test_id("open-sample-vault")).unwrap();
+		assert!(state.in_sample_vault());
+
+		// Clearly labelled fictional, read-only chrome and populated Vault.
+		tester.get_by_text("SAMPLE DATA").unwrap();
+		tester.get_by_text("SAMPLE VAULT · READ-ONLY").unwrap();
+		tester
+			.get_by_text("Fictional offline data. Nothing is paired or recorded.")
+			.unwrap();
+		tester.get_by_text("Exit sample").unwrap();
+		tester
+			.get_by_text("Range: Sample day 08:00 – Sample day 20:00")
+			.unwrap();
+		tester
+			.get_by_text("4 streams · Fictional sample · read-only")
+			.unwrap();
+		tester.get_by_text("Heart rate").unwrap();
+		tester.get_by_text("48 samples").unwrap();
+		tester.get_by_text("Focus").unwrap();
+		tester.get_by_text("Places").unwrap();
+		tester.get_by_text("Battery").unwrap();
+
+		// Paired, collector, permission, upload, and live controls stay absent.
+		for forbidden in [
+			"tab-phone",
+			"tab-vault",
+			"tab-ask",
+			"collecting",
+			"vault-refresh",
+			"vault-manage-access",
+			"allow-location",
+			"upload",
+			"forget",
+			"push-watch-link",
+			"scan-ble",
+		] {
+			assert!(
+				tester.query_all(&Finder::test_id(forbidden)).is_empty(),
+				"forbidden control {forbidden} rendered in Sample vault"
+			);
+		}
+		assert!(tester.query_by_text("RECORDING").unwrap().is_none());
+		assert!(
+			tester
+				.query_by_text("Connected to your vault")
+				.unwrap()
+				.is_none()
+		);
+
+		// Switching ranges and opening stream details works offline in memory.
+		tester.tap(&Finder::test_id("range-week")).unwrap();
+		tester
+			.get_by_text("Range: Sample Mon 08:00 – Sample Sun 20:00")
+			.unwrap();
+		tester.get_by_text("336 samples").unwrap();
+
+		tester
+			.tap(&Finder::test_id("stream-health.heart_rate"))
+			.unwrap();
+		tester
+			.get_by_text("Mean 66 bpm · Min 52 bpm · Max 124 bpm")
+			.unwrap();
+		tester.tap(&Finder::test_id("stream-back")).unwrap();
+
+		tester.tap(&Finder::test_id("stream-apps.focus")).unwrap();
+		tester.get_by_text("Time by app").unwrap();
+		tester.get_by_text("Notes").unwrap();
+		tester.get_by_text("11h 20m").unwrap();
+		tester.tap(&Finder::test_id("stream-back")).unwrap();
+
+		tester.tap(&Finder::test_id("stream-location.fix")).unwrap();
+		tester.get_by_text("Discrete records").unwrap();
+		tester
+			.get_by_text(
+				"Fictional sample counts (124 records). On a paired vault, individual record text \
+				 stays in your vault.",
+			)
+			.unwrap();
+		tester.tap(&Finder::test_id("stream-back")).unwrap();
+
+		// Sample Ask shows prewritten fictional Q&A with no live send controls.
+		tester.tap(&Finder::test_id("sample-tab-ask")).unwrap();
+		tester.get_by_text("Sample Ask").unwrap();
+		tester.get_by_text("Sample agents").unwrap();
+		tester.get_by_text("Sample Health Coach").unwrap();
+		tester.get_by_text("Sample Focus Analyst").unwrap();
+		tester.get_by_text("Read-only sample").unwrap();
+		assert_eq!(tester.query_all(&Finder::text("SAMPLE REPLY")).len(), 2);
+		tester.get_by_text("2 citations").unwrap();
+		tester.get_by_text("sample-rec-hr-01").unwrap();
+		for forbidden in [
+			"ask-question",
+			"ask-send",
+			"ask-refresh",
+			"ask-manage-access",
+			"msg-check-sample-msg-1",
+			"msg-followup-sample-msg-1",
+		] {
+			assert!(
+				tester.query_all(&Finder::test_id(forbidden)).is_empty(),
+				"forbidden Ask control {forbidden} rendered in Sample vault"
+			);
+		}
+
+		// Real state and action handler remained completely untouched.
+		assert!(done.lock().unwrap().is_empty());
+		assert_eq!(state.snapshot.get_untracked().link, Link::Unpaired);
+		assert_eq!(state.segment.get_untracked(), Segment::Phone);
+		assert!(!state.pairing.get_untracked());
+		assert!(
+			!state
+				.vault_ui
+				.with_untracked(vault::VaultUiState::has_session_state)
+		);
+		assert!(
+			!state
+				.ask_ui
+				.with_untracked(ask::AskUiState::has_session_state)
+		);
+
+		// Exiting returns immediately to the actual Welcome state.
+		tester.tap(&Finder::test_id("exit-sample-vault")).unwrap();
+		assert!(!state.in_sample_vault());
+		tester
+			.get_by_text("Measure your life. Keep it yours.")
+			.unwrap();
+		assert!(tester.query_by_text("SAMPLE DATA").unwrap().is_none());
+		assert!(tester.query_by_text("Sample Ask").unwrap().is_none());
+		assert!(done.lock().unwrap().is_empty());
+
+		// Re-entering starts fresh on Vault Past 24 hours.
+		tester.tap(&Finder::test_id("open-sample-vault")).unwrap();
+		tester
+			.get_by_text("Range: Sample day 08:00 – Sample day 20:00")
+			.unwrap();
+		assert!(tester.query_by_text("Sample Ask").unwrap().is_none());
+		assert!(done.lock().unwrap().is_empty());
+	}
+
+	#[test]
+	#[allow(clippy::too_many_lines)]
+	fn sample_vault_isolates_actions_storage_and_inbound_links() {
+		let (mut tester, state, done) = harness(Snapshot {
+			headline: "This phone's storage can't be opened".into(),
+			storage: Storage::Failed {
+				reason: "key mismatch".into(),
+			},
+			sources: rows(0),
+			..Snapshot::default()
+		});
+		state.link.set("draft-link".into());
+		state.permissions.set(Permissions {
+			location: Grant::Needed,
+			..Permissions::default()
+		});
+		tester.pump();
+		tester.get_by_text("Start storage over").unwrap();
+
+		tester.tap(&Finder::test_id("open-sample-vault")).unwrap();
+		assert!(state.in_sample_vault());
+		// Real storage reset card is hidden while inside Sample vault.
+		assert!(
+			tester
+				.query_all(&Finder::test_id("reset-storage"))
+				.is_empty()
+		);
+
+		// Programmatic real or sample-forbidden actions cannot leak out.
+		let session = state.active_sample_state().unwrap();
+		assert!(session.is_sample());
+		assert!(!session.enter_sample_vault());
+		session.select_segment(Segment::Phone);
+		assert_eq!(session.segment.get_untracked(), Segment::Vault);
+		session.set_ask_draft("ignored draft");
+		session.submit_ask_question();
+		session.reload_ask();
+		session.refresh_ask_messages();
+		session.load_more_ask_messages(100);
+		session.check_ask_message("sample-msg-1".into());
+		session.apply_snapshot(ready());
+		assert_eq!(
+			session.snapshot.get_untracked().vault.as_deref(),
+			Some("Sample vault (offline)")
+		);
+		assert!(session.ask_ui.get_untracked().draft_question.is_empty());
+
+		for blocked in [
+			Action::Command(Command::Pair {
+				link: inbound("192.168.1.4:7717"),
+			}),
+			Action::Command(Command::Forget),
+			Action::Command(Command::Upload),
+			Action::Command(Command::Collect { enabled: true }),
+			Action::Command(Command::RequestCompanion {
+				capabilities: vec![CompanionCapability::StatsSummary],
+			}),
+			Action::Allow(Step::Location),
+			Action::ResetStorage,
+			Action::PushPairLinkToWatch,
+			Action::ScanBleSensors,
+			Action::ToggleLiveWorkout,
+			Action::LoadAskAgents { request_id: 99 },
+			Action::LoadAskMessages {
+				limit: 50,
+				request_id: 99,
+			},
+			Action::SendAskMessage {
+				to: "sample-health-coach".into(),
+				question: "hi".into(),
+				dedupe: "d1".into(),
+				request_id: 99,
+			},
+			Action::CheckAskMessage {
+				id: "sample-msg-1".into(),
+				request_id: 99,
+			},
+		] {
+			session.act(blocked.clone());
+			state.act(blocked);
+		}
+		assert!(done.lock().unwrap().is_empty());
+
+		// An unpaired snapshot update keeps Sample vault open while updating
+		// actual underlying state for when the user exits.
+		state.apply_snapshot(Snapshot {
+			version: 2,
+			headline: "Not connected to your vault".into(),
+			storage: Storage::Failed {
+				reason: "still mismatched".into(),
+			},
+			sources: rows(0),
+			..Snapshot::default()
+		});
+		tester.pump();
+		assert!(state.in_sample_vault());
+		assert!(
+			tester
+				.query_all(&Finder::test_id("reset-storage"))
+				.is_empty()
+		);
+
+		// Exiting restores the exact actual state, including storage card,
+		// draft link, and permissions.
+		tester.tap(&Finder::test_id("exit-sample-vault")).unwrap();
+		assert!(!state.in_sample_vault());
+		tester.get_by_text("Start storage over").unwrap();
+		assert_eq!(state.link.get_untracked(), "draft-link");
+		assert_eq!(state.permissions.get_untracked().location, Grant::Needed);
+		assert!(done.lock().unwrap().is_empty());
+
+		// A real inbound quant://link remains reviewable and Connect cleanly
+		// exits Sample vault before pairing.
+		let link = inbound("192.168.1.4:7717");
+		tester.tap(&Finder::test_id("open-sample-vault")).unwrap();
+		assert!(state.in_sample_vault());
+		state.invite.set(Some(Invite::parse(&link).unwrap()));
+		tester.pump();
+		tester.get_by_text("Connect to this vault?").unwrap();
+		tester.tap(&Finder::test_id("invite-dismiss")).unwrap();
+		assert!(done.lock().unwrap().is_empty());
+
+		state.invite.set(Some(Invite::parse(&link).unwrap()));
+		tester.pump();
+		tester.tap(&Finder::test_id("invite-connect")).unwrap();
+		assert!(!state.in_sample_vault());
+		assert!(state.pairing.get_untracked());
+		assert_eq!(
+			*done.lock().unwrap(),
+			[Action::Command(Command::Pair { link })]
+		);
+	}
+
+	#[test]
+	fn sample_vault_is_blocked_when_paired_or_pairing_and_closes_on_pair() {
+		// Paired startup never shows Sample vault and refuses entry.
+		let (mut tester, state, done) = harness(ready());
+		assert!(
+			tester
+				.query_all(&Finder::test_id("open-sample-vault"))
+				.is_empty()
+		);
+		assert!(tester.query_by_text("SAMPLE DATA").unwrap().is_none());
+		assert!(!state.enter_sample_vault());
+		assert!(!state.in_sample_vault());
+
+		for non_unpaired in [
+			Link::Connecting,
+			Link::Pending {
+				code: "K7QD-M2XA".into(),
+			},
+			Link::Unreachable {
+				reason: "offline".into(),
+			},
+			Link::Revoked,
+			Link::Ready,
+		] {
+			state.apply_snapshot(Snapshot {
+				link: non_unpaired,
+				..ready()
+			});
+			assert!(!state.enter_sample_vault());
+			assert!(!state.in_sample_vault());
+		}
+
+		// Pairing flow while unpaired also refuses Sample vault.
+		state.apply_snapshot(Snapshot {
+			link: Link::Unpaired,
+			..Snapshot::default()
+		});
+		state.pairing.set(true);
+		assert!(!state.enter_sample_vault());
+		state.pairing.set(false);
+
+		// Opening Sample vault then receiving a paired snapshot closes Sample
+		// vault and restores real paired actions.
+		assert!(state.enter_sample_vault());
+		tester.pump();
+		tester.get_by_text("SAMPLE DATA").unwrap();
+
+		state.apply_snapshot(ready());
+		tester.pump();
+		assert!(!state.in_sample_vault());
+		assert!(tester.query_by_text("SAMPLE DATA").unwrap().is_none());
+		tester.get_by_text("Connected to your vault").unwrap();
+		tester.tap(&Finder::test_id("upload")).unwrap();
+		assert_eq!(*done.lock().unwrap(), [Action::Command(Command::Upload)]);
+	}
+
+	#[test]
+	fn sample_vault_navigates_cleanly_at_390x840() {
+		let (mut tester, state, done) = phone_viewport(Snapshot {
+			headline: "Not connected to your vault".into(),
+			collecting: true,
+			sources: rows(0),
+			..Snapshot::default()
+		});
+		tester.tap(&Finder::test_id("open-sample-vault")).unwrap();
+		tester.get_by_text("SAMPLE DATA").unwrap();
+		tester.get_by_text("Heart rate").unwrap();
+		tester.tap(&Finder::test_id("sample-tab-ask")).unwrap();
+		tester.get_by_text("Sample Ask").unwrap();
+		tester.tap(&Finder::test_id("exit-sample-vault")).unwrap();
+		assert!(!state.in_sample_vault());
+		tester
+			.get_by_text("Measure your life. Keep it yours.")
+			.unwrap();
+		assert!(done.lock().unwrap().is_empty());
 	}
 }
