@@ -515,6 +515,13 @@ architectures whose final packages were tested.
   Record the attribution of both invocations and confirm startup and background
   transcription never show a Speech Recognition prompt. Repeat after a signed
   upgrade and check pause/resume, screen lock, sleep/wake and offline recovery.
+- Verify [call notes](desktop.md#call-notes) with the matching app and daemon.
+  With Listener off and Rewind restricted to calls, check that inputs stay
+  closed while idle, open on a synthetic call and close after hangup or pause.
+  Verify a decision opens its transcript passage, lock removes the view and
+  forgetting the call removes the clip. Before rolling back to a daemon that
+  ignores `rewind.calls_only`, disable Rewind and verify it stays off after
+  rollback. Otherwise the older daemon can resume continuous buffering.
 - Screen OCR runs on demand in an internal mode of the signed `quant`
   executable. A fresh Vision worker has up to 15 seconds for Fast or 120
   seconds for Accurate to allow for model compilation. Once warmed up,

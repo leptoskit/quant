@@ -4,8 +4,8 @@
 //! each as mono AAC with Apple's encoder on a low-priority thread, and cuts
 //! an `audio.buffer` chunk every minute. Nothing is transcribed while it
 //! runs; a moment is saved (and only then transcribed) after the fact. It
-//! keeps recording while the screen is locked or the user is idle, and stops
-//! only when the owner pauses capture.
+//! keeps recording while the screen is locked or the user is idle. In
+//! calls-only mode the call detector starts and stops this worker.
 //!
 //! Unlike every other source it shares the microphone through [`super::mic`],
 //! so the `audio` source and `rewind` never open the device twice.

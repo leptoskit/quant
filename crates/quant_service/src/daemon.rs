@@ -213,6 +213,10 @@ pub enum Job {
 	OpenAtLogin(bool),
 	/// Look through what was captured.
 	History(HistoryQuery),
+	/// Recent calls for the owner.
+	Calls,
+	/// Full source text for one call.
+	CallNotes(String),
 	/// Delete captured items by record id.
 	Forget(Vec<String>),
 	/// Delete everything in a stretch of time.
@@ -236,7 +240,9 @@ impl Job {
 			}
 			Job::EnrolTouchId { .. } => "Unlock with your passphrase to set up Touch ID".to_owned(),
 			Job::TouchIdOff | Job::RevokeDevice(_) => "Unlock to manage Touch ID".to_owned(),
-			Job::History(_) => "Unlock to see your history".to_owned(),
+			Job::Calls | Job::CallNotes(_) | Job::History(_) => {
+				"Unlock to see your history".to_owned()
+			}
 			Job::Forget(_) | Job::ForgetSpan(_) => "Unlock to delete from your history".to_owned(),
 			Job::CaptureSettings | Job::ChangeCapture(_) => {
 				"Unlock to change what whelmo captures".to_owned()
@@ -485,6 +491,8 @@ struct Worker {
 	unlock_reason: Option<String>,
 	moments: Vec<Moment>,
 	media: HashMap<String, MediaRef>,
+	/// The reviewed call can be older than the 50 recent clips.
+	review_audio: Option<(String, MediaRef)>,
 	notice: Option<(Notice, Timestamp)>,
 	playing: Option<(String, Child, PathBuf)>,
 	/// This Mac's enrolled Touch ID owner device id, when set up.
@@ -507,6 +515,7 @@ impl Worker {
 			unlock_reason: None,
 			moments: Vec::new(),
 			media: HashMap::new(),
+			review_audio: None,
 			notice: None,
 			playing: None,
 			touch_id,
@@ -530,6 +539,8 @@ impl Worker {
 				| Job::OpenAtLogin(_)
 				| Job::PhoneLink
 				| Job::History(_)
+				| Job::Calls
+				| Job::CallNotes(_)
 				| Job::CaptureSettings
 		);
 		let moments = matches!(
@@ -596,6 +607,8 @@ impl Worker {
 			Job::Refresh { .. } => Ok(Done::Quiet),
 			Job::Unlock(passphrase) => self.unlock(&passphrase).await.map(Done::Say),
 			Job::Lock => {
+				self.stop_playing();
+				self.review_audio = None;
 				self.drive.stop(&self.shared).await;
 				self.deferred = None;
 				self.unlock_reason = None;
@@ -710,11 +723,67 @@ impl Worker {
 				Ok(Done::Quiet)
 			}
 			Job::History(query) => self.history(query).await,
+			Job::Calls => self.calls().await,
+			Job::CallNotes(id) => self.call_notes(&id).await,
 			Job::Forget(ids) => self.forget(&ids).await,
 			Job::ForgetSpan(span) => self.forget_span(span).await,
 			Job::CaptureSettings => self.capture_settings().await,
 			Job::ChangeCapture(change) => self.change_capture(&change).await,
 		}
+	}
+
+	async fn calls(&self) -> Result<Done, String> {
+		let owner = self.owner.as_ref().ok_or("Unlock first")?;
+		let now = Timestamp::now();
+		let page = owner
+			.history(&HistoryRequest {
+				streams: vec!["comms.call".into(), "audio.clip".into()],
+				from: Some(now - SignedDuration::from_hours(24 * 7)),
+				to: Some(now),
+				limit: Some(history::LIMIT),
+				..HistoryRequest::default()
+			})
+			.await
+			.map_err(|e| problem(&e))?;
+		let query = HistoryQuery {
+			filter: quant_model::HistoryFilter::Calls,
+			..HistoryQuery::default()
+		};
+		let mut rows = history::view(query, &page, now, &self.config.tz).rows;
+		for (row, call) in rows.iter_mut().zip(
+			page.records
+				.iter()
+				.filter(|r| r.stream.as_str() == "comms.call"),
+		) {
+			row.time = words::when(call.start, now, &self.config.tz);
+		}
+		Ok(Done::Data(ReplyData::Calls(rows)))
+	}
+
+	async fn call_notes(&mut self, id: &str) -> Result<Done, String> {
+		let owner = self.owner.as_ref().ok_or("Unlock first")?;
+		let call = owner
+			.call_detail(id.parse().map_err(|_| "No such call")?)
+			.await
+			.map_err(|e| problem(&e))?;
+		self.review_audio = call.clip.map(|(id, media)| (id.to_string(), media));
+		let mut when = words::when(call.start, Timestamp::now(), &self.config.tz);
+		if let Some(end) = call.end {
+			when.push_str(" · ");
+			when.push_str(&words::duration(end.duration_since(call.start)));
+		}
+		Ok(Done::Data(ReplyData::CallNotes(quant_model::CallNotes {
+			provider: call.provider,
+			when,
+			play: self.review_audio.as_ref().map(|(id, _)| id.clone()),
+			transcript: call.transcript,
+			status: call.status,
+			cues: call
+				.cues
+				.into_iter()
+				.map(|(secs, label)| (format!("{:02}:{:02}", secs / 60, secs % 60), label))
+				.collect(),
+		})))
 	}
 
 	async fn history(&self, query: HistoryQuery) -> Result<Done, String> {
@@ -821,6 +890,7 @@ impl Worker {
 			.map_err(|e| problem(&e))?;
 		// The playing moment's audio may just have been deleted.
 		self.stop_playing();
+		self.review_audio = None;
 		Ok(Done::Say(history::deleted(purged.records, purged.media)))
 	}
 
@@ -840,6 +910,7 @@ impl Worker {
 			.map_err(|e| problem(&e))?;
 		// The playing moment's audio may just have been deleted.
 		self.stop_playing();
+		self.review_audio = None;
 		Ok(Done::Say(history::deleted(
 			purged.records + purged.series,
 			purged.media,
@@ -1030,6 +1101,12 @@ impl Worker {
 		let media = self
 			.media
 			.get(id)
+			.or_else(|| {
+				self.review_audio
+					.as_ref()
+					.filter(|(clip, _)| self.unlocked() && clip == id)
+					.map(|(_, media)| media)
+			})
 			.cloned()
 			.ok_or("This moment has no audio to play")?;
 		let client = self.ready_client()?;
@@ -1109,6 +1186,7 @@ impl Worker {
 			.as_ref()
 			.is_some_and(|owner| owner.expires_at <= Timestamp::now())
 		{
+			self.review_audio = None;
 			self.owner = None;
 			self.owner_data = None;
 		}
@@ -1164,6 +1242,7 @@ impl Worker {
 		match fetched {
 			Some(Err(())) => {
 				// The session lapsed or the daemon restarted.
+				self.review_audio = None;
 				self.owner = None;
 				self.owner_data = None;
 			}

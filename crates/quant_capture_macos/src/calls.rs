@@ -251,6 +251,7 @@ impl Open {
 pub struct CallTracker {
 	matcher: Matcher,
 	open: Option<Open>,
+	detected: bool,
 	end_after: SignedDuration,
 	min: SignedDuration,
 }
@@ -261,6 +262,7 @@ impl CallTracker {
 		Self {
 			matcher: Matcher::new(config),
 			open: None,
+			detected: false,
 			end_after: SignedDuration::from_secs(i64::from(config.end_after_secs.max(1))),
 			min: SignedDuration::from_secs(i64::from(config.min_secs)),
 		}
@@ -271,6 +273,13 @@ impl CallTracker {
 		self.open
 			.as_ref()
 			.map(|open| (open.app.as_str(), open.start))
+	}
+
+	/// A call can stay open across a brief gap, but its audio must stop
+	/// on the first poll without a matching app.
+	#[cfg(capture)]
+	pub(crate) fn detected(&self) -> bool {
+		self.detected
 	}
 
 	/// Take one look at the processes using audio. Returns a call that has
@@ -284,6 +293,7 @@ impl CallTracker {
 					.map(|(app, browser)| (app, browser, user.bundle_id.clone()))
 			})
 			.collect();
+		self.detected = !found.is_empty();
 		let mut ended = None;
 		if let Some(open) = &mut self.open {
 			let stale = now.duration_since(open.last_seen) > self.end_after;
@@ -315,6 +325,7 @@ impl CallTracker {
 	/// End the call in progress, if any, as of its last sighting. Called
 	/// when capture stops.
 	pub fn close(&mut self) -> Option<Call> {
+		self.detected = false;
 		self.open
 			.take()
 			.map(Open::close)
@@ -352,6 +363,19 @@ mod tests {
 			.iter()
 			.filter_map(|(second, users)| tracker.observe(users, at(*second)))
 			.collect()
+	}
+
+	#[test]
+	#[cfg(capture)]
+	fn calls_only_stops_on_the_first_gap_even_while_the_call_is_open() {
+		let mut tracker = CallTracker::new(&CallsConfig::default());
+		tracker.observe(&[user("us.zoom.xos", true)], at(0));
+		assert!(tracker.detected());
+		tracker.observe(&[], at(2));
+		assert!(!tracker.detected());
+		assert!(tracker.current().is_some());
+		tracker.observe(&[user("us.zoom.xos", true)], at(4));
+		assert!(tracker.detected());
 	}
 
 	#[test]

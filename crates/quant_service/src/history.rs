@@ -299,7 +299,7 @@ fn call_row(row: &mut HistoryRow, call: &ServedRecord, clip: Option<&ServedRecor
 		Some(clip) => {
 			transcript(clip).or_else(|| {
 				Some(match string(clip, "transcript_status").as_deref() {
-					Some("pending") | None => "Transcribing on this Mac…".to_owned(),
+					Some("pending") | None => "Transcribing on this computer…".to_owned(),
 					Some("no speech found") => "No speech was heard.".to_owned(),
 					Some(other) => format!("No transcript: {other}"),
 				})

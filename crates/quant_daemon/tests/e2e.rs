@@ -2385,3 +2385,193 @@ async fn a_finished_call_keeps_its_rewind_audio_as_a_clip() {
 	let media = clip.media.clone().expect("the clip has audio");
 	assert!(h.state.vault.get_media(&media.hash).is_err());
 }
+
+#[tokio::test]
+async fn call_detail_uses_the_full_linked_clip_and_only_matching_screen_cues() {
+	let h = start().await;
+	let device = DeviceId::new();
+	let now = Timestamp::now();
+	let start = now - SignedDuration::from_mins(10);
+	let call = call_record(device, start, now)
+		.with("app", "Chrome")
+		.with("browser", true);
+	let speech = format!(
+		"{}We agreed to ship on Tuesday.",
+		"A long discussion. ".repeat(180)
+	);
+	let clip = Record::new("audio.clip".parse().unwrap(), device)
+		.starting(start)
+		.ending(now)
+		.with("title", "Review")
+		.with("call", serde_json::json!(call.id))
+		.with_text(format!("Review\n\n{speech}"));
+	let call = call.with("clip", serde_json::json!(clip.id));
+	let frame = |sec, device, app: &str, text: &str| {
+		Record::new("screen.frame".parse().unwrap(), device)
+			.starting(start + SignedDuration::from_secs(sec))
+			.with("app", app)
+			.with("title", "Meet - abc-defg-hij")
+			.with_text(text)
+	};
+	for record in [
+		call.clone(),
+		clip.clone(),
+		frame(2, DeviceId::new(), "Chrome", "Your camera is on"),
+		frame(3, device, "Firefox", "Your camera is on"),
+		frame(4, device, "Chrome", "Your camera is on").with("title", "Email"),
+		frame(
+			5,
+			device,
+			"Google Chrome",
+			"Your camera is off\nAda raised a hand",
+		),
+		frame(6, device, "Chrome", "Your camera is off\nAda raised a hand"),
+		frame(11, device, "Chrome", "Turn off camera\nPrivate chat"),
+		frame(601, device, "Chrome", "Your camera is off"),
+	] {
+		h.state.record(record).unwrap();
+	}
+	let owner = h.owner().await;
+	let detail = owner.call_detail(call.id).await.unwrap();
+	assert_eq!(detail.provider, "Google Meet in Chrome");
+	assert_eq!(detail.transcript, speech);
+	assert_eq!(
+		detail.cues,
+		vec![
+			(5, "Camera off".into()),
+			(5, "Hand raised".into()),
+			(11, "Camera on".into())
+		]
+	);
+	assert!(owner.call_detail(clip.id).await.is_err());
+	let other = call_record(device, start, now).with("clip", serde_json::json!(clip.id));
+	h.state.record(other.clone()).unwrap();
+	assert!(
+		owner
+			.call_detail(other.id)
+			.await
+			.unwrap()
+			.transcript
+			.is_empty()
+	);
+	owner
+		.forget(&ForgetRequest { ids: vec![call.id] })
+		.await
+		.unwrap();
+	assert!(owner.call_detail(call.id).await.is_err());
+}
+
+/// Run in a subprocess so the mock sound server and recognizer cannot
+/// affect other tests. Encoding, mixing, persistence and the socket are real.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn calls_only_opens_inputs_for_a_call_and_flushes_before_transcribing() {
+	use std::os::unix::fs::PermissionsExt;
+	use std::time::Duration;
+
+	use quant_daemon::capture;
+	let Some(directory) = std::env::var_os("QUANT_CALL_TEST_DIR") else {
+		let dir = tempfile::tempdir().unwrap();
+		let program = |name: &str, body: &str| {
+			let path = dir.path().join(name);
+			std::fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
+			std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+			path
+		};
+		let pactl = program(
+			"pactl",
+			r#"
+if [ "$1" != "-f" ]; then echo test; exit; fi
+touch "$QUANT_CALL_TEST_DIR/polled"
+if [ -f "$QUANT_CALL_TEST_DIR/live" ]; then
+	echo '[{"properties":{"application.process.binary":"zoom"}}]'
+else
+	echo '[]'
+fi"#,
+		);
+		let parec = program(
+			"parec",
+			r#"
+echo "$$" >> "$QUANT_CALL_TEST_DIR/recorders"
+exec ffmpeg -nostdin -loglevel error -re -f lavfi -i sine=frequency=440:sample_rate=16000 -f s16le -"#,
+		);
+		let whisper = program(
+			"whisper",
+			r#"
+test -s "$4"
+while [ "$1" != "-of" ]; do shift; done
+echo 'We agreed to ship on Friday.' > "$2.txt""#,
+		);
+		let status = std::process::Command::new(std::env::current_exe().unwrap())
+			.args([
+				"--exact",
+				"calls_only_opens_inputs_for_a_call_and_flushes_before_transcribing",
+			])
+			.env("QUANT_CALL_TEST_DIR", dir.path())
+			.env("QUANT_PACTL", pactl)
+			.env("QUANT_PAREC", parec)
+			.env("QUANT_WHISPER", whisper)
+			.status()
+			.unwrap();
+		assert!(status.success());
+		return;
+	};
+	let dir = std::path::PathBuf::from(directory);
+	let h = start().await;
+	let mut config = capture::config(&h.state).unwrap();
+	config.apps.enabled = false;
+	config.rewind.calls_only = true;
+	config.audio.whisper_model = Some("synthetic".into());
+	config.calls.poll_ms = 250;
+	config.calls.min_secs = 1;
+	config.calls.end_after_secs = 1;
+	capture::set_config(&h.state, &config).unwrap();
+	capture::start(&h.state).unwrap();
+	let wait = |name: &'static str| {
+		let path = dir.join(name);
+		async move {
+			tokio::time::timeout(Duration::from_secs(10), async {
+				while !path.exists() {
+					tokio::time::sleep(Duration::from_millis(50)).await;
+				}
+			})
+			.await
+			.unwrap();
+		}
+	};
+	wait("polled").await;
+	assert!(!dir.join("recorders").exists());
+	std::fs::write(dir.join("live"), "").unwrap();
+	wait("recorders").await;
+	tokio::time::sleep(Duration::from_secs(2)).await;
+	std::fs::remove_file(dir.join("live")).unwrap();
+	let owner = h.owner().await;
+	let call = tokio::time::timeout(Duration::from_secs(20), async {
+		loop {
+			tokio::time::sleep(Duration::from_millis(150)).await;
+			let history = owner
+				.history(&HistoryRequest {
+					streams: vec!["comms.call".into()],
+					..Default::default()
+				})
+				.await
+				.unwrap();
+			if let Some(row) = history.records.first() {
+				let detail = owner.call_detail(row.id).await.unwrap();
+				if !detail.transcript.is_empty() {
+					break detail;
+				}
+			}
+		}
+	})
+	.await
+	.unwrap();
+	let processes = std::fs::read_to_string(dir.join("recorders")).unwrap();
+	assert_eq!(processes.lines().count(), 2);
+	for pid in processes.lines() {
+		assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+	}
+	capture::stop(&h.state);
+	assert_eq!(call.transcript, "We agreed to ship on Friday.");
+	assert!(call.clip.is_some());
+}

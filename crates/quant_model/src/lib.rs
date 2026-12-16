@@ -457,6 +457,13 @@ mod desktop {
 		/// Look through what was captured. Answers a [`Reply`] whose data is a
 		/// [`HistoryView`]. Needs an owner session: the history is unredacted.
 		History(HistoryQuery),
+		/// Recent calls for the unlocked owner.
+		Calls,
+		/// Read the full transcript and observed context of one call.
+		CallNotes {
+			/// The comms.call record id.
+			id: String,
+		},
 		/// Permanently delete captured items. Forgetting speech or a call also
 		/// deletes the Rewind audio under it.
 		Forget {
@@ -483,6 +490,9 @@ mod desktop {
 		/// The Rewind buffer: the last hours of audio, kept to save after the
 		/// fact.
 		pub rewind: bool,
+		/// Open Rewind inputs only during detected calls.
+		#[serde(default)]
+		pub calls_only: bool,
 		/// How many hours it keeps.
 		pub rewind_hours: u32,
 		/// Whether it hears the microphone.
@@ -547,6 +557,11 @@ mod desktop {
 	pub enum CaptureChange {
 		/// Turn the Rewind buffer on or off.
 		Rewind {
+			/// On.
+			on: bool,
+		},
+		/// Restrict Rewind to detected calls.
+		CallsOnly {
 			/// On.
 			on: bool,
 		},
@@ -791,6 +806,23 @@ mod desktop {
 		pub total: u64,
 	}
 
+	/// Owner-only source material for the notes page.
+	#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+	pub struct CallNotes {
+		/// App or meeting provider identified from the window title.
+		pub provider: String,
+		/// Local date, time and duration.
+		pub when: String,
+		/// Clip id, when playable.
+		pub play: Option<String>,
+		/// Full text without the clip title.
+		pub transcript: String,
+		/// Reason the transcript is missing.
+		pub status: Option<String>,
+		/// Observed UI labels with elapsed times.
+		pub cues: Vec<(String, String)>,
+	}
+
 	/// Extra data a [`Command`]'s [`Reply`] can carry.
 	#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 	#[serde(rename_all = "snake_case")]
@@ -809,6 +841,10 @@ mod desktop {
 		PhoneLink(PhoneLink),
 		/// The history asked for.
 		History(HistoryView),
+		/// Recent calls.
+		Calls(Vec<HistoryRow>),
+		/// One call, read on demand.
+		CallNotes(CallNotes),
 		/// What this Mac captures.
 		Capture(CaptureSettings),
 	}

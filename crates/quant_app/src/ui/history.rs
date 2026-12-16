@@ -670,7 +670,17 @@ fn row_card(state: &State, row: &HistoryRow, asked: bool, first: bool) -> Elemen
 		.child(Text(&row.title).class(ROW_TITLE))
 		.child(Text(meta).class(META));
 	let actions = (!asked).then(|| {
-		let mut actions = View().class("flex-row items-center gap-2");
+		let mut actions = View().class("flex-row flex-wrap items-center gap-2");
+		if row.kind == HistoryKind::Call {
+			let state = state.clone();
+			let id = id_first.clone();
+			actions = actions.child(
+				Button("Notes")
+					.class(kit::ROW_ACTION)
+					.test_id(format!("history-notes-{id}"))
+					.on_press(move || super::calls::open(&state, id.clone())),
+			);
+		}
 		if let Some(clip) = row.play.clone() {
 			let state = state.clone();
 			actions = actions.child(

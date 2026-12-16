@@ -286,20 +286,26 @@ impl Default for AudioConfig {
 	}
 }
 
-/// Settings for the `rewind` source: a rolling, always-on buffer of the last
+/// Settings for the `rewind` source: a rolling buffer of the last
 /// `hours` of audio that can be saved as a clip after the fact.
 ///
 /// Unlike the `audio` source this never transcribes while recording; the
 /// whole point is to spend well under one percent of a core buffering, and
 /// transcribe only the moments worth keeping. It keeps recording while the
-/// screen is locked or the user is idle, and stops only when the owner pauses
-/// capture.
+/// screen is locked or the user is idle, unless restricted to detected calls.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[allow(
+	clippy::struct_excessive_bools,
+	reason = "Independent switches in the stored capture settings"
+)]
 pub struct RewindConfig {
 	/// Whether to keep a rolling audio buffer. On by default; the microphone
 	/// and system-audio flags below trim what it listens to.
 	pub enabled: bool,
+	/// Only open the selected inputs while a calling app is using the
+	/// microphone and calls are set to record.
+	pub calls_only: bool,
 	/// How long buffered audio is kept before the media sweep deletes it.
 	pub hours: u32,
 	/// Buffer the default microphone (needs the Microphone permission).
@@ -320,6 +326,7 @@ impl Default for RewindConfig {
 	fn default() -> Self {
 		Self {
 			enabled: true,
+			calls_only: false,
 			hours: 24,
 			mic: true,
 			system_audio: true,
