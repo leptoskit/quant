@@ -66,6 +66,9 @@ pub(crate) fn access_card(state: &State, focus: CompanionCapability) -> Element 
 	let manage = state.manage_access;
 	let state = state.clone();
 	slot::dyn_keyed(move || {
+		if state.is_sample() {
+			return None;
+		}
 		let manage = manage.get();
 		snapshot.with(|s| {
 			let (this_state, other_state) = match focus {

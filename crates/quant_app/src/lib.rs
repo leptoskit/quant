@@ -101,6 +101,10 @@ mod entry {
 		let found = Arc::clone(&slot);
 		let state = State::new(Arc::new(move |action| {
 			if let Some(state) = found.get() {
+				#[cfg(companion_ui)]
+				if state.in_sample_vault() {
+					return;
+				}
 				collect::act(state, action);
 			}
 		}));

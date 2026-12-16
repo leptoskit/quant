@@ -232,6 +232,9 @@ async fn ask_autorefresh(state: State) {
 		if sleep(ASK_REFRESH).await.is_err() {
 			return;
 		}
+		if state.in_sample_vault() {
+			continue;
+		}
 		if state.segment.get_untracked() != Segment::Ask {
 			continue;
 		}
@@ -252,6 +255,10 @@ async fn ask_autorefresh(state: State) {
 
 /// Carry out something the owner asked for on the screen.
 pub fn act(state: &State, action: Action) {
+	#[cfg(companion_ui)]
+	if state.is_sample() || state.in_sample_vault() {
+		return;
+	}
 	let state = state.clone();
 	spawn(async move {
 		match action {
@@ -468,7 +475,11 @@ async fn watch_links(state: State) {
 			Ok(bytes) if bytes.is_empty() => return,
 			Ok(bytes) => {
 				match std::str::from_utf8(&bytes).ok().and_then(Invite::parse) {
-					Some(invite) => state.invite.set(Some(invite)),
+					Some(invite) => {
+						#[cfg(companion_ui)]
+						state.exit_sample_vault();
+						state.invite.set(Some(invite));
+					}
 					None => {
 						state.problem.set(Some(
 							"That link can't be used. Paste the link `quant link` shows instead."

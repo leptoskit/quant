@@ -154,56 +154,62 @@ pub(crate) fn ask_segment(state: &State) -> Element {
 }
 
 fn ask_ready_view(state: &State) -> Element {
-	let refresh = state.clone();
-	let manage = state.clone();
+	let sample = state.is_sample();
 	let ask_ui = state.ask_ui;
 	let retry_state = state.clone();
+	let mut header_card = View()
+		.class("gap-2.5 p-4 rounded-3xl border border-[#2A2560] bg-[#17143A]")
+		.child(Text(if sample { "Sample Ask" } else { "Ask an agent" }).class(theme::HEADING))
+		.child(
+			Text(if sample {
+				"Prewritten fictional questions and replies showing how Ask works once paired. \
+				 Read-only offline preview — nothing is sent and no live agent is contacted."
+			} else {
+				"A question waits until the chosen agent checks its Quant inbox. Its saved reply \
+				 appears here when it answers."
+			})
+			.class(theme::CAPTION)
+			.test_id("ask-inbox-note"),
+		);
+	if sample {
+		header_card = header_card.child(Text("Fictional sample · read-only").class(theme::CAPTION));
+	} else {
+		let refresh = state.clone();
+		let manage = state.clone();
+		header_card = header_card
+			.child(
+				View()
+					.class("flex-row items-center justify-between gap-2")
+					.child(
+						Button("Refresh")
+							.class(theme::COMPACT)
+							.test_id("ask-refresh")
+							.on_press(move || refresh.reload_ask()),
+					)
+					.child(
+						Button("Manage access")
+							.class(theme::QUIET)
+							.test_id("ask-manage-access")
+							.on_press(move || {
+								let now = !manage.manage_access.get_untracked();
+								if now {
+									manage.sync_capability_toggles(CompanionCapability::AskAgents);
+								}
+								manage.manage_access.set(now);
+							}),
+					),
+			)
+			.child(slot::dyn_keyed(move || {
+				ask_ui.with(|ui| {
+					ui.fetched
+						.as_deref()
+						.map(|when| (1, Text(format!("Updated {when}")).class(theme::CAPTION)))
+				})
+			}));
+	}
 	View()
 		.class("gap-3")
-		.child(
-			View()
-				.class("gap-2.5 p-4 rounded-3xl border border-[#2A2560] bg-[#17143A]")
-				.child(Text("Ask an agent").class(theme::HEADING))
-				.child(
-					Text(
-						"A question waits until the chosen agent checks its Quant inbox. Its \
-						 saved reply appears here when it answers.",
-					)
-					.class(theme::CAPTION)
-					.test_id("ask-inbox-note"),
-				)
-				.child(
-					View()
-						.class("flex-row items-center justify-between gap-2")
-						.child(
-							Button("Refresh")
-								.class(theme::COMPACT)
-								.test_id("ask-refresh")
-								.on_press(move || refresh.reload_ask()),
-						)
-						.child(
-							Button("Manage access")
-								.class(theme::QUIET)
-								.test_id("ask-manage-access")
-								.on_press(move || {
-									let now = !manage.manage_access.get_untracked();
-									if now {
-										manage.sync_capability_toggles(
-											CompanionCapability::AskAgents,
-										);
-									}
-									manage.manage_access.set(now);
-								}),
-						),
-				)
-				.child(slot::dyn_keyed(move || {
-					ask_ui.with(|ui| {
-						ui.fetched
-							.as_deref()
-							.map(|when| (1, Text(format!("Updated {when}")).class(theme::CAPTION)))
-					})
-				})),
-		)
+		.child(header_card)
 		.child(slot::dyn_keyed(move || {
 			ask_ui.with(|ui| {
 				let error = ui.load_error.as_ref()?;
@@ -233,13 +239,19 @@ fn ask_ready_view(state: &State) -> Element {
 }
 
 fn agent_directory_card(state: &State) -> Element {
+	let sample = state.is_sample();
 	let ask_ui = state.ask_ui;
 	let state = state.clone();
 	slot::dyn_view(move || {
 		ask_ui.with(|ui| {
-			let mut card = View()
-				.class(theme::CARD)
-				.child(Text("Approved agents").class(theme::HEADING));
+			let mut card = View().class(theme::CARD).child(
+				Text(if sample {
+					"Sample agents"
+				} else {
+					"Approved agents"
+				})
+				.class(theme::HEADING),
+			);
 
 			if ui.agents_state.loading() && !ui.agents_state.loaded() {
 				return card.child(
@@ -266,9 +278,22 @@ fn agent_directory_card(state: &State) -> Element {
 			}
 
 			for agent in &ui.agents {
-				let selected = ui.recipient_id.as_deref() == Some(agent.id.as_str());
-				let choose = state.clone();
-				let id = agent.id.clone();
+				let trailing = if sample {
+					Text("SAMPLE").class(theme::BADGE_MUTED)
+				} else {
+					let selected = ui.recipient_id.as_deref() == Some(agent.id.as_str());
+					let choose = state.clone();
+					let id = agent.id.clone();
+					Button(if selected { "Selected" } else { "Choose" })
+						.class(if selected {
+							theme::COMPACT_ACTIVE
+						} else {
+							theme::COMPACT
+						})
+						.accessibility_label(format!("Choose agent {}", agent.name))
+						.test_id(format!("agent-{}", agent.id))
+						.on_press(move || choose.select_ask_recipient(id.clone()))
+				};
 				card =
 					card.child(
 						View().class(theme::ROW).child(
@@ -282,17 +307,7 @@ fn agent_directory_card(state: &State) -> Element {
 											Text(detail.clone()).class(theme::CAPTION)
 										})),
 								)
-								.child(
-									Button(if selected { "Selected" } else { "Choose" })
-										.class(if selected {
-											theme::COMPACT_ACTIVE
-										} else {
-											theme::COMPACT
-										})
-										.accessibility_label(format!("Choose agent {}", agent.name))
-										.test_id(format!("agent-{}", agent.id))
-										.on_press(move || choose.select_ask_recipient(id.clone())),
-								),
+								.child(trailing),
 						),
 					);
 			}
@@ -302,6 +317,22 @@ fn agent_directory_card(state: &State) -> Element {
 }
 
 fn composer_card(state: &State) -> Element {
+	if state.is_sample() {
+		return View()
+			.class(theme::CARD)
+			.child(
+				Text("Read-only sample")
+					.class(theme::HEADING)
+					.test_id("ask-sample-readonly"),
+			)
+			.child(
+				Text(
+					"Sending questions is disabled in Sample vault. Pair this phone with your own \
+					 Quant vault and approve Ask to message your approved agents.",
+				)
+				.class(theme::MUTED),
+			);
+	}
 	let ask_ui = state.ask_ui;
 	let typing = state.clone();
 	let send = state.clone();
@@ -373,13 +404,19 @@ fn composer_card(state: &State) -> Element {
 }
 
 fn messages_card(state: &State) -> Element {
+	let sample = state.is_sample();
 	let ask_ui = state.ask_ui;
 	let state = state.clone();
 	slot::dyn_view(move || {
 		ask_ui.with(|ui| {
-			let mut card = View()
-				.class(theme::CARD)
-				.child(Text("Your questions and replies").class(theme::HEADING));
+			let mut card = View().class(theme::CARD).child(
+				Text(if sample {
+					"Sample questions and replies"
+				} else {
+					"Your questions and replies"
+				})
+				.class(theme::HEADING),
+			);
 
 			if ui.messages_state.loading() && !ui.messages_state.loaded() {
 				return card.child(
@@ -407,7 +444,7 @@ fn messages_card(state: &State) -> Element {
 			}
 
 			let limit = ui.message_limit.max(50);
-			if ui.messages.len() >= limit && limit < 200 {
+			if !sample && ui.messages.len() >= limit && limit < 200 {
 				let more = state.clone();
 				let next_limit = (limit + 50).min(200);
 				card = card.child(
@@ -424,15 +461,13 @@ fn messages_card(state: &State) -> Element {
 }
 
 fn message_row(state: &State, msg: &CompanionMessageRow) -> Element {
+	let sample = state.is_sample();
 	let (badge_text, badge_class) = match msg.status {
 		CompanionReplyStatus::Waiting => ("WAITING FOR AGENT", theme::BADGE_WARN),
+		CompanionReplyStatus::Answered if sample => ("SAMPLE REPLY", theme::BADGE_OK),
 		CompanionReplyStatus::Answered => ("REPLIED", theme::BADGE_OK),
 		CompanionReplyStatus::Closed => ("CLOSED", theme::BADGE_MUTED),
 	};
-	let check = state.clone();
-	let check_id = msg.id.clone();
-	let followup = state.clone();
-	let followup_agent = msg.to_id.clone();
 
 	let mut row = View()
 		.class(theme::ROW)
@@ -452,16 +487,20 @@ fn message_row(state: &State, msg: &CompanionMessageRow) -> Element {
 
 	match msg.status {
 		CompanionReplyStatus::Waiting => {
-			row = row
-				.child(
-					Text(format!(
-						"Waiting for {} to check its Quant inbox. The saved reply appears here \
-						 when it answers.",
-						msg.to_name
-					))
-					.class(theme::MUTED),
-				)
-				.child(
+			row = row.child(
+				Text(format!(
+					"Waiting for {} to check its Quant inbox. The saved reply appears here when \
+					 it answers.",
+					msg.to_name
+				))
+				.class(theme::MUTED),
+			);
+			if !sample {
+				let check = state.clone();
+				let check_id = msg.id.clone();
+				let followup = state.clone();
+				let followup_agent = msg.to_id.clone();
+				row = row.child(
 					View()
 						.class("flex-row items-center gap-2")
 						.child(
@@ -479,6 +518,7 @@ fn message_row(state: &State, msg: &CompanionMessageRow) -> Element {
 								}),
 						),
 				);
+			}
 		}
 		CompanionReplyStatus::Answered => {
 			if let Some(answered) = &msg.answered {
@@ -516,22 +556,30 @@ fn message_row(state: &State, msg: &CompanionMessageRow) -> Element {
 						),
 				);
 			}
-			row = row.child(
-				Button("Ask follow-up")
-					.class(theme::COMPACT)
-					.test_id(format!("msg-followup-{}", msg.id))
-					.on_press(move || followup.prepare_ask_followup(followup_agent.clone())),
-			);
+			if !sample {
+				let followup = state.clone();
+				let followup_agent = msg.to_id.clone();
+				row = row.child(
+					Button("Ask follow-up")
+						.class(theme::COMPACT)
+						.test_id(format!("msg-followup-{}", msg.id))
+						.on_press(move || followup.prepare_ask_followup(followup_agent.clone())),
+				);
+			}
 		}
 		CompanionReplyStatus::Closed => {
 			row = row
-				.child(Text("No reply arrived before this question closed.").class(theme::MUTED))
-				.child(
+				.child(Text("No reply arrived before this question closed.").class(theme::MUTED));
+			if !sample {
+				let followup = state.clone();
+				let followup_agent = msg.to_id.clone();
+				row = row.child(
 					Button("Ask again")
 						.class(theme::COMPACT)
 						.test_id(format!("msg-followup-{}", msg.id))
 						.on_press(move || followup.prepare_ask_followup(followup_agent.clone())),
 				);
+			}
 		}
 	}
 
