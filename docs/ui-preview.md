@@ -39,3 +39,12 @@ For the public website, use `leptoskit --app-target landing dev` and review
 both color themes, phone and desktop widths, menu navigation, privacy routes,
 FAQ and the memory demo. Screenshots and synthetic state are illustrations,
 not evidence that a user's data has been recorded or analyzed.
+
+## Call notes on Linux
+
+Build the GTK preview with `scripts/build-linux.sh linux-preview` and open
+`.leptoskit/linux/app/quant`. In **Calls**, open the Chrome call, select
+the decision to highlight its source in **Transcript**, search for “Friday”,
+then inspect **Context**. The Zoom example has no visible cues. Return to
+**All calls → Capture settings** to inspect call-only buffering. The preview
+uses illustrative speech and context. It does not play back real recordings.

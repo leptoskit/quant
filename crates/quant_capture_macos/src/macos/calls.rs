@@ -9,10 +9,7 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr;
 use std::ptr::NonNull;
-use std::time::Duration;
 
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
 use objc2::rc::autoreleasepool;
 use objc2_core_audio::AudioObjectGetPropertyData;
 use objc2_core_audio::AudioObjectGetPropertyDataSize;
@@ -28,17 +25,13 @@ use objc2_core_audio::kAudioProcessPropertyIsRunningInput;
 use objc2_core_audio::kAudioProcessPropertyPID;
 use objc2_core_foundation::CFRetained;
 use objc2_core_foundation::CFString;
-use quant_core::Record;
 
 use super::Context;
 use crate::calls::AudioUser;
-use crate::calls::Call;
-use crate::calls::CallTracker;
 use crate::config::CallsConfig;
-use crate::stream;
 
 /// Check for calls until stopped.
-pub(crate) fn run(cx: &Context, config: &CallsConfig) {
+pub(crate) fn run(cx: &Context, config: &CallsConfig, gated: Option<&crate::RewindConfig>) {
 	let mut status = cx.status("calls");
 	if let Err(code) = process_objects() {
 		status.stopped(&format!(
@@ -47,62 +40,10 @@ pub(crate) fn run(cx: &Context, config: &CallsConfig) {
 		return;
 	}
 	let me = i32::try_from(std::process::id()).unwrap_or(-1);
-	let poll = Duration::from_millis(config.poll_ms.max(250));
-	let mut tracker = CallTracker::new(config);
-	loop {
-		let users = autoreleasepool(|_| audio_users(me));
-		let now = Timestamp::now();
-		match users {
-			Ok(users) => {
-				if let Some(call) = tracker.observe(&users, now) {
-					emit(cx, config, call);
-				}
-				match tracker.current() {
-					Some((app, since)) => {
-						let since = since.to_zoned(TimeZone::system()).strftime("%H:%M");
-						let keeping = if config.record {
-							"keeping its audio"
-						} else {
-							"not keeping its audio"
-						};
-						status.set(
-							true,
-							Some(&format!("on a call in {app} since {since}, {keeping}")),
-						);
-					}
-					None => status.set(true, Some("listening for calls")),
-				}
-			}
-			Err(code) => status.set(false, Some(&format!("could not list audio apps ({code})"))),
-		}
-		if cx.stop.wait(poll) {
-			break;
-		}
-	}
-	if let Some(call) = tracker.close() {
-		emit(cx, config, call);
-	}
-	status.stopped("stopped");
-}
-
-fn emit(cx: &Context, config: &CallsConfig, call: Call) {
-	tracing::info!(
-		app = call.app,
-		seconds = call.duration().as_secs(),
-		"call ended"
-	);
-	let mut record = Record::new(stream("comms.call"), cx.device)
-		.starting(call.start)
-		.ending(call.end)
-		.with("app", call.app.as_str())
-		.with("browser", call.browser)
-		.with("keep_audio", config.record)
-		.with("lead_in_secs", config.lead_in_secs)
-		.with_text(format!("Call on {}", call.app));
-	if let Some(bundle_id) = call.bundle_id {
-		record = record.with("bundle_id", bundle_id);
-	}
-	cx.emit(record);
+	crate::call_capture::run(cx, config, gated, || {
+		autoreleasepool(|_| audio_users(me))
+			.map_err(|code| format!("could not list audio apps ({code})"))
+	});
 }
 
 fn address(selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {

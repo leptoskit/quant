@@ -60,15 +60,16 @@ pub(crate) fn spawn(
 		apps.enabled,
 		Box::new(move |cx| apps::run(cx, &apps, &exclusions)),
 	);
+	let gated = (rewind.enabled && rewind.calls_only && calls.record).then(|| rewind.clone());
 	threads.start(
 		"rewind",
-		rewind.enabled,
+		rewind.enabled && !rewind.calls_only,
 		Box::new(move |cx| crate::rolling::run(cx, &rewind)),
 	);
 	threads.start(
 		"calls",
 		calls.enabled,
-		Box::new(move |cx| calls::run(cx, &calls)),
+		Box::new(move |cx| calls::run(cx, &calls, gated.as_ref())),
 	);
 	// Screenshots, input counts and the live listener have no Windows side
 	// yet, so they are not listed rather than shown as forever off.

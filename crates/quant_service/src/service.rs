@@ -196,6 +196,8 @@ pub(crate) fn job_for(command: Command) -> Option<Job> {
 		Command::RevokeDevice { device } => Job::RevokeDevice(device),
 		Command::PhoneLink => Job::PhoneLink,
 		Command::History(query) => Job::History(query),
+		Command::Calls => Job::Calls,
+		Command::CallNotes { id } => Job::CallNotes(id),
 		Command::Forget { ids } => Job::Forget(ids),
 		Command::ForgetSpan(span) => Job::ForgetSpan(span),
 		Command::Drive(action) => Job::Drive(action),

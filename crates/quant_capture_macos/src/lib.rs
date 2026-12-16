@@ -36,6 +36,8 @@
 #![allow(unsafe_code)]
 
 mod aac;
+#[cfg(capture)]
+mod call_capture;
 pub mod calls;
 mod config;
 #[cfg_attr(not(capture), allow(dead_code))]

@@ -1008,6 +1008,11 @@ impl OwnerSession {
 			.await
 	}
 
+	/// Read one call and its complete transcript as the unlocked owner.
+	pub async fn call_detail(&self, id: quant_core::RecordId) -> Result<quant_api::CallDetail> {
+		self.call(Method::POST, routes::OWNER_CALL, Some(&id)).await
+	}
+
 	/// Permanently delete single records.
 	pub async fn forget(&self, request: &ForgetRequest) -> Result<Purged> {
 		self.call(Method::POST, routes::OWNER_FORGET, Some(request))

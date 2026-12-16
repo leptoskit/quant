@@ -167,6 +167,8 @@ pub mod routes {
 	/// `POST` [`HistoryRequest`](super::HistoryRequest): everything captured
 	/// in a range, unredacted, for the owner to review and delete.
 	pub const OWNER_HISTORY: &str = "/v1/owner/history";
+	/// Read a call by record id, including the unabridged transcript.
+	pub const OWNER_CALL: &str = "/v1/owner/call";
 	/// `POST` [`ForgetRequest`](super::ForgetRequest): delete single records.
 	pub const OWNER_FORGET: &str = "/v1/owner/forget";
 	/// `POST` [`AuditRequest`](super::AuditRequest): the full audit log.
@@ -838,6 +840,26 @@ pub struct PurgeRequest {
 	/// started inside the range.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub overlapping: bool,
+}
+
+/// One call for the owner. Context is derived on read, without copying
+/// screen text or retaining an independent copy of the transcript.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CallDetail {
+	/// App or recognized meeting service.
+	pub provider: String,
+	/// When the call began.
+	pub start: Timestamp,
+	/// When the call ended.
+	pub end: Option<Timestamp>,
+	/// Playable clip and its encrypted media reference.
+	pub clip: Option<(RecordId, MediaRef)>,
+	/// All speech, without the clip title.
+	pub transcript: String,
+	/// Why no transcript is available.
+	pub status: Option<String>,
+	/// Recognized controls or notifications, with seconds from call start.
+	pub cues: Vec<(u64, String)>,
 }
 
 /// Ask for the owner's history: what was captured in a range.
