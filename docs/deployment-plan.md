@@ -717,6 +717,16 @@ The test creates its own disposable key and checks signed synthetic phone
 and watch bundles and rejection of unsigned, debuggable, or incomplete
 bundles. CI still packages debug APKs for development.
 
+Stable releases published from `main` run the
+[Android store CI](store/android-ci.md) in
+`.github/workflows/android-store.yml`, which signs and verifies the phone Play
+AAB and the separately signed Solana APK in protected environments after their
+signing credentials and expected certificates are provisioned. The manual
+`main` dry run is credential-free and verifies inputs only. The workflow does
+not build Wear OS, submit to any store, or replace the existing gates above.
+On a verification or configuration mismatch, discard the artifacts and
+correct the source or settings before retrying.
+
 Keep the verifier output with the Quant SHA, SDK release, tool versions, track,
 prior version code, and previous artifact reference. Before Play testing,
 check [16 KB page compatibility](https://developer.android.com/guide/practices/page-sizes)
