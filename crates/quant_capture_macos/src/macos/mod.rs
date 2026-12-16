@@ -7,7 +7,7 @@ mod image;
 mod input;
 mod mic;
 pub(crate) mod ocr;
-mod rewind;
+pub(crate) mod rewind;
 mod screen;
 pub(crate) mod system;
 #[cfg(feature = "whisper")]
@@ -135,15 +135,16 @@ pub(crate) fn spawn(
 		audio.enabled,
 		Box::new(move |cx| audio::run(cx, &audio)),
 	);
+	let gated = (rewind.enabled && rewind.calls_only && calls.record).then(|| rewind.clone());
 	start(
 		"rewind",
-		rewind.enabled,
+		rewind.enabled && !rewind.calls_only,
 		Box::new(move |cx| rewind::run(cx, &rewind)),
 	);
 	start(
 		"calls",
 		calls.enabled,
-		Box::new(move |cx| calls::run(cx, &calls)),
+		Box::new(move |cx| calls::run(cx, &calls, gated.as_ref())),
 	);
 	threads
 }
