@@ -14,7 +14,7 @@ The menu-bar menu:
 - **Pause for 30 minutes**, **1 hour**, or **until resumed**; or **Resume**.
 - **Open Quant…** and **Quit Quant**.
 
-The window has eight sections: **Status** (the daemon's version, each capture source, and the "Open Quant at login" switch), **Capture** (what this Mac records, and what it never does), **History** (everything captured, a day at a time, and deleting any of it), **Moments** (play and rename saved moments), **Agents** (approve a pending pairing with the scopes and lookback you choose, deny it, or revoke a grant), **Questions** (what agents asked and answered), **Devices** (set up Touch ID and manage the owner devices that can unlock), and **Audit** (the last 50 entries and whether the hash chain verifies).
+The window has nine sections: **Now** (the daemon's version, each capture source, and the "Open Quant at login" switch), **Capture** (what this Mac records, and what it never does), **History** (everything captured, a day at a time, and deleting any of it), **Calls** (notes and transcripts), **Clips** (play and rename saved moments), **Agents** (approve a pending pairing with the scopes and lookback you choose, deny it, or revoke a grant), **Questions** (what agents asked and answered), **Devices** (set up Touch ID and manage the owner devices that can unlock), and **Audit** (the last 50 entries and whether the hash chain verifies).
 
 ### Capture
 
@@ -27,6 +27,46 @@ The Capture tab says what this Mac records, in plain words, with a switch for ea
 - **Never captured.** Skip private browsing windows; the apps that are never captured (password managers from the start), each with **Capture again**; apps used in the last week, to exclude with one tap; and a field to exclude any app by bundle id.
 
 The same settings are JSON under `quant capture show` (`calls`, and `screen.schedule` with `from_hour`, `to_hour` and `days`, 1 for Monday).
+
+### Call notes
+
+Use your usual calling app, microphone and camera. Quant does not join the room
+or send a recording notice. Get everyone’s permission before recording.
+
+1. In **Capture**, select **Rewind only during calls** for call-only buffering
+   (`rewind.calls_only`, off by default) and leave **Listener** off. Listener
+   and screenshots run independently. Rewind opens the selected inputs on a
+   positive microphone poll and closes them on the first miss or error. The
+   usual two-second polling interval and device startup can miss opening words
+   or include a little sound after hangup. There is no lead-in. Even short
+   calls can leave temporary chunks until Rewind expiry. The 20-second minimum
+   applies to the saved call.
+2. Enable **Notice calls**, **Keep call audio and a transcript** and
+   **Rewind**. Choose both inputs to hear both sides. Enable **Calls in a
+   browser** for Meet, Zoom or Teams in a tab. Any matching app using the
+   microphone can trigger detection, including browser dictation.
+3. Check **Calls** during the meeting. Refresh after hangup and open a
+   recording. Speech recognition runs locally using Apple Speech or a configured
+   Whisper model. On Linux and Windows install FFmpeg and whisper.cpp and run
+   `quant capture set --whisper-model /path/to/ggml-model.bin`.
+4. **Notes** selects excerpts using English phrases, question marks and
+   details such as deadlines and numbers. Review the selections against the
+   original speech. Select a passage to open **Transcript** at that line, or
+   search the full text. Passage numbers are references, not timestamps.
+   Mixed audio has no speaker labels.
+5. **Context** recognizes some Meet, Zoom and Teams window titles from
+   existing app activity. Where screen text is available (currently macOS),
+   it can also show elapsed times for visible English camera controls, raised
+   hands and thumbs-up notifications. These observations can be wrong or
+   incomplete. Quant never opens a camera, analyzes faces or infers emotions.
+   Missing cues say nothing about camera state.
+
+The owner-only **Calls** list uses the last seven days of History. For older
+calls, open **History → Calls → Notes**. Notes and context are computed when
+opened. No separate summary is stored. Locking clears the page. Deleting the
+call in History removes its linked recording and transcript. Independently
+captured screens and app activity follow their own retention and deletion
+controls. Use a span deletion to remove everything from that time.
 
 ### History
 

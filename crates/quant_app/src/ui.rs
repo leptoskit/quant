@@ -52,7 +52,10 @@ use quant_model::ReplyData;
 use quant_model::ScopeChoice;
 use quant_model::Snapshot;
 
+mod calls;
 mod capture;
+pub use calls::CallPanel;
+pub use calls::finish as finish_calls;
 mod history;
 mod kit;
 mod now;
@@ -75,6 +78,8 @@ pub enum Tab {
 	Capture,
 	/// Everything captured, to find and delete.
 	History,
+	/// Review call notes and transcripts.
+	Calls,
 	/// Saved clips: moments and calls.
 	Moments,
 	/// Pending pairings and live grants.
@@ -92,6 +97,7 @@ impl Tab {
 		match self {
 			Tab::Status => "Now",
 			Tab::Capture => "Capture",
+			Tab::Calls => "Calls",
 			Tab::History => "History",
 			Tab::Moments => "Clips",
 			Tab::Agents => "Agents",
@@ -160,6 +166,9 @@ pub struct State {
 	pub touch_id: RwSignal<TouchIdAvailability>,
 	/// The phone-pairing card.
 	pub phone: RwSignal<PhonePanel>,
+	/// Recent calls or one open transcript.
+	pub calls: RwSignal<CallPanel>,
+	call_view: calls::Review,
 	/// The History tab.
 	pub history: RwSignal<HistoryPanel>,
 	/// The Capture tab.
@@ -187,6 +196,8 @@ impl State {
 			problem: RwSignal::new(None),
 			touch_id: RwSignal::new(TouchIdAvailability::default()),
 			phone: RwSignal::new(PhonePanel::Closed),
+			calls: RwSignal::new(CallPanel::default()),
+			call_view: calls::Review::new(),
 			history: RwSignal::new(HistoryPanel::default()),
 			capture: RwSignal::new(CapturePanel::default()),
 			unlocking: RwSignal::new(false),
@@ -240,6 +251,9 @@ impl State {
 		});
 		if !unchanged {
 			dismissed.set(None);
+		}
+		if snapshot.owner.is_none() {
+			calls::clear(self);
 		}
 		self.snapshot.set(snapshot);
 	}
@@ -509,6 +523,7 @@ fn tab_icon(tab: Tab) -> Icon {
 	match tab {
 		Tab::Status => Icon::Pulse,
 		Tab::Moments => Icon::Clip,
+		Tab::Calls => Icon::Call,
 		Tab::History => Icon::Clock,
 		Tab::Capture => Icon::Mic,
 		Tab::Devices => Icon::Screen,
@@ -552,7 +567,10 @@ fn nav(state: &State) -> Element {
 			View()
 				.class("gap-4")
 				.role(Role::Navigation)
-				.child(group("", &[Tab::Status, Tab::Moments, Tab::History]))
+				.child(group(
+					"",
+					&[Tab::Status, Tab::Calls, Tab::Moments, Tab::History],
+				))
 				.child(group("SET UP", &[Tab::Capture, Tab::Devices]))
 				.child(group("SHARING", &[Tab::Agents, Tab::Questions, Tab::Audit]))
 		},
@@ -585,6 +603,9 @@ fn nav_item(
 			// Going to a page answers the sidebar's unlock prompt: nothing
 			// typed is kept, and a later re-lock will not reopen it.
 			state.cancel_unlock();
+			if each != Tab::Calls {
+				calls::clear(&state);
+			}
 			tab.set(each);
 		})
 		.child(theme::icon(
@@ -722,6 +743,7 @@ fn body(state: &State) -> Element {
 	// unlock; a page that does shows it already.
 	let asking =
 		move || unlocking.get() && !needs_owner(tab.get()) && snapshot.with(|s| s.owner.is_none());
+	let calls = state.clone();
 	let (ask, cancel, status, capture, history, moments, agents, devices, questions, audit) = (
 		state.clone(),
 		state.clone(),
@@ -762,6 +784,10 @@ fn body(state: &State) -> Element {
 		.child(Show(
 			move || tab.get() == Tab::Capture,
 			move || capture::tab(&capture),
+		))
+		.child(Show(
+			move || tab.get() == Tab::Calls,
+			move || calls::tab(&calls),
 		))
 		.child(Show(
 			move || tab.get() == Tab::History,
@@ -2121,6 +2147,7 @@ fn action_words(action: &str) -> Option<&'static str> {
 		"capture.resume" => "Resumed recording",
 		"stream.register" => "Added a device",
 		"derive.config" | "derive.configure" => "Changed summaries",
+		"call.read" => "Opened call notes",
 		"history.forget" | "forget" => "Deleted history",
 		_ => return None,
 	})
@@ -3492,6 +3519,71 @@ mod tests {
 	}
 
 	#[test]
+	fn calls_follow_a_quote_into_searchable_speech_and_drop_late_replies_on_lock() {
+		let (mut tester, state, sent) = harness(ready());
+		tester.tap(&Finder::test_id("tab-Calls")).unwrap();
+		assert!(sent.lock().unwrap().is_empty());
+		state.apply_snapshot(unlocked());
+		tester.pump();
+		assert_eq!(sent.lock().unwrap().as_slice(), [Command::Calls]);
+		let reply = |data| {
+			Reply {
+				ok: true,
+				data: Some(data),
+				error: None,
+			}
+		};
+		finish_calls(
+			state.calls,
+			CallPanel::generation(state.calls),
+			reply(ReplyData::Calls(
+				history_view(quant_model::HistoryQuery::default()).rows,
+			)),
+		);
+		tester.pump();
+		tester.tap(&Finder::test_id("call-open-rec-call")).unwrap();
+		assert_eq!(
+			sent.lock().unwrap().last(),
+			Some(&Command::CallNotes {
+				id: "rec-call".into()
+			})
+		);
+		let notes = ReplyData::CallNotes(quant_model::CallNotes {
+			provider: "Zoom".into(),
+			transcript: "Hi. One. Two. Three. Four. Five. We decided to ship on Friday.".into(),
+			cues: vec![("00:19".into(), "Hand raised".into())],
+			..Default::default()
+		});
+		finish_calls(
+			state.calls,
+			CallPanel::generation(state.calls),
+			reply(notes.clone()),
+		);
+		tester.pump();
+		tester.tap(&Finder::test_id("quote-6")).unwrap();
+		tester.get_by_test_id("passage-6").unwrap();
+		tester.tap(&Finder::test_id("call-prev")).unwrap();
+		tester.get_by_test_id("passage-0").unwrap();
+		tester
+			.enter_text(&Finder::test_id("call-search"), "FRIDAY")
+			.unwrap();
+		assert_eq!(shown(&tester, "call-search"), "FRIDAY");
+		tester.get_by_test_id("passage-6").unwrap();
+		assert!(tester.query_by_test_id("passage-0").unwrap().is_none());
+		tester.tap(&Finder::test_id("call-Context")).unwrap();
+		tester.get_by_text("Hand raised").unwrap();
+		tester.tap(&Finder::test_id("calls-refresh")).unwrap();
+		let old = CallPanel::generation(state.calls);
+		state.apply_snapshot(ready());
+		tester.pump();
+		state.apply_snapshot(unlocked());
+		tester.pump();
+		finish_calls(state.calls, old, reply(notes));
+		tester.pump();
+		assert!(tester.query_by_test_id("quote-6").unwrap().is_none());
+	}
+
+	#[test]
 	fn history_is_locked_until_the_owner_unlocks() {
 		let (mut tester, _, sent) = harness(ready());
 		tester.tap(&Finder::test_id("tab-History")).unwrap();
@@ -3668,6 +3760,7 @@ mod tests {
 		use quant_model::AppChoice;
 		quant_model::CaptureSettings {
 			rewind: true,
+			calls_only: false,
 			rewind_hours: 24,
 			rewind_mic: true,
 			rewind_system: true,
@@ -3730,6 +3823,7 @@ mod tests {
 		tester.get_by_text("1Password").unwrap();
 
 		sent.lock().unwrap().clear();
+		tester.tap(&Finder::test_id("capture-calls-only")).unwrap();
 		tester.tap(&Finder::test_id("capture-listener")).unwrap();
 		tester.tap(&Finder::test_id("capture-keep-calls")).unwrap();
 		tester.tap(&Finder::test_id("capture-every-30")).unwrap();
@@ -3742,6 +3836,7 @@ mod tests {
 		assert_eq!(
 			sent.lock().unwrap().as_slice(),
 			[
+				Command::ChangeCapture(CaptureChange::CallsOnly { on: true }),
 				Command::ChangeCapture(CaptureChange::Listener { on: true }),
 				Command::ChangeCapture(CaptureChange::KeepCalls { on: false }),
 				Command::ChangeCapture(CaptureChange::ScreenEvery { secs: 30 }),

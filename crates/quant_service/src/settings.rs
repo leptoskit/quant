@@ -110,6 +110,7 @@ pub fn read(config: &Value, recent: &[(String, String)]) -> CaptureSettings {
 	});
 	CaptureSettings {
 		rewind: flag("rewind", "enabled", true),
+		calls_only: flag("rewind", "calls_only", false),
 		rewind_hours: config["rewind"]["hours"]
 			.as_u64()
 			.and_then(|hours| u32::try_from(hours).ok())
@@ -165,6 +166,7 @@ pub fn apply(config: &mut Value, change: &CaptureChange) -> Result<(), String> {
 			.insert(key.to_owned(), value);
 	};
 	match change {
+		CaptureChange::CallsOnly { on } => set("rewind", "calls_only", json!(on)),
 		CaptureChange::Rewind { on } => set("rewind", "enabled", json!(on)),
 		CaptureChange::RewindMic { on } => set("rewind", "mic", json!(on)),
 		CaptureChange::RewindSystem { on } => set("rewind", "system_audio", json!(on)),
@@ -306,6 +308,7 @@ mod tests {
 		let settings = read(&defaults(), &recent());
 		assert!(settings.rewind && settings.rewind_mic && settings.rewind_system);
 		assert!(!settings.listener);
+		assert!(!settings.calls_only);
 		assert!(settings.calls && settings.keep_calls && settings.call_browsers);
 		assert!(settings.screen && settings.skip_private);
 		assert_eq!(settings.screen_every_secs, 10);
@@ -325,6 +328,8 @@ mod tests {
 	fn changes_touch_one_field_and_keep_the_rest() {
 		let mut config = defaults();
 		apply(&mut config, &CaptureChange::Listener { on: true }).unwrap();
+		apply(&mut config, &CaptureChange::CallsOnly { on: true }).unwrap();
+		assert!(read(&config, &[]).calls_only);
 		apply(&mut config, &CaptureChange::KeepCalls { on: false }).unwrap();
 		apply(&mut config, &CaptureChange::ScreenEvery { secs: 0 }).unwrap();
 		apply(

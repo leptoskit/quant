@@ -38,6 +38,7 @@ pub(crate) fn state() -> State {
 	let owner = data.owner.clone();
 	let signal = RwSignal::new(data);
 	let phone = RwSignal::new(PhonePanel::Closed);
+	let calls = RwSignal::new(crate::ui::CallPanel::default());
 	let history = RwSignal::new(HistoryPanel::default());
 	let rows = RwSignal::new(history_rows());
 	let capture = RwSignal::new(CapturePanel::default());
@@ -45,6 +46,29 @@ pub(crate) fn state() -> State {
 	let mut state = State::new(Arc::new(move |command| {
 		if let Command::ChangeCapture(change) = &command {
 			settings.update(|settings| change_settings(settings, change));
+			let applied = settings.get_untracked();
+			signal.update(|data| {
+				for source in &mut data.sources {
+					match source.name.as_str() {
+						"calls" => source.running = applied.calls,
+						"rewind" => {
+							source.running = applied.rewind && !applied.calls_only;
+							source.detail = Some(
+								if source.running {
+									"Buffering audio"
+								} else if applied.rewind && applied.calls && applied.keep_calls {
+									"waiting for a call"
+								} else {
+									"disabled"
+								}
+								.into(),
+							);
+						}
+						"screen" => source.running = applied.screen,
+						_ => {}
+					}
+				}
+			});
 		}
 		if matches!(
 			command,
@@ -61,6 +85,29 @@ pub(crate) fn state() -> State {
 			return;
 		}
 		match &command {
+			Command::Calls | Command::CallNotes { .. } => {
+				let data = match &command {
+					Command::CallNotes { id } => ReplyData::CallNotes(sample_call(id)),
+					_ => {
+						ReplyData::Calls(
+							rows.get_untracked()
+								.into_iter()
+								.filter(|row| row.kind == HistoryKind::Call)
+								.collect(),
+						)
+					}
+				};
+				crate::ui::finish_calls(
+					calls,
+					crate::ui::CallPanel::generation(calls),
+					Reply {
+						ok: true,
+						error: None,
+						data: Some(data),
+					},
+				);
+				return;
+			}
 			Command::History(query) => {
 				let view = history_view(query, &rows.get_untracked());
 				crate::ui::finish_history(
@@ -105,7 +152,7 @@ pub(crate) fn state() -> State {
 				}
 				Command::Resume => {
 					data.paused = false;
-					data.headline = "Recording · 4 sources".into();
+					data.headline = "Recording · 3 sources".into();
 				}
 				Command::Lock => data.owner = None,
 				Command::Unlock { .. } => data.owner.clone_from(&owner),
@@ -115,6 +162,7 @@ pub(crate) fn state() -> State {
 			data.version += 1;
 		});
 		let text = match &command {
+			Command::Play { .. } => "The preview uses sample transcripts without audio.".to_owned(),
 			Command::Save { minutes: 60 } => "Saved the last hour. It's in Clips.".to_owned(),
 			Command::Save { minutes: 1 } => "Saved the last minute. It's in Clips.".to_owned(),
 			Command::Save { minutes } => {
@@ -144,6 +192,7 @@ pub(crate) fn state() -> State {
 	}));
 	state.snapshot = signal;
 	state.phone = phone;
+	state.calls = calls;
 	state.history = history;
 	state.capture = capture;
 	state
@@ -159,6 +208,7 @@ fn capture_settings() -> CaptureSettings {
 	};
 	CaptureSettings {
 		rewind: true,
+		calls_only: true,
 		rewind_hours: 24,
 		rewind_mic: true,
 		rewind_system: true,
@@ -188,6 +238,7 @@ fn capture_settings() -> CaptureSettings {
 /// What the service would store for a change, without a daemon.
 fn change_settings(settings: &mut CaptureSettings, change: &CaptureChange) {
 	match change {
+		CaptureChange::CallsOnly { on } => settings.calls_only = *on,
 		CaptureChange::Rewind { on } => settings.rewind = *on,
 		CaptureChange::RewindMic { on } => settings.rewind_mic = *on,
 		CaptureChange::RewindSystem { on } => settings.rewind_system = *on,
@@ -261,14 +312,37 @@ fn history_rows() -> Vec<HistoryRow> {
 	let mut call = row(
 		"h2",
 		HistoryKind::Call,
-		"Call on FaceTime",
-		"11:05",
+		"Call on Chrome",
+		"Today 11:05",
 		Some("24 min"),
-		Some("…so the plan is to ship on Friday and review it together on Monday."),
+		Some("The goal for Friday is to get the new onboarding flow into the hands of 20 teams."),
 		None,
 		11,
 	);
-	call.play = Some("m1".into());
+	call.play = Some("m0".into());
+	let mut zoom = row(
+		"zoom",
+		HistoryKind::Call,
+		"Call on Zoom",
+		"Today 09:30",
+		Some("16 min"),
+		Some("We reviewed the mobile layout and the new search shortcuts."),
+		None,
+		9,
+	);
+	zoom.play = Some("m2".into());
+	zoom.badge = Some("Recorded".into());
+	let mut missed = row(
+		"missed",
+		HistoryKind::Call,
+		"Call on Teams",
+		"Today 08:55",
+		Some("8 min"),
+		Some("Rewind had no audio for this call."),
+		None,
+		8,
+	);
+	missed.badge = Some("Not recorded".into());
 	call.badge = Some("Recorded".into());
 	vec![
 		row(
@@ -293,6 +367,8 @@ fn history_rows() -> Vec<HistoryRow> {
 			10,
 		),
 		screens,
+		zoom,
+		missed,
 		row(
 			"h5",
 			HistoryKind::Place,
@@ -304,6 +380,52 @@ fn history_rows() -> Vec<HistoryRow> {
 			8,
 		),
 	]
+}
+
+fn sample_call(id: &str) -> quant_model::CallNotes {
+	match id {
+		"h2" => {
+			quant_model::CallNotes {
+				provider: "Google Meet in Chrome".into(),
+				when: "Today 11:05 · 24 min".into(),
+				play: Some("m0".into()),
+				transcript: "The goal for Friday is to get the new onboarding flow into the hands \
+				             of 20 teams. We heard back from the pilot group yesterday. Six of \
+				             the eight testers missed the invitation link. We agreed to move \
+				             invites above the fold before launch. I’ll send the updated mockups \
+				             to Maya this afternoon. Who can cover support during the rollout? I \
+				             can take the first shift on Friday. Thanks everyone."
+					.into(),
+				cues: vec![
+					("00:18".into(), "Camera on".into()),
+					("04:35".into(), "Hand raised".into()),
+					("09:11".into(), "Thumbs-up reaction".into()),
+					("18:40".into(), "Camera off".into()),
+				],
+				..Default::default()
+			}
+		}
+		"zoom" => {
+			quant_model::CallNotes {
+				provider: "Zoom".into(),
+				when: "Today 09:30 · 16 min".into(),
+				play: Some("m2".into()),
+				transcript: "We reviewed the mobile layout and the new search shortcuts. We \
+				             decided to keep the search field visible on small screens. I’ll test \
+				             the changes on Android today."
+					.into(),
+				..Default::default()
+			}
+		}
+		_ => {
+			quant_model::CallNotes {
+				provider: "Teams".into(),
+				when: "Today 08:55 · 8 min".into(),
+				status: Some("Rewind had no audio for this call.".into()),
+				..Default::default()
+			}
+		}
+	}
 }
 
 fn history_view(query: &HistoryQuery, rows: &[HistoryRow]) -> HistoryView {
@@ -355,12 +477,12 @@ fn history_view(query: &HistoryQuery, rows: &[HistoryRow]) -> HistoryView {
 fn snapshot() -> Snapshot {
 	Snapshot {
 		version: 1,
-		headline: "Recording · 4 sources".into(),
+		headline: "Recording · 3 sources".into(),
 		link: Link::Ready,
 		daemon: Some("0.1.0".into()),
 		opens_at_login: Some(false),
 		sources: [
-			("rewind", "The last 24 hours of sound"),
+			("rewind", "waiting for a call"),
 			("calls", "Notices Zoom, Meet and FaceTime calls"),
 			("apps", "Which app is in front, and for how long"),
 			("screen", "Text on screen, read when it changes"),
@@ -369,7 +491,7 @@ fn snapshot() -> Snapshot {
 		.map(|(name, detail)| {
 			SourceRow {
 				name: name.into(),
-				running: true,
+				running: name != "rewind",
 				detail: Some(detail.into()),
 				settings: None,
 			}
@@ -378,10 +500,10 @@ fn snapshot() -> Snapshot {
 		moments: [
 			(
 				"m0",
-				"Call on Zoom",
-				"Today, 11:30",
-				"32 min",
-				"So we ship the first version on Friday, and Ada takes the onboarding copy.",
+				"Call on Chrome",
+				"Today, 11:05",
+				"24 min",
+				"The goal for Friday is to get the new onboarding flow into the hands of 20 teams.",
 			),
 			(
 				"m1",

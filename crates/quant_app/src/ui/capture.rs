@@ -248,13 +248,22 @@ fn listening(state: &State, settings: &CaptureSettings) -> Element {
 		state,
 		"Rewind",
 		&format!(
-			"Keeps the last {} hours of sound so you can save a moment after it happened. Nothing \
-			 is written down until you save it.",
+			"Buffers selected audio for {} hours. Saved clips and call recordings stay until you \
+			 delete them.",
 			settings.rewind_hours
 		),
 		settings.rewind,
 		"capture-rewind",
 		|on| CaptureChange::Rewind { on },
+	));
+	card = card.child(setting(
+		state,
+		"Rewind only during calls",
+		"Start buffering when a calling app uses the microphone. Requires Notice calls and Keep \
+		 call audio. Turning this off allows continuous buffering.",
+		settings.calls_only,
+		"capture-calls-only",
+		|on| CaptureChange::CallsOnly { on },
 	));
 	if settings.rewind {
 		card = card.child(
@@ -285,8 +294,8 @@ fn listening(state: &State, settings: &CaptureSettings) -> Element {
 		.child(setting(
 			state,
 			"Listener",
-			"Writes down speech near your computer as it happens, so you can search what was \
-			 said. It runs on this computer; no audio or text leaves it.",
+			"Transcribes nearby speech on this computer, even outside calls. This runs \
+			 independently of Rewind.",
 			settings.listener,
 			"capture-listener",
 			|on| CaptureChange::Listener { on },
@@ -317,8 +326,8 @@ fn calls(state: &State, settings: &CaptureSettings) -> Element {
 				state,
 				"Keep call audio and a transcript",
 				if settings.rewind {
-					"Saves both sides of each call from Rewind and transcribes it on this \
-					 computer. Play it or read it in History."
+					"Saves the selected Rewind inputs and transcribes locally. Open Calls to \
+					 review notes and the transcript."
 				} else {
 					"Turn on Rewind above first: call audio comes from it."
 				},
@@ -330,8 +339,8 @@ fn calls(state: &State, settings: &CaptureSettings) -> Element {
 			.child(setting(
 				state,
 				"Calls in a browser",
-				"Counts the microphone in Safari, Chrome, Arc, Edge or Firefox as a call, for \
-				 Meet, Zoom or Teams in a tab.",
+				"Includes Meet, Zoom and Teams in a tab. Other browser microphone use, including \
+				 dictation, can also start a recording.",
 				settings.call_browsers,
 				"capture-call-browsers",
 				|on| CaptureChange::CallBrowsers { on },

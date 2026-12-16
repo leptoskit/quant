@@ -415,6 +415,7 @@ fn instrument_card(
 	// Saving may fall back to the daemon when Rewind hasn't reported, but the
 	// instrument only calls itself live while Rewind is actually recording.
 	let live = !paused && rewind.is_some_and(|source| source.running);
+	let waiting = rewind.is_some_and(|s| s.detail.as_deref() == Some("waiting for a call"));
 	let (word, dot, ink, subtitle) = if paused {
 		(
 			"Paused",
@@ -428,6 +429,13 @@ fn instrument_card(
 			"w-2.5 h-2.5 rounded-full bg-[#FF7A59] animate-pulse",
 			"text-xs font-semibold text-[#FF957A]",
 			"Saved clips are transcribed on this computer.",
+		)
+	} else if waiting {
+		(
+			"Waiting",
+			"w-2.5 h-2.5 rounded-full border border-[#8E86D8]",
+			"text-xs font-semibold text-[#B4AEE0]",
+			"Rewind starts when a call is detected",
 		)
 	} else if rewind.is_some() {
 		(
@@ -469,6 +477,8 @@ fn instrument_card(
 	if let Err(reason) = saving {
 		card = if paused {
 			card.child(paused_banner(state, &reason))
+		} else if waiting {
+			card.child(Text(subtitle).class(META))
 		} else {
 			card.child(View().test_id("save-blocked").child(kit::note(
 				"Rewind is inactive",
@@ -686,6 +696,8 @@ fn source_tile(state: &State, source: &SourceRow, paused: bool) -> Element {
 		"Paused"
 	} else if running {
 		"On"
+	} else if source.detail.as_deref() == Some("waiting for a call") {
+		"Waiting"
 	} else {
 		"Off"
 	};

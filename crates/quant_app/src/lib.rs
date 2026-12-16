@@ -148,6 +148,7 @@ mod entry {
 		let phone: RwSignal<ui::PhonePanel> = RwSignal::new(ui::PhonePanel::Closed);
 		let phone_generation = Arc::new(AtomicU64::new(0));
 		let phone_gen = Arc::clone(&phone_generation);
+		let calls = RwSignal::new(ui::CallPanel::default());
 		let history: RwSignal<ui::HistoryPanel> = RwSignal::new(ui::HistoryPanel::default());
 		let capture: RwSignal<ui::CapturePanel> = RwSignal::new(ui::CapturePanel::default());
 		let send: ui::Send = Arc::new(move |command| {
@@ -158,6 +159,14 @@ mod entry {
 				leptoskit::guest::spawn(async move {
 					let reply = bridge::send(&command).await;
 					ui::finish_capture(capture, reply);
+				});
+				return;
+			}
+			if matches!(command, Command::Calls | Command::CallNotes { .. }) {
+				let generation = ui::CallPanel::generation(calls);
+				leptoskit::guest::spawn(async move {
+					let reply = bridge::send(&command).await;
+					ui::finish_calls(calls, generation, reply);
 				});
 				return;
 			}
@@ -200,6 +209,7 @@ mod entry {
 		let mut state = State::new(send);
 		state.problem = problem;
 		state.phone = phone;
+		state.calls = calls;
 		state.history = history;
 		state.capture = capture;
 		state.set_phone_generation(phone_generation);
