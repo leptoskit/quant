@@ -11,8 +11,8 @@ use leptoskit_skribble::Shape;
 use leptoskit_skribble::Sketch;
 use leptoskit_skribble::WiredHighlight;
 
-use crate::components::QUICK_START;
 use crate::components::REPOSITORY;
+use crate::components::install::install_copy;
 use crate::theme;
 
 /// Rises into place as the page loads. Only the position moves: the copy is
@@ -25,8 +25,9 @@ fn rise(delay: u64) -> Motion {
 
 /// The hero: what Quant is, in one breath, with the day page beside it.
 #[component]
-pub fn Hero() -> Element {
+pub fn Hero(release_available: bool) -> Element {
 	let ink = theme::ink();
+	let copy = install_copy(release_available);
 
 	View()
 		.id("hero")
@@ -76,11 +77,11 @@ pub fn Hero() -> Element {
 						.id("hero-actions")
 						.motion(rise(220))
 						.child(
-							Pressable("Get Quant")
+							Pressable(copy.primary.label)
 								.id("hero-primary")
-								.accessibility_label("Get Quant")
-								.href(QUICK_START)
-								.child(Text("Get Quant")),
+								.accessibility_label(copy.primary.accessibility_label)
+								.href(copy.primary.href)
+								.child(Text(copy.primary.label)),
 						)
 						.child(
 							Pressable("Read the source")
@@ -100,14 +101,7 @@ pub fn Hero() -> Element {
 						.child(Text("Encrypted vault").role(Role::ListItem))
 						.child(Text("Open source").role(Role::ListItem)),
 				)
-				.child(
-					Text(
-						"Open source, free, and honestly early: the vault, access control, CLI, \
-						 MCP server and macOS capture work today.",
-					)
-					.id("hero-note")
-					.motion(rise(300)),
-				),
+				.child(Text(copy.hero_note).id("hero-note").motion(rise(300))),
 		)
 		.child(DayPage())
 }

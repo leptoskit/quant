@@ -120,6 +120,12 @@ mod tests {
 	use leptoskit_router::Routable;
 
 	use super::*;
+	use crate::components::Closing;
+	use crate::components::Hero;
+	use crate::components::MACOS_DOWNLOAD;
+	use crate::components::MACOS_RELEASE_AVAILABLE;
+	use crate::components::SOURCE_GUIDE;
+	use crate::components::install_copy;
 
 	#[test]
 	fn routes_render_the_requested_page() {
@@ -148,6 +154,120 @@ mod tests {
 		assert!(support.contains("https://github.com/leptoskit/quant/issues"));
 		assert!(support.contains("href=\"/privacy\""));
 		assert!(!support.contains("id=\"hero-title\""));
+	}
+
+	#[test]
+	fn source_install_state_renders_the_source_guide_and_capture_warning() {
+		let hero = render_hero(false);
+		let closing = render_closing(false);
+		let source_href = format!("href=\"{SOURCE_GUIDE}\"");
+		for html in [&hero, &closing] {
+			assert!(html.contains(&source_href));
+			assert!(html.contains("Install from source"));
+			assert!(!html.contains(MACOS_DOWNLOAD));
+			assert!(!html.contains("releases/latest/download"));
+		}
+		assert!(hero.contains("no signed download yet"));
+		assert!(closing.contains("There is no signed download yet"));
+		assert!(closing.contains("Build it, then open your vault"));
+		assert!(closing.contains(
+			"Before quant service install: it starts the daemon and capture immediately and at \
+			 every login"
+		));
+		assert!(closing.contains("Rewind"));
+		assert!(closing.contains("24-hour microphone and system-audio buffer"));
+		assert!(closing.contains("cargo install --path crates/quant_cli"));
+		assert!(closing.contains("quant init"));
+		assert!(closing.contains("quant daemon --no-capture"));
+		assert!(closing.contains("quant capture pause"));
+		assert!(closing.contains("quant capture resume"));
+		let warning = closing
+			.find("Before quant service install")
+			.expect("capture warning is rendered");
+		let service_step = closing
+			.find("When ready, run quant service install")
+			.expect("service install step is rendered");
+		assert!(
+			warning < service_step,
+			"the capture warning must precede the service install step"
+		);
+		assert!(!closing.contains("Capture is opt-in"));
+		assert!(!closing.contains("capture set --audio on"));
+		assert!(!closing.contains("/Applications/Quant.app"));
+	}
+
+	#[test]
+	fn published_release_state_renders_the_apple_silicon_download() {
+		let hero = render_hero(true);
+		let closing = render_closing(true);
+		let download_href = format!("href=\"{MACOS_DOWNLOAD}\"");
+		let source_href = format!("href=\"{SOURCE_GUIDE}\"");
+		for html in [&hero, &closing] {
+			assert!(html.contains(&download_href));
+			assert!(html.contains("Download for Mac"));
+			assert!(!html.contains("no signed download"));
+		}
+		assert!(hero.contains("Download for Apple silicon Macs"));
+		assert!(closing.contains("Apple silicon Macs (M-series)"));
+		assert!(closing.contains(&source_href));
+		assert!(closing.contains("Install from source"));
+		assert!(closing.contains("Quant-macos-arm64.zip"));
+		assert!(closing.contains("/Applications/Quant.app/Contents/MacOS/quant init"));
+		assert!(
+			closing.contains("/Applications/Quant.app/Contents/MacOS/quant daemon --no-capture")
+		);
+		assert!(closing.contains("/Applications/Quant.app/Contents/MacOS/quant service install"));
+		assert!(closing.contains(
+			"Before quant service install: it starts the daemon and capture immediately and at \
+			 every login"
+		));
+		assert!(closing.contains("quant capture pause"));
+		assert!(closing.contains("quant capture resume"));
+		let warning = closing
+			.find("Before quant service install")
+			.expect("capture warning is rendered");
+		let service_step = closing
+			.find("When ready, run /Applications/Quant.app/Contents/MacOS/quant service install")
+			.expect("service install step is rendered");
+		assert!(
+			warning < service_step,
+			"the capture warning must precede the service install step"
+		);
+		assert!(!closing.contains("Build it"));
+		assert!(!closing.contains("cargo install --path"));
+	}
+
+	#[test]
+	fn home_renders_the_checked_in_install_gate() {
+		let home = render_page(routes::Route::Home);
+		let copy = install_copy(MACOS_RELEASE_AVAILABLE);
+		let primary_href = format!("href=\"{}\"", copy.primary.href);
+		assert!(home.matches(&primary_href).count() >= 2);
+		assert!(home.contains(copy.hero_note));
+		assert!(home.contains(copy.lede));
+		assert!(home.contains(copy.steps_title));
+		assert!(home.contains("Before quant service install: it starts the daemon and capture"));
+	}
+
+	fn render_hero(release_available: bool) -> String {
+		leptoskit::web::render_document_sync(
+			&leptoskit::web::SsrOptions::default(),
+			|| {},
+			move || {
+				leptoskit::reactive::provide_context(store::Store::default());
+				leptoskit::web::render(Hero(release_available))
+			},
+		)
+		.html
+	}
+
+	fn render_closing(release_available: bool) -> String {
+		leptoskit::web::render_document_sync(
+			&leptoskit::web::SsrOptions::default(),
+			|| {},
+			move || leptoskit::web::render(Closing(release_available)),
+		)
+		.html
 	}
 
 	fn render_page(route: routes::Route) -> String {

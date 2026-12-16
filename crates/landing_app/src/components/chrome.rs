@@ -19,10 +19,6 @@ use crate::theme;
 /// The repository: the source, the issues, and the releases.
 pub const REPOSITORY: &str = "https://github.com/leptoskit/quant";
 
-/// Where "Get Quant" points: the quick start, which installs the CLI and the
-/// daemon.
-pub const QUICK_START: &str = "https://github.com/leptoskit/quant#quick-start-macos";
-
 /// The bar at the top of every page: the lockup, the section links, the
 /// palette toggle, and GitHub. Under 880px the links fold into a menu.
 #[component]

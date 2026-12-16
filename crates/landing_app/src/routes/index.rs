@@ -8,6 +8,7 @@ use crate::components::Closing;
 use crate::components::Faq;
 use crate::components::Hero;
 use crate::components::HowItWorks;
+use crate::components::MACOS_RELEASE_AVAILABLE;
 use crate::components::Memory;
 use crate::components::Platforms;
 use crate::components::Relay;
@@ -21,12 +22,12 @@ pub struct Home;
 pub fn Page() -> Element {
 	View()
 		.id("home")
-		.child(Hero())
+		.child(Hero(MACOS_RELEASE_AVAILABLE))
 		.child(HowItWorks())
 		.child(Agents())
 		.child(Memory())
 		.child(Relay())
 		.child(Platforms())
 		.child(Faq())
-		.child(Closing())
+		.child(Closing(MACOS_RELEASE_AVAILABLE))
 }
