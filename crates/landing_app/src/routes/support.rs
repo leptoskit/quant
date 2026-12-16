@@ -15,10 +15,10 @@ use crate::theme;
 pub struct Support;
 
 /// The public issue tracker for questions and bug reports.
-const ISSUES: &str = "https://github.com/leptoskit/quant/issues";
+const ISSUES: &str = "https://github.com/leptoskit/whelmo/issues";
 
 /// The phone guide in the repository.
-const PHONE_GUIDE: &str = "https://github.com/leptoskit/quant/blob/main/docs/phone.md";
+const PHONE_GUIDE: &str = "https://github.com/leptoskit/whelmo/blob/main/docs/phone.md";
 
 /// The topics of the page: a heading and its paragraphs, each a plain
 /// statement of what the docs say.
@@ -37,11 +37,11 @@ const TOPICS: [(&str, &[&str]); 4] = [
 	(
 		"Pairing a phone",
 		&[
-			"The phone app is a companion collector for a Quant vault on your own computer, not a \
-			 standalone app. Start the vault listener or configure a relay, then create a \
-			 quant://link with quant link or Connect a phone in desktop Quant. Open or paste the \
-			 link on the phone, review the destination, tap Connect, then approve the matching \
-			 code on the computer. Away from the local network, configure a relay first.",
+			"The phone app is a companion collector for a whelmo vault on your own computer, not \
+			 a standalone app. Start the vault listener or configure a relay, then create a \
+			 quant:// link with quant link or Connect a phone in desktop whelmo. Open or paste \
+			 the link on the phone, review the destination, tap Connect, then approve the \
+			 matching code on the computer. Away from the local network, configure a relay first.",
 			"Opening a link only shows the Connect card; it does not pair the phone or replace a \
 			 paired vault until you tap Connect and approve the code. The app does not scan QR \
 			 codes and asks for no camera permission; use the phone's camera or another reader to \
@@ -69,7 +69,7 @@ const TOPICS: [(&str, &[&str]); 4] = [
 			 can reach the vault or configured relay, and confirm the phone's grant is still \
 			 approved. Each source asks for its permission separately; check the app's permission \
 			 list and your phone's settings if a source stays off.",
-			"Collection stops when the app is swiped away or the phone restarts until Quant is \
+			"Collection stops when the app is swiped away or the phone restarts until whelmo is \
 			 opened again. Turning off Collect stops capture and discards incoming readings. To \
 			 stop the vault accepting the phone, revoke its grant on the computer.",
 		],
@@ -133,7 +133,7 @@ pub fn Page(navigation: &crate::routes::Navigation) -> Element {
 						),
 				)
 				.child(View().id("support-lede").role(Role::Paragraph).child(Text(
-					"Quant is early, open-source software, and the phone apps are development \
+					"whelmo is early, open-source software, and the phone apps are development \
 					 builds. Help is public, and support never needs your vault passphrase, \
 					 pairing link, or private readings.",
 				))),

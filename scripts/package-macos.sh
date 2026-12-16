@@ -84,7 +84,7 @@ verify_bundle() {
   xcrun segedit "$quant" -extract __TEXT __info_plist "$daemon_plist"
   expect_plist "$daemon_plist" CFBundleIdentifier string "$daemon_id"
   expect_plist "$daemon_plist" CFBundleExecutable string quant
-  expect_plist "$daemon_plist" CFBundleName string Quant
+  expect_plist "$daemon_plist" CFBundleName string whelmo
   expect_plist "$daemon_plist" CFBundleShortVersionString string "$version"
   expect_plist "$daemon_plist" CFBundleVersion string "$version"
   for key in NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do

@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>dev.leptoskit.quant.watchkitapp</string>
-<key>CFBundleName</key><string>Quant</string>
-<key>CFBundleDisplayName</key><string>Quant</string>
+<key>CFBundleName</key><string>whelmo</string>
+<key>CFBundleDisplayName</key><string>whelmo</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>CFBundleVersion</key><string>1</string>
@@ -13,15 +13,15 @@
 <key>WKBackgroundModes</key>
 <array><string>workout-processing</string></array>
 <key>NSHealthShareUsageDescription</key>
-<string>Quant reads heart rate, HRV, SpO2, wrist temperature, steps, sleep, and workouts on your Apple Watch into your private vault.</string>
+<string>whelmo reads heart rate, HRV, SpO2, wrist temperature, steps, sleep, and workouts on your Apple Watch into your private vault.</string>
 <key>NSHealthUpdateUsageDescription</key>
-<string>Quant starts HealthKit workout sessions when live wrist monitoring is enabled.</string>
+<string>whelmo starts HealthKit workout sessions when live wrist monitoring is enabled.</string>
 <key>NSMotionUsageDescription</key>
-<string>Quant reads step counts and wrist motion into your private vault.</string>
+<string>whelmo reads step counts and wrist motion into your private vault.</string>
 <key>NSLocationWhenInUseUsageDescription</key>
-<string>Quant records watch location fixes into your private vault.</string>
+<string>whelmo records watch location fixes into your private vault.</string>
 <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-<string>Quant records watch location fixes in the background into your private vault.</string>
+<string>whelmo records watch location fixes in the background into your private vault.</string>
 <key>NSBluetoothAlwaysUsageDescription</key>
-<string>Quant connects to Bluetooth heart-rate straps and fitness sensors from your Apple Watch.</string>
+<string>whelmo connects to Bluetooth heart-rate straps and fitness sensors from your Apple Watch.</string>
 </dict></plist>

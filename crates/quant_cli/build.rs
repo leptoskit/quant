@@ -20,7 +20,7 @@ fn main() {
 	<key>CFBundleIdentifier</key>
 	<string>dev.leptoskit.quant.daemon</string>
 	<key>CFBundleName</key>
-	<string>Quant</string>
+	<string>whelmo</string>
 	<key>CFBundleExecutable</key>
 	<string>quant</string>
 	<key>CFBundleShortVersionString</key>
@@ -28,9 +28,9 @@ fn main() {
 	<key>CFBundleVersion</key>
 	<string>{version}</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Quant uses your microphone to record audio for your private vault on this Mac.</string>
+	<string>whelmo uses your microphone to record audio for your private vault on this Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Quant uses on-device speech recognition to transcribe recorded audio for your private vault.</string>
+	<string>whelmo uses on-device speech recognition to transcribe recorded audio for your private vault.</string>
 </dict>
 </plist>
 "#

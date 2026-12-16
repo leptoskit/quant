@@ -85,7 +85,7 @@ async fn owner_console_in_browser() {
 		.unwrap()
 		.unwrap()
 		.expect("gateway starts with the product web build");
-	let origin = line.strip_prefix("Quant owner web listening on ").unwrap();
+	let origin = line.strip_prefix("whelmo owner web listening on ").unwrap();
 
 	let result = Command::new("node")
 		.arg("tests/web/browser.cjs")

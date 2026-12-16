@@ -47,7 +47,7 @@ pub(super) fn run(paths: &VaultPaths, action: &Action, exe: &Path) -> Result<()>
 				.create(RUN_KEY)
 				.context("could not open the sign-in programs key")?;
 			key.set_string(RUN_VALUE, &command)
-				.context("could not add Quant to the sign-in programs")?;
+				.context("could not add whelmo to the sign-in programs")?;
 			stop(paths);
 			let mut start = Command::new(&quantd);
 			start
@@ -64,7 +64,7 @@ pub(super) fn run(paths: &VaultPaths, action: &Action, exe: &Path) -> Result<()>
 				.stderr(Stdio::null())
 				.spawn()
 				.with_context(|| format!("could not start {}", quantd.display()))?;
-			println!("Installed Quant; the daemon starts now and at every sign-in.");
+			println!("Installed whelmo; the daemon starts now and at every sign-in.");
 			println!("Its log is {}.", logs.join("quantd.log").display());
 			let missing = tools_missing();
 			if !missing.is_empty() {
@@ -83,7 +83,7 @@ pub(super) fn run(paths: &VaultPaths, action: &Action, exe: &Path) -> Result<()>
 				let _ = key.remove_value(RUN_VALUE);
 			}
 			stop(paths);
-			println!("Removed Quant from the sign-in programs and stopped the daemon.");
+			println!("Removed whelmo from the sign-in programs and stopped the daemon.");
 		}
 		Action::Status => {
 			let installed = windows_registry::CURRENT_USER

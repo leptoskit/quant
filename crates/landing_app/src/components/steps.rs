@@ -25,20 +25,21 @@ const STEPS: [Step; 3] = [
 	Step {
 		number: "1",
 		title: "Capture",
-		body: "Quant records screen text and app activity on your Mac. You can pause anytime or \
-		       pair a device to add readings like heart rate.",
+		body: "whelmo gathers the streams you allow on your Mac: screen text, app activity, \
+		       calls, and readings from devices you pair. Pause anytime or leave a source off.",
 	},
 	Step {
 		number: "2",
 		title: "Vault",
-		body: "Quant encrypts your records, screenshots and audio in a vault on your Mac. You can \
-		       search it even when you’re offline.",
+		body: "whelmo encrypts what it captures into one vault on your own devices. Search across \
+		       hours, days or a single conversation, even offline.",
 	},
 	Step {
 		number: "3",
 		title: "Agents",
-		body: "You choose what each AI agent can read and how far back it can look. Quant logs \
-		       every request, even the ones it denies.",
+		body: "AI tools see nothing until you grant access. Choose the scopes, how far back they \
+		       may look, and when the grant expires. whelmo logs every request, including \
+		       refusals.",
 	},
 ];
 
@@ -50,7 +51,7 @@ pub fn HowItWorks() -> Element {
 		.id("how-it-works")
 		.number("01")
 		.kicker("the shape of it")
-		.heading("A day goes in. Only what you allow comes out.")
+		.heading("A day goes in. A searchable history comes out.")
 		.seed(41)
 		.children(
 			Fragment::new().with(

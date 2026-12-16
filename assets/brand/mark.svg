@@ -1,1 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><title>Quant</title><style>.v{stroke:#5B4CF5;fill:#5B4CF5}.c{stroke:#F0603C}@media (prefers-color-scheme:dark){.v{stroke:#9D90FF;fill:#9D90FF}.c{stroke:#FF7A59}}</style><path class="v" d="M301.55 426.00A176 176 0 1 1 256.00 80.00" fill="none" stroke-width="48" stroke-linecap="round" style="fill:none"/><circle class="v" cx="321.93" cy="92.82" r="24.00" style="stroke:none"/><circle class="v" cx="378.26" cy="129.40" r="20.88" style="stroke:none"/><circle class="v" cx="416.78" cy="184.41" r="17.76" style="stroke:none"/><circle class="v" cx="431.89" cy="249.86" r="14.64" style="stroke:none"/><circle class="v" cx="421.39" cy="316.20" r="11.52" style="stroke:none"/><path class="c" d="M330.95 330.95L429.95 429.95" fill="none" stroke-width="48" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>whelmo</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      .wave { fill: #9D90FF }
+      .sun { fill: #FF7A59 }
+    }
+  </style>
+  <path class="wave" fill="#5B4CF5" d="M24 108 C158 89 125 250 168 309 L211 237 C231 203 281 203 301 237 L344 309 C387 250 354 89 488 108 C433 187 489 384 322 419 Q315 421 311 414 L256 326 L201 414 Q197 421 190 419 C23 384 79 187 24 108 Z"/>
+  <circle class="sun" fill="#E04F2C" cx="256" cy="114" r="62"/>
+</svg>

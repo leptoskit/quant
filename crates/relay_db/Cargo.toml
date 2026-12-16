@@ -5,7 +5,7 @@
 # what it writes under migrations/.
 [package]
 name = "relay_db"
-description = "The Quant relay's database: registrations, invites, and usage."
+description = "The whelmo relay's database: registrations, invites, and usage."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

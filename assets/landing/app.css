@@ -1,4 +1,4 @@
-/* The Quant landing page: "a field notebook for your life".
+/* The whelmo landing page: "a field notebook for your life".
  *
  * Warm paper, confident ink, and skribble's yellow used only as a highlighter.
  * leptoskit writes the markup (semantic elements with ids) and skribble draws
@@ -299,14 +299,6 @@ body {
 	display: flex;
 	min-height: 44px;
 	justify-content: center;
-}
-#nav-home-lockup-word,
-#footer-home-lockup-word {
-	font-family: var(--serif);
-	font-weight: 600;
-	font-size: 26px;
-	letter-spacing: -0.02em;
-	line-height: 1;
 }
 #nav-links {
 	display: none;

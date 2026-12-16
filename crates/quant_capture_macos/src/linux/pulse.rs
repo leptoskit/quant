@@ -16,7 +16,7 @@ use crate::calls::AudioUser;
 
 /// The client name Quant's own recorders announce, so call detection never
 /// mistakes them for a calling app.
-pub(crate) const CLIENT_NAME: &str = "Quant Rewind";
+pub(crate) const CLIENT_NAME: &str = "whelmo Rewind";
 
 /// Where a recording comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,7 +64,7 @@ impl Recorder {
 			.arg(format!("--rate={rate}"))
 			.arg(format!("--device={}", device.name()))
 			.arg(format!("--client-name={CLIENT_NAME}"))
-			.arg("--stream-name=Quant rolling buffer")
+			.arg("--stream-name=whelmo rolling buffer")
 			.stdin(Stdio::null())
 			.stdout(Stdio::piped())
 			.stderr(Stdio::piped())
@@ -246,7 +246,7 @@ mod tests {
 				"application.name": "Firefox",
 				"application.process.binary": "firefox"}},
 			{"index": 3, "corked": false, "properties": {
-				"application.name": "Quant Rewind",
+				"application.name": "whelmo Rewind",
 				"application.process.binary": "parec"}}
 		]"#;
 		let users = parse_source_outputs(json).unwrap();

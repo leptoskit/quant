@@ -78,7 +78,7 @@ pub enum StoreError {
 	/// write state this build does not understand.
 	#[error(
 		"vault schema version {found} is newer than version {supported} supported by this build; \
-		 update Quant to open this vault, or restore the verified pre-upgrade backup"
+		 update whelmo to open this vault, or restore the verified pre-upgrade backup"
 	)]
 	SchemaTooNew {
 		/// The version in the database header.
@@ -767,7 +767,7 @@ mod tests {
 					StoreError::SchemaTooNew { found, supported }
 						if *found == version && *supported == schema::SCHEMA_VERSION
 				));
-				assert!(message.contains("update Quant"), "{message}");
+				assert!(message.contains("update whelmo"), "{message}");
 			}
 			assert_eq!(
 				fs::read(&path).unwrap(),

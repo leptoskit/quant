@@ -1,6 +1,6 @@
 [package]
 name = "quant_client"
-description = "A client for the Quant daemon that signs every request with its own key."
+description = "A client for the whelmo daemon that signs every request with its own key."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -66,7 +66,7 @@ impl Problem {
 
 	pub(super) fn recovery_notice(&self) -> &'static str {
 		match self {
-			Self::Throttled => "Quant is limiting attempts. Wait a moment, then try again.",
+			Self::Throttled => "whelmo is limiting attempts. Wait a moment, then try again.",
 			Self::Offline => {
 				"The local gateway is unreachable. Check your connection and try again."
 			}

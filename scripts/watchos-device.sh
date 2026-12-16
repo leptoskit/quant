@@ -119,7 +119,7 @@ inspect() {
 	jq -e '.shell == "mobile-v1/watchos"' "$app/bundle/runtime.json" >/dev/null
 	jq -e '.platform == "watchos"' "$app/capabilities.json" >/dev/null
 	diff -qr "$generated/assets" "$app/assets"
-	[[ -s "$app/assets/tray/icon.png" ]] || fail "missing Quant tray icon"
+	[[ -s "$app/assets/tray/icon.png" ]] || fail "missing whelmo tray icon"
 	printf 'Bundle resources match the generated guest and assets\n'
 
 	members=$(xcrun llvm-ar t "$archive" | awk 'END { print NR }')

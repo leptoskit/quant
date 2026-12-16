@@ -1,7 +1,7 @@
 # The landing page's backend: the health route the deploy checks probe.
 [package]
 name = "landing_backend"
-description = "The Quant landing page's server."
+description = "The whelmo landing page's server."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

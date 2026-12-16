@@ -1,6 +1,6 @@
-# Quant on watches and wearables
+# whelmo on watches and wearables
 
-Quant treats every watch, fitness band, chest strap, and smart ring as a
+whelmo treats every watch, fitness band, chest strap, and smart ring as a
 write-only collector for your private vault. Nothing on a watch can read back
 from the vault, and every `health.*` stream carries the `health` sensitivity
 class so agents approved with `--deny health` never see biometric data.
@@ -15,7 +15,7 @@ class so agents approved with `--deny health` never see biometric data.
 
 ## Supported wearable targets
 
-| Device family | Quant target | Host directory | Sensors & APIs |
+| Device family | whelmo target | Host directory | Sensors & APIs |
 | --- | --- | --- | --- |
 | Wear OS (Pixel Watch, Samsung Galaxy Watch / One UI Watch, TicWatch, Wear OS 3+) | `wearos` | `platforms/wearos` | Wear Health Services (`PassiveMonitoringClient` / `MeasureClient`), Health Connect, `SensorManager`, Wear Data & Message Layer, BLE GATT, Tiles, Complications |
 | Apple Watch (watchOS 10+) | `watchos` | `platforms/watchos` | `HealthKit` (`HKWorkoutSession`, `HKLiveWorkoutBuilder`, `HKObserverQuery`), `CoreMotion` pedometer & motion, `WatchConnectivity`, `CoreBluetooth` BLE GATT, `WidgetKit` Smart Stack glances & complications |
@@ -26,7 +26,7 @@ class so agents approved with `--deny health` never see biometric data.
 ## Sensor-first watch architecture (`WearableApp`)
 
 Watches spend almost all of their time with the screen off. Instead of shrinking
-phone cards onto a circular face, Quant declares its watch app in
+phone cards onto a circular face, whelmo declares its watch app in
 `crates/quant_app/src/watch.rs` using `leptoskit_watch::WearableApp`:
 
 1. **Declare streams first** (`QUANT_WATCH_STREAMS`: heart rate, resting HR,
@@ -109,14 +109,14 @@ and verification steps.
 
 ### HarmonyOS host source check
 
-Quant owns the shared `platforms/harmonyos/entry/src/main/module.json5` and
+whelmo owns the shared `platforms/harmonyos/entry/src/main/module.json5` and
 its permission explanations. Leptoskit preserves the entry declaration,
 scaffolds the ArkTS launch handler and its resources, applies each target's
 `device-types`, and appends permission names missing from the manifest.
 The health, step-count, and Bluetooth explanations scope access to
 `EntryAbility` while the app is in use. [Huawei's permission declaration guide](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides-V13/declare-permissions-V13)
 
-From each of two separate clean copies of the same Quant revision, run the
+From each of two separate clean copies of the same whelmo revision, run the
 CLI built from that revision's Leptoskit pin. Both targets write to the same
 host path, so use one copy per target.
 
@@ -135,7 +135,7 @@ node scripts/test-harmonyos-secure-store.cjs .
 The checker reads the generated launch handler, page profile, permissions,
 and ArkTS registrant. The secure-store test uses Node.js 22.15 or later to
 exercise the generated adapter and dispatcher with simulated Asset Store
-responses. Quant stores the spool key in app-local Asset Store records with
+responses. whelmo stores the spool key in app-local Asset Store records with
 sync disabled. The adapter supports secrets up to 1,023 bytes, and requires
 `SystemCapability.Security.Asset`, which Huawei excludes from lite wearables.
 [Huawei Asset Store Kit overview](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/asset-store-kit-overview)

@@ -1,7 +1,8 @@
 # Android / Solana dApp Store listing draft
 
-**Status:** draft only. Do not upload or submit. At the base revision, the
-repository contains **no Solana functionality**. This file records an accurate
+**Status:** draft only. Submission and release are manual; this draft and the
+store workflows do not upload or submit. At the base revision, the repository
+contains **no Solana functionality**. This file records an accurate
 listing draft in case the store confirms that a self-hosted, non-wallet phone
 collector is eligible, but eligibility and the current Solana dApp Store
 requirements are open blockers. The Android phone app is also a development
@@ -13,7 +14,7 @@ build at the base revision.
   token, NFT, dApp browser bridge, or on-chain data in this repository at the
   base. The Android package is the same `dev.leptoskit.quant` phone collector
   documented in `docs/phone.md` and `platforms/android`.
-- Do not describe Quant as a Solana wallet or dApp, and do not add wallet or
+- Do not describe whelmo as a Solana wallet or dApp, and do not add wallet or
   blockchain claims to satisfy a listing. If the Solana dApp Store requires
   Solana-specific functionality for eligibility, this listing must not be
   submitted.
@@ -29,36 +30,38 @@ build at the base revision.
 - Android min SDK 26, target/compile SDK 36; packaged ABI scope is currently
   `arm64-v8a` only (`docs/deployment-plan.md:707-709`)
 - Current app version: `0.1.0` (set from `leptoskit.toml` during build)
-- Support URL: deployed `/support`; privacy policy URL: deployed `/privacy`.
-  The final HTTPS origin is not set in the repository
-  (`deploy/landing/fly.toml` has a template app name).
+- Support URL: proposed `https://whelmo.com/support`; privacy policy URL:
+  proposed `https://whelmo.com/privacy`. The custom domain `whelmo.com` is
+  purchased, but these links are proposed store fields, not claims that either
+  page is already live; deploy and verify both HTTPS URLs and their content
+  before submission (see `docs/deployment-plan.md` section 12).
 
 ## Listing draft
 
 ### App name (draft cap 30 characters)
 
 ```text
-Quant Phone Collector
+whelmo Phone Collector
 ```
 
 ### Short description (draft cap 80 characters)
 
 ```text
-Private Quant phone collector for your own vault.
+Local, private, specific: collect for your own whelmo vault.
 ```
 
 ### Full description (draft cap 4000 characters)
 
 ```text
-Quant for Android is a private phone collector for a Quant vault on your own computer. It records the readings you allow, queues them in an encrypted local spool while offline, and delivers them to your vault over TLS pinned to the pairing link's certificate fingerprint. It is a companion app, not a standalone service, and does not create a Quant account or cloud vault.
+Make sense of your life. whelmo for Android is a local, private, and specific phone collector for a whelmo vault on your own computer. It records the readings you allow, queues them in an encrypted local spool while offline, and delivers them to your vault over TLS pinned to the pairing link's certificate fingerprint. It is a companion app, not a standalone service, and creates no whelmo account or cloud vault.
 
 SOLANA FUNCTIONALITY
-At this revision, Quant is not a Solana wallet, dApp or transaction tool. The Android package contains no Solana SDK, wallet connection, transaction signing, token, NFT, staking, swap or on-chain data, and does not ask for wallet credentials or seed phrases.
+At this revision, whelmo is not a Solana wallet, dApp or transaction tool. The Android package contains no Solana SDK, wallet connection, transaction signing, token, NFT, staking, swap or on-chain data, and asks for no wallet credentials or seed phrases.
 
 PAIRING PREREQUISITES
-- A Quant vault and daemon running on your computer and reachable from the phone directly or through a configured relay.
-- A quant://link from quant link on the computer or Connect a phone in desktop Quant.
-- Open the link or paste it into Quant, review the Connect card, tap Connect, then approve the matching code and write scopes on your computer. Opening a link alone does not pair a phone.
+- A whelmo vault and daemon running on your computer and reachable from the phone directly or through a configured relay.
+- A quant://link from quant link on the computer or Connect a phone in desktop whelmo.
+- Open the link or paste it into whelmo, review the Connect card, tap Connect, then approve the matching code and write scopes on your computer. Opening a link alone does not pair a phone.
 - The app does not scan QR codes or request camera permission; open the link with the phone's camera or another reader.
 
 WHAT THE COLLECTOR RECORDS (ONLY WITH YOUR PERMISSION)
@@ -74,7 +77,7 @@ By default the phone pairs as a write-only collector using write scopes that do 
 OPTIONAL VAULT AND ASK TABS
 You can request a separate companion identity with its own key and an owner-approved grant:
 - Vault (summary scopes): browse permitted streams and view bounded counts, averages, durations and units over 24 hours or 7 days. Vault shows permitted summaries, not raw records, text or media, and does not receive your passphrase.
-- Ask (companion:write): send a question to an approved agent in your vault and read the agent's submitted reply and citations once that agent answers. Quant does not invent a reply.
+- Ask (companion:write): send a question to an approved agent in your vault and read the agent's submitted reply and citations once that agent answers. whelmo does not invent a reply.
 Either capability can work alone, changes need owner approval, and collection and delivery do not depend on either. Companion results are kept in memory only.
 
 PRIVACY AND STORAGE
@@ -86,7 +89,7 @@ PRIVACY AND STORAGE
 CURRENT LIMITS
 This is an early development build. Collection stops when you swipe the app away or restart the phone until you open it again. The app does not record calls or ambient microphone audio.
 
-Quant is open source under the Unlicense. Source, phone guide and support are at github.com/leptoskit/quant.
+whelmo is open source under the Unlicense. Source, phone guide and support are at github.com/leptoskit/whelmo.
 ```
 
 ## Privacy and review prerequisites (not completed by this patch)
@@ -97,6 +100,6 @@ Quant is open source under the Unlicense. Source, phone guide and support are at
 | Current Solana dApp Store policy, format, field limits and review rules | Open. Verify in the publisher portal/policy pages online; none are stored in the repo and no network was used here. | `docs/deployment-plan.md:643-647` requires verifying current store requirements |
 | Android signed package and technical release gates | Open. Same package `dev.leptoskit.quant`, target API 36/min SDK 26, ARM64-only; signed upload artifact, version code, foreground-service observation on Android 14+, 16 KB page check and device measurements all remain open. If the store requires a different artifact format or signing chain, verify that separately. | `platforms/android/app/build.gradle.kts:30-69`, `docs/deployment-plan.md:54,617-628,651-725` |
 | Android privacy and permission declarations | Open. Health Connect, background location, Usage Access, Bluetooth and notifications must match the store's current sensitive-permission and health/data forms; recheck current policy online. | `platforms/android/app/src/main/AndroidManifest.xml:9-36`, `docs/phone.md:40-58,363-389` |
-| Reviewer access to a useful state | Open. A reviewer needs a reachable Quant vault and owner approval; prepare safe synthetic-vault instructions and do not commit pairing links or credentials. | `docs/phone.md:254-325`, `docs/deployment-plan.md:876-891` |
-| Public privacy and support URLs | Open. Deploy landing with `/privacy` and `/support`, then supply real HTTPS URLs. | `deploy/landing/fly.toml:1-7`, `crates/landing_app/src/routes/privacy.rs`, `crates/landing_app/src/routes/support.rs` |
+| Reviewer access to a useful state | Open. A reviewer needs a reachable whelmo vault and owner approval; prepare safe synthetic-vault instructions and do not commit pairing links or credentials. | `docs/phone.md:254-325`, `docs/deployment-plan.md:876-891` |
+| Public privacy and support URLs | Open. Proposed store links are `https://whelmo.com/support` and `https://whelmo.com/privacy` on the purchased `whelmo.com` domain. Deploy the landing site, verify both HTTPS URLs return the intended pages, and record the verified links before submission; this draft does not claim they are already live. | `docs/deployment-plan.md` section 12, `crates/landing_app/src/routes/privacy.rs`, `crates/landing_app/src/routes/support.rs` |
 | Physical-device and exact-revision evidence | Open. Repeat the emulator checks and physical-device permission/background/battery/thermal tests on the exact candidate; the recorded pilot is on an earlier revision. | `docs/deployment-plan.md:859-891`, `docs/phone.md:494-514` |

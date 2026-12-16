@@ -2,7 +2,7 @@
 # share. Routes live in `src/routes/`; the drawn interface in `src/components/`.
 [package]
 name = "landing_app"
-description = "The Quant landing page's screens."
+description = "The whelmo landing page's screens."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

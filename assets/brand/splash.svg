@@ -1,1 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><g transform="translate(256 256)"><path d="M301.55 426.00A176 176 0 1 1 256.00 80.00" fill="none" stroke="#9D90FF" stroke-width="48" stroke-linecap="round"/><circle cx="321.93" cy="92.82" r="24.00" fill="#9D90FF"/><circle cx="378.26" cy="129.40" r="20.88" fill="#9D90FF"/><circle cx="416.78" cy="184.41" r="17.76" fill="#9D90FF"/><circle cx="431.89" cy="249.86" r="14.64" fill="#9D90FF"/><circle cx="421.39" cy="316.20" r="11.52" fill="#9D90FF"/><path d="M330.95 330.95L429.95 429.95" fill="none" stroke="#FF7A59" stroke-width="48" stroke-linecap="round"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>whelmo</title>
+  <g transform="translate(256 256)">
+    <path fill="#9D90FF" d="M24 108 C158 89 125 250 168 309 L211 237 C231 203 281 203 301 237 L344 309 C387 250 354 89 488 108 C433 187 489 384 322 419 Q315 421 311 414 L256 326 L201 414 Q197 421 190 419 C23 384 79 187 24 108 Z"/>
+    <circle fill="#FF7A59" cx="256" cy="114" r="62"/>
+  </g>
+</svg>

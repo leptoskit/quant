@@ -1,6 +1,6 @@
 [package]
 name = "quant_service"
-description = "The Quant desktop app's native side: the signed daemon client, the owner session, and the menu-bar item."
+description = "The whelmo desktop app's native side: the signed daemon client, the owner session, and the menu-bar item."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

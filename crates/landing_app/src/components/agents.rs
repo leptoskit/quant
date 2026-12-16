@@ -95,16 +95,17 @@ pub fn Agents() -> Element {
 					View()
 						.id("permissions-intro")
 						.child(Para(
-							"A new agent sees one tool: the one that tells it how to ask you for \
-							 access. What it gets back is a grant: named scopes, a lookback \
-							 window, rate limits, redaction. Every request it makes, and every \
-							 refusal, lands in a log you can review and check.",
+							"whelmo gives every AI tool the same starting point: one tool that \
+							 explains how to ask you for access. What it gets back is an explicit \
+							 grant with named scopes, a lookback window, rate limits, and \
+							 redaction. Every request and refusal lands in a log you can read.",
 						))
 						.child(Para(
-							"A grant can also deny whole sensitivity classes. Anything denied is \
+							"A grant can deny whole sensitivity classes too. Denied data is \
 							 treated exactly like data that is out of scope. Approving a grant, \
-							 purging data and reading the full audit log need your passphrase, so \
-							 an agent with a shell on your machine cannot approve itself.",
+							 purging data, and reading the full audit log need your passphrase or \
+							 Touch ID, so an agent with a shell on your machine cannot approve \
+							 itself.",
 						)),
 				)
 				.with(

@@ -5,18 +5,18 @@ use crate::components::REPOSITORY;
 
 /// Whether the signed, notarized Apple silicon archive is published.
 ///
-/// Keep this `false` until `Quant.app` is Developer ID signed, notarized,
-/// stapled and accepted by Gatekeeper, and `Quant-macos-arm64.zip` is uploaded
-/// to the latest GitHub release. The download URL is stable, so turning this
-/// on early would put a dead link on the page.
+/// Keep this `false` until the whelmo Mac app is Developer ID signed,
+/// notarized, stapled and accepted by Gatekeeper, and `Quant-macos-arm64.zip`
+/// is uploaded to the latest GitHub release. The download URL is stable, so
+/// turning this on early would put a dead link on the page.
 pub const MACOS_RELEASE_AVAILABLE: bool = false;
 
 /// The macOS source install guide.
-pub const SOURCE_GUIDE: &str = "https://github.com/leptoskit/quant/blob/main/docs/start-here.md";
+pub const SOURCE_GUIDE: &str = "https://github.com/leptoskit/whelmo/blob/main/docs/start-here.md";
 
 /// The stable direct URL of the signed, notarized Apple silicon archive.
 pub const MACOS_DOWNLOAD: &str =
-	"https://github.com/leptoskit/quant/releases/latest/download/Quant-macos-arm64.zip";
+	"https://github.com/leptoskit/whelmo/releases/latest/download/Quant-macos-arm64.zip";
 
 /// A link in the install copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,19 +52,19 @@ pub struct InstallCopy {
 
 const FROM_SOURCE: InstallLink = InstallLink {
 	label: "Install from source",
-	accessibility_label: "Install Quant from source on Mac",
+	accessibility_label: "Install whelmo from source on Mac",
 	href: SOURCE_GUIDE,
 };
 
 const READ_SOURCE: InstallLink = InstallLink {
 	label: "Read the source",
-	accessibility_label: "Read the Quant source",
+	accessibility_label: "Read the whelmo source",
 	href: REPOSITORY,
 };
 
 const DOWNLOAD: InstallLink = InstallLink {
 	label: "Download for Mac",
-	accessibility_label: "Download Quant for Apple silicon Mac",
+	accessibility_label: "Download whelmo for Apple silicon Mac",
 	href: MACOS_DOWNLOAD,
 };
 
@@ -83,7 +83,8 @@ const SOURCE_COPY: InstallCopy = InstallCopy {
 	secondary: READ_SOURCE,
 	hero_note: "Open source, free, and honestly early. Install from source on your Mac; there is \
 	            no signed download yet.",
-	lede: "Quant installs from source on your Mac today. There is no signed download yet.",
+	lede: "whelmo installs from source on your Mac today. There is no signed download yet. The \
+	       command-line executable keeps its original name, quant, so existing scripts still work.",
 	steps_title: "Build it, then open your vault",
 	service_warning: SERVICE_WARNING,
 	setup_steps: [
@@ -102,8 +103,8 @@ const DOWNLOAD_COPY: InstallCopy = InstallCopy {
 	secondary: FROM_SOURCE,
 	hero_note: "Open source, free, and honestly early. Download for Apple silicon Macs, or \
 	            install from source.",
-	lede: "Download Quant for Apple silicon Macs (M-series). The archive is signed and notarized; \
-	       for an Intel Mac or to build it yourself, use the source guide.",
+	lede: "Download whelmo for Apple silicon Macs (M-series). The archive is signed and \
+	       notarized; for an Intel Mac or to build it yourself, use the source guide.",
 	steps_title: "Install the app, then open your vault",
 	service_warning: SERVICE_WARNING,
 	setup_steps: [

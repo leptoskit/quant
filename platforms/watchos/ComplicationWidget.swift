@@ -70,7 +70,7 @@ struct QuantComplicationView: View {
         switch family {
         case .accessoryCircular:
             VStack(spacing: 1) {
-                Text("Q").font(.caption2.bold())
+                Text("W").font(.caption2.bold())
                 if let bpm {
                     Text(bpm.formatted())
                         .font(.caption.monospacedDigit())
@@ -84,7 +84,7 @@ struct QuantComplicationView: View {
             headline
         default:
             VStack(alignment: .leading, spacing: 2) {
-                Text("Quant").font(.caption2.bold())
+                Text("whelmo").font(.caption2.bold())
                 headline.font(.caption)
             }
         }
@@ -98,8 +98,8 @@ struct QuantWatchComplication: Widget {
             QuantComplicationView(entry: entry)
                 .containerBackground(for: .widget) { Color.clear }
         }
-        .configurationDisplayName("Quant")
-        .description("Shows Quant watch recording status and latest heart rate.")
+        .configurationDisplayName("whelmo")
+        .description("Shows whelmo watch recording status and latest heart rate.")
         .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }

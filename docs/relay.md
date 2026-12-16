@@ -1,4 +1,4 @@
-# The Quant relay
+# The whelmo relay
 
 A small server that lets phones, sensor bridges, and MCP servers reach
 `quant daemon` from anywhere, while seeing only TLS bytes. It joins two

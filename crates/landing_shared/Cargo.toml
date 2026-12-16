@@ -1,7 +1,7 @@
 # Serializable contracts shared by the landing page's app and backend.
 [package]
 name = "landing_shared"
-description = "Shared contracts for the Quant landing page."
+description = "Shared contracts for the whelmo landing page."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

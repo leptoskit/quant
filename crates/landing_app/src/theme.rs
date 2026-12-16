@@ -1,5 +1,5 @@
-//! The page's palette: skribble's warm paper and chalk, with the Riemann
-//! mark's violet and coral as a second and third pen.
+//! The page's palette: skribble's warm paper and chalk, with whelmo's violet
+//! and coral accents as a second and third pen.
 //!
 //! The page's own surfaces take their colours from CSS variables in
 //! `assets/app.css`, which follow the system preference or the `data-theme`
@@ -22,9 +22,9 @@ use crate::store::Store;
 pub struct Ink {
 	/// The theme the skribble components draw with.
 	pub skribble: Theme,
-	/// The Riemann mark's violet: the page's "second pen".
+	/// whelmo's violet: the page's "second pen".
 	pub violet: Tone,
-	/// The Riemann mark's coral, for what is denied or corrected.
+	/// whelmo's coral, for what is denied or corrected.
 	pub coral: Tone,
 	/// A translucent violet, for a wash of colour inside a drawing.
 	pub wash: Tone,

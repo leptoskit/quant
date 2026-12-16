@@ -33,13 +33,13 @@ pub const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05
 
 /// What the server tells the agent about using it.
 pub const INSTRUCTIONS: &str =
-	"Quant is the owner's personal life log: what was on their screens, what they heard and said, \
-	 which apps they used, and what their body was doing (heart rate, sleep, steps, posture, \
-	 location). Use it to answer questions about what the owner did, when, and how they were \
-	 doing, and to find patterns. Work question by question: call quant_begin_question with the \
-	 owner's question and why you need vault data to answer it, pass the question id it returns \
-	 as question_id (and a short purpose) on every read, and finish with quant_answer, citing the \
-	 record ids you used. Reads without a purpose are refused and audited. Start with \
+	"whelmo is the owner's personal life log: what was on their screens, what they heard and \
+	 said, which apps they used, and what their body was doing (heart rate, sleep, steps, \
+	 posture, location). Use it to answer questions about what the owner did, when, and how they \
+	 were doing, and to find patterns. Work question by question: call quant_begin_question with \
+	 the owner's question and why you need vault data to answer it, pass the question id it \
+	 returns as question_id (and a short purpose) on every read, and finish with quant_answer, \
+	 citing the record ids you used. Reads without a purpose are refused and audited. Start with \
 	 quant_overview to see what exists for a period, then narrow with quant_time_spent, \
 	 quant_series, quant_search, or quant_timeline. Times accept RFC 3339, YYYY-MM-DD, today, \
 	 yesterday, or offsets like -2h and -7d. Companion messages are a separate pull inbox: when \

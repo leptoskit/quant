@@ -1,6 +1,6 @@
 [package]
 name = "quant_web_server"
-description = "The local Quant product web gateway."
+description = "The local whelmo product web gateway."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

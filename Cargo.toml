@@ -17,7 +17,7 @@ default-members = ["crates/quant_access", "crates/quant_api", "crates/quant_capt
 version = "0.1.0"
 edition = "2024"
 license = "Unlicense"
-repository = "https://github.com/leptoskit/quant"
+repository = "https://github.com/leptoskit/whelmo"
 rust-version = "1.95.0"
 publish = false
 

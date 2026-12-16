@@ -1,6 +1,6 @@
 [package]
 name = "quant_import"
-description = "Imports existing history from Screenpipe and ActivityWatch into a Quant vault, once or continuously."
+description = "Imports existing history from Screenpipe and ActivityWatch into a whelmo vault, once or continuously."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

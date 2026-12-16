@@ -1,4 +1,4 @@
-# Quant iOS store CI: unsigned dry run and signed IPA verification
+# whelmo iOS store CI: unsigned dry run and signed IPA verification
 
 `.github/workflows/ios-store.yml` has two focused outcomes. Publishing a stable
 GitHub release (`release: types: [published]`) automatically runs the signed
@@ -6,7 +6,10 @@ verification job inside the protected `ios-store` environment. A manual
 `workflow_dispatch` run on `refs/heads/main` is credential-free and unsigned
 only. There is no upload or submission step; App Store Connect upload, review
 submission and release are a separate layer and this workflow uses no App Store
-Connect credentials.
+Connect credentials. The existing Apple shared iOS/macOS record is
+`6848247378`; it accepted the app name `whelmo` exactly, and both drafts are
+manual release. Verify the record's current review or availability status in
+App Store Connect before submission.
 
 The product release gates and listing draft remain in
 [`apple-app-store.md`](apple-app-store.md) and

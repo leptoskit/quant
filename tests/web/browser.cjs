@@ -147,7 +147,7 @@ async function run() {
     await notice(page, 'The vault passphrase was refused.');
     const throttled = await signIn(page);
     assert.equal(throttled.status(), 429);
-    await notice(page, 'Quant is limiting attempts.');
+    await notice(page, 'whelmo is limiting attempts.');
 
     // Retry within a bounded window while the daemon's real unlock backoff expires.
     const deadline = Date.now() + 8000;

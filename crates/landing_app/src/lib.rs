@@ -1,4 +1,4 @@
-//! The Quant landing page: the screens the SSR server and the browser share.
+//! The whelmo landing page: the screens the SSR server and the browser share.
 //!
 //! Routes live in `routes/` (the file router writes `routes.rs`), the drawn
 //! interface in `components/`, and the page's state in one Leptoskit store.
@@ -71,11 +71,11 @@ pub fn shell() -> leptoskit::web::HtmlNode {
 	use leptoskit::web::html;
 
 	if let Some(meta) = leptoskit::web::MetaContext::current() {
-		meta.set_title("Quant: quantify your life, and decide who reads it");
+		meta.set_title("whelmo — Make sense of your life.");
 		meta.set_meta(
 			"description",
-			"Quant quietly records the shape of your days into an encrypted vault only you can \
-			 open. Your AI agents ask; you decide what they see.",
+			"whelmo turns overwhelming streams of daily data into a private, searchable history \
+			 on your own devices. You choose, grant by grant, what your AI can read.",
 		);
 		meta.set_meta("color-scheme", "light dark");
 		meta.add_head_node(
@@ -124,6 +124,7 @@ mod tests {
 	use crate::components::Hero;
 	use crate::components::MACOS_DOWNLOAD;
 	use crate::components::MACOS_RELEASE_AVAILABLE;
+	use crate::components::REPOSITORY;
 	use crate::components::SOURCE_GUIDE;
 	use crate::components::install_copy;
 
@@ -138,7 +139,7 @@ mod tests {
 		));
 		assert!(!is_page("/not-a-real-page"));
 		let privacy = render_page(routes::Route::Privacy);
-		assert!(privacy.contains("What Quant records"));
+		assert!(privacy.contains("What whelmo records"));
 		assert!(privacy.contains("Where it lives"));
 		assert!(!privacy.contains("id=\"hero-title\""));
 	}
@@ -151,9 +152,42 @@ mod tests {
 		let support = render_page(routes::Route::Support);
 		assert!(support.contains("Where to ask"));
 		assert!(support.contains("id=\"support-title\""));
-		assert!(support.contains("https://github.com/leptoskit/quant/issues"));
+		assert!(support.contains("whelmo vault"));
+		assert!(support.contains("https://github.com/leptoskit/whelmo/issues"));
+		assert!(!support.contains("github.com/leptoskit/quant"));
+		assert!(support.contains("quant:// link with quant link"));
 		assert!(support.contains("href=\"/privacy\""));
 		assert!(!support.contains("id=\"hero-title\""));
+	}
+
+	#[test]
+	fn brand_links_point_to_whelmo_and_keep_archive_name() {
+		for url in [SOURCE_GUIDE, MACOS_DOWNLOAD] {
+			assert!(
+				url.starts_with("https://github.com/leptoskit/whelmo/"),
+				"{url} points to the whelmo repository"
+			);
+		}
+		assert_eq!(REPOSITORY, "https://github.com/leptoskit/whelmo");
+		assert!(MACOS_DOWNLOAD.ends_with("/Quant-macos-arm64.zip"));
+		assert!(
+			render_page(routes::Route::Privacy)
+				.contains("https://github.com/leptoskit/whelmo/blob/main/docs/architecture.md")
+		);
+	}
+
+	#[test]
+	fn home_explains_the_whelmo_promise() {
+		let home = render_page(routes::Route::Home);
+		assert!(home.contains("whelmo turns those streams"));
+		assert!(home.contains("Make sense of "));
+		assert!(home.contains("your life."));
+		assert!(home.contains("private, searchable history on your own devices"));
+		assert!(home.contains("explicit grant you approve"));
+		assert!(home.contains("https://github.com/leptoskit/whelmo"));
+		assert!(!home.contains("https://github.com/leptoskit/quant"));
+		assert!(home.contains("keeps its original name, quant"));
+		assert!(!home.contains(MACOS_DOWNLOAD));
 	}
 
 	#[test]
@@ -211,6 +245,7 @@ mod tests {
 		assert!(closing.contains("Apple silicon Macs (M-series)"));
 		assert!(closing.contains(&source_href));
 		assert!(closing.contains("Install from source"));
+		assert!(closing.contains("Download whelmo for Apple silicon Macs"));
 		assert!(closing.contains("Quant-macos-arm64.zip"));
 		assert!(closing.contains("/Applications/Quant.app/Contents/MacOS/quant init"));
 		assert!(

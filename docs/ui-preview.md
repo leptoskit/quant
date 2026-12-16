@@ -1,7 +1,7 @@
 # Reviewing the interface
 
 The real macOS UI can be built with disconnected, illustrative data. This is
-for design review and screenshots. Quant Preview opens a window with a visible
+for design review and screenshots. whelmo Preview opens a window with a visible
 synthetic-data label. Its actions change in-memory state, including locking
 and unlocking the preview. The app bundle identifier is
 `dev.leptoskit.quant.preview`, and the host runs without a vault service or

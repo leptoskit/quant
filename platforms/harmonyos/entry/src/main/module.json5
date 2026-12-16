@@ -2,7 +2,7 @@
   "module": {
     "name": "entry",
     "type": "entry",
-    "description": "Quant collector for Huawei HarmonyOS phones, tablets, and Huawei Watch wearables.",
+    "description": "whelmo collector for Huawei HarmonyOS phones, tablets, and Huawei Watch wearables.",
     "mainElement": "EntryAbility",
     "deviceTypes": [
       "phone",

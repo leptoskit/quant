@@ -102,7 +102,7 @@ impl Web {
 			.unwrap()
 			.unwrap();
 		let address: SocketAddr = line
-			.strip_prefix("Quant owner web listening on http://")
+			.strip_prefix("whelmo owner web listening on http://")
 			.unwrap()
 			.parse()
 			.unwrap();

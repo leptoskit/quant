@@ -108,7 +108,7 @@ pub fn finish(panel: RwSignal<HistoryPanel>, reply: Reply) {
 			next.problem = Some(
 				reply
 					.error
-					.unwrap_or_else(|| "Quant didn't return your history. Try again.".to_owned()),
+					.unwrap_or_else(|| "whelmo didn't return your history. Try again.".to_owned()),
 			);
 		}
 	}
@@ -132,7 +132,7 @@ pub fn tab(state: &State) -> Element {
 				return locked(
 					&state,
 					"History",
-					"Your history is private, even from this window. Unlock to see what Quant \
+					"Your history is private, even from this window. Unlock to see what whelmo \
 					 captured and delete any of it.",
 				);
 			}
@@ -152,8 +152,8 @@ fn unlocked_view(state: &State) -> Element {
 		.class("gap-5 max-md:gap-3")
 		.child(kit::page(
 			"History",
-			"Everything Quant captured, kept only on this computer. Find any moment, or delete it \
-			 for good.",
+			"Everything whelmo captured, kept only on this computer. Find any moment, or delete \
+			 it for good.",
 			None,
 		))
 		.child(search(state))

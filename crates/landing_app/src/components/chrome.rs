@@ -17,7 +17,7 @@ use crate::store::Store;
 use crate::theme;
 
 /// The repository: the source, the issues, and the releases.
-pub const REPOSITORY: &str = "https://github.com/leptoskit/quant";
+pub const REPOSITORY: &str = "https://github.com/leptoskit/whelmo";
 
 /// The bar at the top of every page: the lockup, the section links, the
 /// palette toggle, and GitHub. Under 880px the links fold into a menu.
@@ -47,9 +47,9 @@ pub fn Nav(navigation: &Navigation) -> Element {
 						.id("nav-tools")
 						.child(theme_button(store.clone()))
 						.child(
-							Pressable("Quant on GitHub")
+							Pressable("whelmo on GitHub")
 								.id("nav-github")
-								.accessibility_label("Quant on GitHub")
+								.accessibility_label("whelmo on GitHub")
 								.href(REPOSITORY)
 								.child(
 									WiredHighlight::builder()
@@ -146,7 +146,7 @@ fn menu_button(store: &Store, open: bool) -> Element {
 /// The lockup, as a link back to the landing page.
 fn home_link(navigation: &Navigation, id: &str) -> Element {
 	navigation
-		.link(Route::Home, "Quant home")
+		.link(Route::Home, "whelmo home")
 		.id(id)
 		.child(Lockup(34.0, 2, format!("{id}-lockup")))
 }
@@ -192,8 +192,11 @@ pub fn Footer(navigation: &Navigation) -> Element {
 					.id("footer-brand")
 					.child(home_link(navigation, "footer-home"))
 					.child(
-						Text("Quantify your life, and decide exactly which AI may read it.")
-							.id("footer-tagline"),
+						Text(
+							"Make sense of your life. Your history stays on your own devices, and \
+							 AI sees only what you grant.",
+						)
+						.id("footer-tagline"),
 					),
 			)
 			.child(
@@ -208,9 +211,9 @@ pub fn Footer(navigation: &Navigation) -> Element {
 			)
 			.child(
 				Text(
-					"Released under the Unlicense: public domain, no strings. Early days: the \
-					 vault, access control, daemon, CLI, MCP server and macOS capture are tested \
-					 end to end.",
+					"whelmo is released under the Unlicense: public domain, no strings. Early \
+					 days: the vault, access control, daemon, CLI, MCP server and Mac capture are \
+					 tested end to end.",
 				)
 				.id("footer-licence"),
 			),

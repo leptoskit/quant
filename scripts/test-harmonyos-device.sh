@@ -126,13 +126,13 @@ reject 'unknown target never builds' 'Use harmonyos or harmonyos-watch.' \
 reject 'install requires an explicit path' 'Usage:' "$runner" install
 reject 'missing package' 'HAP does not exist' "$runner" install missing.hap
 reject 'invalid archive' 'Expected one readable module.json' "$runner" install invalid.hap
-reject 'phone package on watch target' 'HAP is not the Quant entry module for harmonyos-watch' "$runner" install "$phone"
+reject 'phone package on watch target' 'HAP is not the whelmo entry module for harmonyos-watch' "$runner" install "$phone"
 [ ! -e verifier.args ]
-reject 'watch package on phone target' 'HAP is not the Quant entry module for harmonyos (deviceTypes' \
+reject 'watch package on phone target' 'HAP is not the whelmo entry module for harmonyos (deviceTypes' \
 	env QUANT_HARMONYOS_TARGET=harmonyos "$runner" install "$watch"
-reject 'mixed device types' 'HAP is not the Quant entry module' "$runner" install "$mixed"
-reject 'other bundle' 'HAP is not the Quant entry module' "$runner" install "$wrong_bundle"
-reject 'malformed module JSON' 'HAP is not the Quant entry module' "$runner" install "$malformed"
+reject 'mixed device types' 'HAP is not the whelmo entry module' "$runner" install "$mixed"
+reject 'other bundle' 'HAP is not the whelmo entry module' "$runner" install "$wrong_bundle"
+reject 'malformed module JSON' 'HAP is not the whelmo entry module' "$runner" install "$malformed"
 reject 'missing verifier' 'Set HAP_SIGN_TOOL_JAR' env HAP_SIGN_TOOL_JAR=missing.jar "$runner" install "$watch"
 reject 'signed-looking file rejected by verifier' 'HAP signature verification failed' \
 	env MOCK_VERIFIED_HAP="$watch" "$runner" install "$unsigned"
@@ -140,7 +140,7 @@ reject 'verifier exits zero without exports' 'HAP signature verification failed'
 	env MOCK_VERIFY=no-exports "$runner" install "$watch"
 
 cp "$watch" "$MOCK_OUTPUT"
-reject 'fresh wrong-target output' 'HAP is not the Quant entry module' env MOCK_BUILD_HAP="$phone" "$runner" run
+reject 'fresh wrong-target output' 'HAP is not the whelmo entry module' env MOCK_BUILD_HAP="$phone" "$runner" run
 cmp "$watch" "$MOCK_OUTPUT"
 touch -t 209901010000 "$MOCK_OUTPUT"
 reject 'unchanged signed output with future mtime' 'Build produced no fresh signed HAP' \

@@ -25,7 +25,7 @@ const UPLOAD: &str = "https://www.googleapis.com/upload/drive/v3/files";
 const FAILED: &str = "Drive request failed. Check connectivity, quota and access, then retry.";
 const AUTH: &str = "Could not authorize Drive. Disconnect and try again.";
 const SETUP: &str =
-	"Set QUANT_DRIVE_CLIENT to a Google Desktop client JSON file and restart Quant.";
+	"Set QUANT_DRIVE_CLIENT to a Google Desktop client JSON file and restart whelmo.";
 const CHUNK: usize = 4 * 1024 * 1024;
 
 pub(super) fn nonce() -> Result<String> {
@@ -106,7 +106,7 @@ async fn exchange_request(
 		.await
 		.map_err(|_| AUTH)?;
 	let code = callback(std::str::from_utf8(&request).map_err(|_| AUTH)?, &state)?;
-	let confirmation = b"HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nReturn to Quant to check connection status.";
+	let confirmation = b"HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nReturn to whelmo to check connection status.";
 	let _ = input
 		.into_inner()
 		.into_inner()

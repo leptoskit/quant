@@ -224,7 +224,7 @@ install() {
 
 open_app() {
 	control open --app "$BUNDLE"
-	say "Opened Quant on $UDID."
+	say "Opened whelmo on $UDID."
 }
 
 recent() {
@@ -233,7 +233,7 @@ recent() {
 	# The controller reads the whole system log, so ask for more than is
 	# wanted and keep the app's own lines. The executable is called App.
 	control logs --tail 20000
-	grep -E '[[:space:]]App\[' "$(artifact)" | tail -n "$lines" || say "Quant has logged nothing recently."
+	grep -E '[[:space:]]App\[' "$(artifact)" | tail -n "$lines" || say "whelmo has logged nothing recently."
 }
 
 logs() {
@@ -298,7 +298,7 @@ status() {
 	choose_device
 	if simulator; then
 		if ! xcrun simctl get_app_container "$UDID" "$BUNDLE" >/dev/null 2>&1; then
-			say "Quant is not installed on $UDID."
+			say "whelmo is not installed on $UDID."
 			return
 		fi
 		say "Installed: $BUNDLE on $UDID"
@@ -328,7 +328,7 @@ uninstall() {
 	else
 		xcrun devicectl device uninstall app --device "$UDID" "$BUNDLE"
 	fi
-	say "Removed Quant and what it stored from $UDID."
+	say "Removed whelmo and what it stored from $UDID."
 }
 
 doctor() {
@@ -389,7 +389,7 @@ case "$command" in
 	open) open_app ;;
 	stop)
 		control stop-app --identifier "$BUNDLE"
-		say "Stopped Quant on $UDID."
+		say "Stopped whelmo on $UDID."
 		;;
 	logs) logs ;;
 	recent) recent "$@" ;;

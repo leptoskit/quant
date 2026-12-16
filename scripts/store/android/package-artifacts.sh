@@ -38,7 +38,7 @@ for name in $(compgen -e | grep -E '^(LEPTOSKIT_(ANDROID|SOLANA)_|OP_SERVICE_ACC
 done
 
 if ! app_version=$(android_store_app_version "$root"); then
-	android_store_die "leptoskit.toml does not describe the stable Quant Android package"
+	android_store_die "leptoskit.toml does not describe the stable whelmo Android package"
 fi
 version_code=$(android_store_version_code "${PHONE_VERSION_CODE:-}")
 if [[ $target == play ]]; then

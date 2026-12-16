@@ -1,6 +1,6 @@
 # Store submission packet (drafts only)
 
-This directory holds reviewable listing drafts for the Quant phone collector:
+This directory holds reviewable listing drafts for the whelmo phone collector:
 
 - [Android / Solana dApp Store](solana-dapp-store.md)
 - [Google Play](google-play.md)
@@ -9,7 +9,9 @@ This directory holds reviewable listing drafts for the Quant phone collector:
 These are drafts, not submissions. Nothing in this change signs, uploads,
 publishes, or creates credentials. The phone apps are development builds at
 the base revision, and the release gates in
-[`docs/deployment-plan.md`](../../docs/deployment-plan.md) remain open.
+[`docs/deployment-plan.md`](../../docs/deployment-plan.md) remain open. The
+listing names and copy use whelmo; the baseline revision, historical evidence
+and open gates below are preserved from the earlier Quant-named draft.
 
 ## Baseline
 
@@ -25,13 +27,13 @@ them beyond the cited evidence.
 
 | Fact | Android | iOS | Evidence |
 | --- | --- | --- | --- |
-| The phone app is a companion collector for a Quant vault on the owner's own computer. By default it pairs with write scopes and is write-only; it is not standalone and does not create a Quant account or cloud vault. | Yes | Yes | `docs/phone.md:3-6`, `docs/phone.md:25-38`, `docs/phone.md:254-261`, `docs/architecture.md:31,61` |
+| The phone app is a companion collector for a whelmo vault on the owner's own computer. By default it pairs with write scopes and is write-only; it is not standalone and does not create a whelmo account or cloud vault. | Yes | Yes | `docs/phone.md:3-6`, `docs/phone.md:25-38`, `docs/phone.md:254-261`, `docs/architecture.md:31,61` |
 | Default pairing asks only for write scopes: `location:write`, `apps:write`, `device:write`, `health:write`, `motion:write`, `sensor:write`. Write scopes do not grant read access. | Yes | Yes | `crates/quant_model/src/phone.rs:49-61`, `docs/architecture.md:45,57`, `docs/phone.md:302-307` |
-| Required pairing prerequisites: a reachable Quant daemon (a local listener or a configured relay), a `quant://link` from `quant link` or desktop **Connect a phone**, review then **Connect** on the phone, and owner approval of the matching code on the computer. Opening a link alone does not pair a phone. | Yes | Yes | `docs/phone.md:254-325`, `platforms/android/app/src/main/java/QuantLinkPlugin.kt:14-26`, `platforms/ios/App.swift:219-225`, `platforms/ios/AppUITests.swift:18-125` |
+| Required pairing prerequisites: a reachable whelmo daemon (a local listener or a configured relay), a `quant://link` from `quant link` or desktop **Connect a phone**, review then **Connect** on the phone, and owner approval of the matching code on the computer. Opening a link alone does not pair a phone. | Yes | Yes | `docs/phone.md:254-325`, `platforms/android/app/src/main/java/QuantLinkPlugin.kt:14-26`, `platforms/ios/App.swift:219-225`, `platforms/ios/AppUITests.swift:18-125` |
 | Inbound links use the `quant` scheme and `link` host. The app does not scan QR codes and requests no camera permission; paste remains available. | Yes | Yes | `platforms/android/app/src/main/AndroidManifest.xml:25-36`, `platforms/android/app/src/main/java/QuantLinkPlugin.kt:14-38`, `platforms/ios/Info.plist:16-24`, `docs/phone.md:501-504` |
 | The link carries the vault's certificate fingerprint. The phone accepts only addresses supplied by a pairing link and pins TLS to that fingerprint, directly or through a relay. | Yes | Yes | `docs/phone.md:323-325`, `docs/architecture.md:27,29` |
 | Location fixes (`location.fix`) require location permission; Android has foreground/background location flows, and iOS has When In Use and Always flows. | Yes | Yes | `docs/phone.md:42-50`, `docs/phone.md:368-386`, `platforms/ios/Info.plist:32-36` |
-| Android records app usage (`apps.focus`) and screen/lock events (`device.state`) when Usage Access is granted. iOS has no `apps.focus`; it records only lock/unlock events in `device.state` while Quant runs. | Yes | Limited | `docs/phone.md:45,52-55`, `docs/phone.md:370-386`, `docs/architecture.md:156-200` |
+| Android records app usage (`apps.focus`) and screen/lock events (`device.state`) when Usage Access is granted. iOS has no `apps.focus`; it records only lock/unlock events in `device.state` while whelmo runs. | Yes | Limited | `docs/phone.md:45,52-55`, `docs/phone.md:370-386`, `docs/architecture.md:156-200` |
 | Battery and thermal/power readings (`device.battery`, `device.power`); iOS thermal state has four levels and no raw value. | Yes | Yes, reduced thermal detail | `docs/phone.md:46,52-55`, `docs/phone.md:391-405` |
 | Health-store records (`health.*`: heart rate, resting heart rate, HRV, SpO2, steps, sleep, workouts, skin/wrist temperature, calories, distance, floors as exposed by the platform) require Health Connect / HealthKit permission. | Yes | Yes | `docs/phone.md:47`, `platforms/android/app/src/main/AndroidManifest.xml:11-13`, `platforms/ios/Info.plist:37-38`, `docs/phone.md:521-523` |
 | Steps/motion and paired Bluetooth health sensors (`health.heart_rate`, `health.hrv`, `health.spo2`, `health.skin_temperature`, `sensor.ble.*`) require the relevant activity/motion or Bluetooth permission. | Yes | Yes | `docs/phone.md:48-50`, `platforms/ios/Info.plist:39-42`, `docs/architecture.md:61` |
@@ -65,6 +67,10 @@ measured on physical devices.
 - Android and iOS are explicitly unreleased in the release order table and
   require the section 10 gates. Evidence:
   `docs/deployment-plan.md:20-22,589-647`.
+- The existing Apple shared iOS/macOS record is `6848247378`; it accepted the
+  app name `whelmo` exactly, and both drafts are manual release. Verify App
+  Store Connect before submission; this packet does not assert the record's
+  current review or availability status.
 
 Do not claim: standalone operation, cloud sync, an account, call or ambient
 audio recording on the phone, camera-based QR scanning in the app, guaranteed
@@ -80,7 +86,7 @@ patch. Evidence is the repository record at the base.
 | Prerequisite | Current state / owner action | Evidence |
 | --- | --- | --- |
 | Exact candidate revision and artifact evidence | Record the candidate SHA, pinned SDK, tool versions, and rerun the mobile checks on that exact SHA. The pilot revision above is earlier than this base. | `docs/deployment-plan.md:43,589-647,861-875` |
-| Public privacy policy and support URLs | `/privacy` and the new draft `/support` route exist in the landing app, but the checked-in Fly app name/domain is a template and no deployed origin is recorded here. Supply real HTTPS URLs in each console; do not invent a domain. | `deploy/landing/fly.toml:1-7`, `docs/deployment-plan.md:45-46`, `crates/landing_app/src/routes/privacy.rs`, `crates/landing_app/src/routes/support.rs` |
+| Public privacy policy and support URLs | The custom domain `whelmo.com` is purchased. Proposed store links are `https://whelmo.com/privacy` and `https://whelmo.com/support`; they are drafts only and not claimed live. Deploy the landing site, verify both HTTPS URLs and their content, and record the verified links in each console before submission. | `docs/deployment-plan.md` section 12, `crates/landing_app/src/routes/privacy.rs`, `crates/landing_app/src/routes/support.rs` |
 | Reviewer access to a useful state | The app needs a reachable vault and owner approval. Prepare store review notes and a safe reviewer path (for example, a disposable synthetic vault or reproducible local test setup) without committing pairing links, passphrases, keys, or owner data. | `docs/phone.md:254-325`, `docs/deployment-plan.md:876-891` |
 | Store console metadata and declarations | Complete current Data Safety / App Privacy / content rating / age rating / category / ads / health and location declarations in the consoles. Recheck current store policy online before submission; this offline patch did not fetch policy pages. | `docs/deployment-plan.md:643-647`, `docs/phone.md:538-541` |
 | Credentials and signing | Upload keys, Play App Signing, Apple certificates/profiles and store credentials stay in the operator's secret store; none are in the repository or this packet. | `platforms/android/app/build.gradle.kts:55-69`, `docs/deployment-plan.md:79-83,669-678` |
@@ -100,13 +106,13 @@ the check before uploading after any copy edit.
 | Store | Field | Count | Limit/Cap |
 | --- | --- | ---: | ---: |
 | Google Play | App name | 30 | 30 |
-| Google Play | Short description | 59 | 80 |
-| Google Play | Full description | 3919 | 4000 |
-| Apple App Store | App name | 21 | 30 |
-| Apple App Store | Subtitle | 30 | 30 |
-| Apple App Store | Promotional text | 154 | 170 |
-| Apple App Store | Description | 3923 | 4000 |
-| Apple App Store | Keywords | 70 | 100 |
-| Solana dApp Store | App name | 21 | 30 (draft cap) |
-| Solana dApp Store | Short description | 49 | 80 (draft cap) |
-| Solana dApp Store | Full description | 3950 | 4000 (draft cap) |
+| Google Play | Short description | 60 | 80 |
+| Google Play | Full description | 3975 | 4000 |
+| Apple App Store | App name | 6 | 30 |
+| Apple App Store | Subtitle | 25 | 30 |
+| Apple App Store | Promotional text | 161 | 170 |
+| Apple App Store | Description | 3983 | 4000 |
+| Apple App Store | Keywords | 77 | 100 |
+| Solana dApp Store | App name | 22 | 30 (draft cap) |
+| Solana dApp Store | Short description | 60 | 80 (draft cap) |
+| Solana dApp Store | Full description | 3994 | 4000 (draft cap) |

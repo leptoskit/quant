@@ -23,7 +23,7 @@ fn rise(delay: u64) -> Motion {
 		.delay(Duration::from_millis(delay))
 }
 
-/// The hero: what Quant is, in one breath, with the day page beside it.
+/// The hero: what whelmo is, in one breath, with the day page beside it.
 #[component]
 pub fn Hero(release_available: bool) -> Element {
 	let ink = theme::ink();
@@ -32,7 +32,7 @@ pub fn Hero(release_available: bool) -> Element {
 	View()
 		.id("hero")
 		.role(Role::Region)
-		.aria_label("Quant")
+		.aria_label("whelmo")
 		.child(
 			View()
 				.id("hero-head")
@@ -46,14 +46,14 @@ pub fn Hero(release_available: bool) -> Element {
 						.aria_level(1)
 						.id("hero-title")
 						.motion(rise(60))
-						.child(Text("Your life, kept in ").id("hero-line-1"))
+						.child(Text("Make sense of ").id("hero-line-1"))
 						.child(
 							WiredHighlight::builder()
 								.kind(HighlightKind::Marker)
 								.seed(9)
 								.theme(ink.skribble)
 								.children(
-									Fragment::new().with(Text("your own hands.").id("hero-line-2")),
+									Fragment::new().with(Text("your life.").id("hero-line-2")),
 								)
 								.build(),
 						),
@@ -68,8 +68,10 @@ pub fn Hero(release_available: bool) -> Element {
 						.role(Role::Paragraph)
 						.motion(rise(140))
 						.child(Text(
-							"Quant quietly records the shape of your days into an encrypted vault \
-							 only you can open. Your AI agents ask; you decide what they see.",
+							"The day arrives as a stream of tabs, messages, calls, readings and \
+							 half-remembered details. whelmo turns those streams into a private, \
+							 searchable history on your own devices, with every AI tool held to \
+							 an explicit grant you approve.",
 						)),
 				)
 				.child(
@@ -97,9 +99,9 @@ pub fn Hero(release_available: bool) -> Element {
 						.id("hero-trust")
 						.role(Role::List)
 						.aria_label("Built around your privacy")
-						.child(Text("Local-first").role(Role::ListItem))
-						.child(Text("Encrypted vault").role(Role::ListItem))
-						.child(Text("Open source").role(Role::ListItem)),
+						.child(Text("On your own devices").role(Role::ListItem))
+						.child(Text("Searchable history").role(Role::ListItem))
+						.child(Text("Explicit AI grants").role(Role::ListItem)),
 				)
 				.child(Text(copy.hero_note).id("hero-note").motion(rise(300))),
 		)
@@ -151,7 +153,7 @@ fn DayPage() -> Element {
 			View()
 				.id("daypage-head")
 				.child(Text("Tuesday").id("daypage-day"))
-				.child(Text("the quantified day").id("daypage-sub")),
+				.child(Text("a day you can search").id("daypage-sub")),
 		)
 		.child(
 			View()

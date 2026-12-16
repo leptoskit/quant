@@ -44,14 +44,14 @@ struct QuantWatchRootView: View {
             Group {
                 switch guest.phase {
                 case .loading:
-                    ProgressView("Opening Quant")
+                    ProgressView("Opening whelmo")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 case let .ready(controls):
                     QuantWatchScreen(controls: controls, press: guest.press)
                 case let .failed(diagnostic):
                     ScrollView {
                         ContentUnavailableView(
-                            "Quant unavailable",
+                            "whelmo unavailable",
                             systemImage: "exclamationmark.circle",
                             description: Text(verbatim: diagnostic)
                         )

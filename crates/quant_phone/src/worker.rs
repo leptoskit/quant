@@ -316,7 +316,7 @@ pub fn spawn(
 				Err(error) => {
 					shared.publish(
 						Snapshot {
-							headline: format!("Quant could not start: {error}"),
+							headline: format!("whelmo could not start: {error}"),
 							..Snapshot::default()
 						},
 						Vec::new(),

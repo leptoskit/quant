@@ -128,7 +128,7 @@ fn view(state: &State, part: &NowPart) -> Element {
 			.class("gap-4")
 			.child(kit::page(
 				"Now",
-				"Quant records once this window can reach it.",
+				"whelmo records once this window can reach it.",
 				None,
 			))
 			.child(super::link_card(&part.link, part.daemon.as_deref()));
@@ -172,7 +172,7 @@ pub(super) fn save_availability(
 	paused: bool,
 ) -> Result<(), String> {
 	if *link != Link::Ready {
-		return Err("Quant isn't connected right now.".to_owned());
+		return Err("whelmo isn't connected right now.".to_owned());
 	}
 	rewind(sources, paused)
 }
@@ -803,7 +803,7 @@ fn sources(state: &State, sources: &[SourceRow], paused: bool) -> Element {
 	});
 	View()
 		.class("gap-2")
-		.child(kit::section(None, "WHAT QUANT RECORDS", summary))
+		.child(kit::section(None, "What whelmo records", summary))
 		.children(rows)
 		.children(
 			sources
@@ -959,7 +959,7 @@ mod tests {
 		};
 		assert_eq!(
 			reason(&unreachable, &live, false),
-			"Quant isn't connected right now."
+			"whelmo isn't connected right now."
 		);
 		assert_eq!(
 			reason(&Link::Ready, &live, true),
@@ -1122,7 +1122,7 @@ mod tests {
 		let (mut tester, state, sent) = harness(ready(), 860.0, 900.0);
 		for id in ["pause-15", "pause-60", "pause-off"] {
 			tester.tap(&Finder::test_id(id)).unwrap();
-			tester.get_by_text("Quant is locked").unwrap();
+			tester.get_by_text("whelmo is locked").unwrap();
 			assert!(state.unlocking.get(), "{id} opens the unlock prompt");
 			assert!(sent.lock().unwrap().is_empty(), "{id} sends nothing");
 			// Cancelling the prompt must not leave a command waiting for a
@@ -1130,7 +1130,7 @@ mod tests {
 			tester.tap(&Finder::test_id("unlock-cancel")).unwrap();
 			assert!(!state.unlocking.get(), "{id} prompt cancels");
 			assert!(
-				tester.query_by_text("Quant is locked").unwrap().is_none(),
+				tester.query_by_text("whelmo is locked").unwrap().is_none(),
 				"{id} prompt closes"
 			);
 			assert!(
@@ -1143,7 +1143,7 @@ mod tests {
 		paused.paused = true;
 		let (mut tester, state, sent) = harness(paused, 860.0, 900.0);
 		tester.tap(&Finder::test_id("resume")).unwrap();
-		tester.get_by_text("Quant is locked").unwrap();
+		tester.get_by_text("whelmo is locked").unwrap();
 		assert!(state.unlocking.get(), "resume opens the unlock prompt");
 		assert!(sent.lock().unwrap().is_empty(), "resume sends nothing");
 		tester.tap(&Finder::test_id("unlock-cancel")).unwrap();

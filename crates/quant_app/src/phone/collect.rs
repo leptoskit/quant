@@ -977,7 +977,7 @@ async fn sync_once(state: &State) {
 			Err(_) if IOS => {}
 			Err(error) => {
 				problem = Some(format!(
-					"Quant can't keep collecting in the background on this device: {error}"
+					"whelmo can't keep collecting in the background on this device: {error}"
 				));
 			}
 		}
@@ -1030,8 +1030,8 @@ async fn sync_once(state: &State) {
 	}
 	if IOS && problem.is_none() && !RUN.with(|run| run.location_background.get()) {
 		problem = Some(
-			"Allow location all the time to keep collecting while Quant is in the background. \
-			 Until then this iPhone collects only while Quant is open."
+			"Allow location all the time to keep collecting while whelmo is in the background. \
+			 Until then this iPhone collects only while whelmo is open."
 				.to_owned(),
 		);
 	}
@@ -1101,7 +1101,7 @@ async fn start_background(types: background::ForegroundServiceTypes) -> Result<(
 		"Health, location, app usage and battery readings go to your vault."
 	};
 	let options = background::Options::new(
-		"Quant is collecting",
+		"whelmo is collecting",
 		body,
 		types,
 		u32::try_from(TICK_SECONDS).unwrap_or(background::DEFAULT_WAKE_INTERVAL),

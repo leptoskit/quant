@@ -401,7 +401,7 @@ impl Tool {
 			Tool::AccessStatus => {
 				(
 					"Access status",
-					"Whether this agent is approved to read the owner's Quant vault, what its \
+					"Whether this agent is approved to read the owner's whelmo vault, what its \
 					 grant allows (scopes, lookback, rate limits), and how to get approved if it \
 					 is not.",
 					json!({ "type": "object", "properties": {}, "additionalProperties": false }),
@@ -1121,7 +1121,7 @@ fn access_status(client: &Client, me: Option<&Me>) -> Value {
 		None => {
 			json!({
 				"approved": false,
-				"message": "This agent's key is not paired with the owner's Quant vault (or the daemon is not running). The owner can pair it by running `quant mcp --profile <name>` once in a terminal, then approving the code it shows with `quant approve <code>`.",
+				"message": "This agent's key is not paired with the owner's whelmo vault (or the daemon is not running). The owner can pair it by running `quant mcp --profile <name>` once in a terminal, then approving the code it shows with `quant approve <code>`.",
 			})
 		}
 		Some(me) => {

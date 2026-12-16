@@ -366,7 +366,7 @@ jobs:
             --file scripts/store/ios/monosecret.toml \
             --profile ci \
             --scope build \
-            --reason "Quant iOS signed IPA build verification for ${CANDIDATE_COMMIT}" \
+            --reason "whelmo iOS signed IPA build verification for ${CANDIDATE_COMMIT}" \
             -- bash scripts/store/ios/build.sh \
               --mode signed \
               --repo "$GITHUB_WORKSPACE" \

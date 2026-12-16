@@ -256,7 +256,7 @@ mod macos {
 			let menu = Rc::new(menu(&items)?);
 			let icon = RgbaIcon::new(ICON.to_vec(), icon::WIDTH, icon::HEIGHT)
 				.map_err(|e| e.to_string())?;
-			let tooltip = "Quant".to_owned();
+			let tooltip = "whelmo".to_owned();
 			let options = Options {
 				tooltip: Some(tooltip.clone()),
 				title: None,
@@ -338,7 +338,7 @@ mod macos {
 	}
 
 	fn tooltip(headline: &str) -> String {
-		let mut tooltip = format!("Quant · {headline}");
+		let mut tooltip = format!("whelmo · {headline}");
 		while tooltip.encode_utf16().count() > 127 {
 			tooltip.pop();
 		}
@@ -349,7 +349,7 @@ mod macos {
 	pub(crate) fn items(snapshot: &Snapshot) -> Vec<Item> {
 		let ready = snapshot.link == Link::Ready;
 		let headline = if snapshot.headline.is_empty() {
-			"Connecting to Quant…"
+			"Connecting to whelmo…"
 		} else {
 			&snapshot.headline
 		};
@@ -392,10 +392,10 @@ mod macos {
 			}
 		}
 		items.push(Separator());
-		items.push(Command("open").label("Open Quant…").into());
+		items.push(Command("open").label("Open whelmo…").into());
 		items.push(
 			Command("quit")
-				.label("Quit Quant")
+				.label("Quit whelmo")
 				.accelerator("CmdOrCtrl+Q")
 				.into(),
 		);
@@ -507,7 +507,7 @@ mod macos {
 			assert!(labels.contains(&("Save the last 15 minutes".into(), true)));
 			assert!(labels.contains(&("Pause for 1 hour".into(), true)));
 			assert!(!labels.iter().any(|(l, _)| l == "Resume"));
-			assert_eq!(labels.last().unwrap().0, "Quit Quant");
+			assert_eq!(labels.last().unwrap().0, "Quit whelmo");
 			Definition::new(items).unwrap();
 		}
 

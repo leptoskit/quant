@@ -1,8 +1,10 @@
-# One Quant application
+# One whelmo application
 
 `leptoskit.toml` owns the project. The root `Cargo.toml` lists all packages,
 including the native runner, and Cargo resolves them into one `Cargo.lock`.
 Individual crates have manifests but never independent workspaces or lockfiles.
+The checkout and crate directories keep their existing `quant` names for
+continuity; whelmo is the product name used in documentation and the UI.
 
 ```text
 quant/
@@ -34,9 +36,9 @@ quant/
   deploy/relay/        relay deployment container and Fly configuration
   tests/landing/       hydrated browser checks
   scripts/android-device.sh   build, install and drive the app on a USB phone
-  scripts/wearos-device.sh    build, install and open Quant on a Wear OS watch
+  scripts/wearos-device.sh    build, install and open whelmo on a Wear OS watch
   scripts/watchos-device.sh   build and inspect unsigned watchOS packages
-  scripts/harmonyos-device.sh build and install Quant on a Huawei Watch / HarmonyOS device
+  scripts/harmonyos-device.sh build and install whelmo on a Huawei Watch / HarmonyOS device
   .leptoskit/          generated host/plugin state (ignored)
   dist/<target>/       isolated web/server output (ignored)
 ```
@@ -59,8 +61,8 @@ The `android` and `ios` targets build the phone collector (`quant_app` +
 `quant_phone`). The `wearos`, `watchos`, and `harmonyos-watch` targets build
 the sensor-first watch collector (`quant_app` with `watch` features using
 `leptoskit_watch::WearableApp` + `quant_phone`). All mobile and watch targets
-are development builds, described in [Quant on a phone](phone.md) and
-[Quant on watches and wearables](wearables.md).
+are development builds, described in [whelmo on a phone](phone.md) and
+[whelmo on watches and wearables](wearables.md).
 
 `web` reserves the intended product browser destination in the same system and
 currently fails selection with an explanation until authenticated browser

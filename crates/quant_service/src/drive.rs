@@ -29,7 +29,7 @@ use super::daemon::Shared;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const STORAGE: &str =
-	"Cannot save or open private Drive history. Check the Quant client directory.";
+	"Cannot save or open private Drive history. Check the whelmo client directory.";
 const CHANGED: &str = "Private Drive folder or backup changed. Check Drive.";
 const SOURCE: &str = "Cannot verify this original. Refresh Clips and check audio access.";
 const FOLDER: &str = "application/vnd.google-apps.folder";
@@ -241,7 +241,7 @@ fn lock(path: &Path) -> Result<File> {
 		.open(path.with_extension("lock"))
 		.map_err(|_| STORAGE)?;
 	file.try_lock()
-		.map_err(|_| "Close the other Quant Drive session first.")?;
+		.map_err(|_| "Close the other whelmo Drive session first.")?;
 	Ok(file)
 }
 

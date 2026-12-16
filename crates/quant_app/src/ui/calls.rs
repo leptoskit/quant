@@ -187,7 +187,7 @@ fn capture_status(state: &State) -> Element {
 			let text = if paused {
 				"All capture is paused until you resume.".to_owned()
 			} else if active {
-				format!("Quant is {detail}. Refresh after the call ends.")
+				format!("whelmo is {detail}. Refresh after the call ends.")
 			} else if running && rewind.as_ref().is_some_and(|r| r.running) {
 				"Rewind is buffering audio now. Get everyone’s permission before recording.".into()
 			} else if running
@@ -443,7 +443,7 @@ fn context(cues: &[(String, String)]) -> Element {
 		.child(Text("On-screen activity").class(kit::CARD_TITLE))
 		.child(
 			Text(
-				"Times start when the call was detected. Quant reads visible controls and \
+				"Times start when the call was detected. whelmo reads visible controls and \
 				 notifications from saved screen text. It can miss or misread them.",
 			)
 			.class(kit::MUTED),

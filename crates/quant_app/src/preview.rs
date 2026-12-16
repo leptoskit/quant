@@ -140,7 +140,7 @@ pub(crate) fn state() -> State {
 		}
 		if matches!(command, Command::PhoneLink) {
 			phone.set(PhonePanel::Unavailable(
-				"Preview only · connect to a live Quant daemon to generate a pairing link.".into(),
+				"Preview only · connect to a live whelmo daemon to generate a pairing link.".into(),
 			));
 			return;
 		}
@@ -180,7 +180,7 @@ pub(crate) fn state() -> State {
 				if data.paused || !data.sources.iter().any(|source| source.running) {
 					"Locked. Nothing is being recorded.".to_owned()
 				} else {
-					"Locked. Quant is still recording.".to_owned()
+					"Locked. whelmo is still recording.".to_owned()
 				}
 			}
 			Command::Unlock { .. } => "Unlocked until 14:45.".to_owned(),

@@ -1,6 +1,6 @@
 [package]
 name = "landing"
-description = "The Quant landing page."
+description = "The whelmo landing page."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "quant_phone"
-description = "The Quant phone app's native side: the encrypted spool, the signed uploader, and the pairing with the owner's vault."
+description = "The whelmo phone app's native side: the encrypted spool, the signed uploader, and the pairing with the owner's vault."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

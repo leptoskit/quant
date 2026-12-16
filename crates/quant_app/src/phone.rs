@@ -390,22 +390,22 @@ impl Step {
 				 allow it."
 			}
 			Step::Always if cfg!(feature = "ios") => {
-				"Keeps location coming while Quant is in the background. Choose “Change to Always \
-				 Allow”. If iOS doesn't ask, set Location to Always in Quant's settings, then tap \
+				"Keeps location coming while whelmo is in the background. Choose “Change to Always \
+				 Allow”. If iOS doesn't ask, set Location to Always in whelmo's settings, then tap \
 				 this again."
 			}
 			Step::Always => {
-				"Keeps location coming when Quant is restarted in the background. Choose “Allow \
+				"Keeps location coming when whelmo is restarted in the background. Choose “Allow \
 				 all the time”."
 			}
 			Step::Notifications => {
-				"The system shows a notification for as long as Quant collects in the background."
+				"The system shows a notification for as long as whelmo collects in the background."
 			}
 			Step::Usage => {
 				"Records which apps were in front. The system grants this on its own screen: find \
-				 Quant there and switch it on."
+				 whelmo there and switch it on."
 			}
-			Step::Battery => "Stops the system pausing Quant to save battery.",
+			Step::Battery => "Stops the system pausing whelmo to save battery.",
 			Step::Health => {
 				"Reads heart rate, HRV, SpO2, sleep, workouts, steps, and wrist temperature from \
 				 HealthKit or Health Connect into your vault."
@@ -426,7 +426,7 @@ impl Step {
 			Step::Always => "Allow all the time",
 			Step::Notifications => "Allow notifications",
 			Step::Usage => "Open Usage Access",
-			Step::Battery => "Keep Quant running",
+			Step::Battery => "Keep whelmo running",
 			Step::Health => "Allow health data",
 			Step::Wearable => "Allow watch sensors",
 			Step::Bluetooth => "Allow Bluetooth",
@@ -1893,7 +1893,7 @@ fn invite_card(state: &State) -> Element {
 				)
 				.child(
 					Text(format!(
-						"This link points to the vault {route}. Quant checks the vault's \
+						"This link points to the vault {route}. whelmo checks the vault's \
 						 certificate, then asks your computer to approve this phone. Nothing is \
 						 sent until you tap Connect. Only connect if you just ran `quant link` \
 						 yourself."
@@ -1955,7 +1955,7 @@ fn welcome_view(state: &State) -> Element {
 				)
 				.child(
 					Text(
-						"Scan desktop Quant's QR code or open a Quant link to connect to your \
+						"Scan desktop whelmo's QR code or open a whelmo link to connect to your \
 						 vault.",
 					)
 					.class(theme::MUTED),
@@ -1967,8 +1967,8 @@ fn welcome_view(state: &State) -> Element {
 				.child(promise(
 					0,
 					Icon::Link,
-					"Connect from desktop Quant",
-					"Open a Quant link or scan desktop Quant's QR code; review the vault before \
+					"Connect from desktop whelmo",
+					"Open a whelmo link or scan desktop whelmo's QR code; review the vault before \
 					 connecting, or paste as fallback.",
 				))
 				.child(promise(
@@ -1999,8 +1999,10 @@ fn welcome_view(state: &State) -> Element {
 						}),
 				)
 				.child(
-					Text("Compare and approve the pairing code in desktop Quant on your computer.")
-						.class(theme::CAPTION),
+					Text(
+						"Compare and approve the pairing code in desktop whelmo on your computer.",
+					)
+					.class(theme::CAPTION),
 				)
 				.child(
 					Button("Explore sample vault")
@@ -2346,7 +2348,7 @@ fn vault_view(state: &State, part: &VaultPart) -> Element {
 				)
 				.child(
 					Text(
-						"In desktop Quant, open Agents → Waiting for approval and approve this \
+						"In desktop whelmo, open Agents → Waiting for approval and approve this \
 						 code — or run the command below. Pairing stays write-only; Stats and Ask \
 						 stay off until you approve them separately.",
 					)
@@ -2481,7 +2483,7 @@ fn pair_view(state: &State) -> Element {
 				.class(theme::CARD)
 				.child(step(
 					1,
-					"Scan the QR code in desktop Quant with your phone's camera, or open a \
+					"Scan the QR code in desktop whelmo with your phone's camera, or open a \
 					 quant://link on this phone.",
 				))
 				.child(
@@ -3362,11 +3364,11 @@ mod tests {
 			sources: rows(0),
 			..Snapshot::default()
 		});
-		tester.get_by_text("Connect from desktop Quant").unwrap();
+		tester.get_by_text("Connect from desktop whelmo").unwrap();
 		tester.tap(&Finder::test_id("get-started")).unwrap();
 		tester
 			.get_by_text(
-				"Scan the QR code in desktop Quant with your phone's camera, or open a \
+				"Scan the QR code in desktop whelmo with your phone's camera, or open a \
 				 quant://link on this phone.",
 			)
 			.unwrap();
@@ -3678,7 +3680,7 @@ mod tests {
 		tester.get_by_text("Ask an agent").unwrap();
 		tester
 			.get_by_text(
-				"A question waits until the chosen agent checks its Quant inbox. Its saved reply \
+				"A question waits until the chosen agent checks its whelmo inbox. Its saved reply \
 				 appears here when it answers.",
 			)
 			.unwrap();
@@ -3886,7 +3888,7 @@ mod tests {
 		tester.get_by_text("ABCD-1234").unwrap();
 		tester
 			.get_by_text(
-				"In desktop Quant, open Agents → Waiting for approval and approve this code. \
+				"In desktop whelmo, open Agents → Waiting for approval and approve this code. \
 				 Recording keeps working. Or run this in a terminal on your computer:",
 			)
 			.unwrap();

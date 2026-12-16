@@ -15,7 +15,7 @@ use relay_db::RelayDb;
 #[command(
 	name = "relay",
 	version,
-	about = "The Quant relay: a blind pipe to quant daemon"
+	about = "The whelmo relay: a blind pipe to quant daemon"
 )]
 struct Cli {
 	#[command(subcommand)]

@@ -94,7 +94,7 @@ pub fn finish(panel: RwSignal<CapturePanel>, reply: Reply) {
 			next.problem = Some(
 				reply
 					.error
-					.unwrap_or_else(|| "Quant didn't save that. Try again.".to_owned()),
+					.unwrap_or_else(|| "whelmo didn't save that. Try again.".to_owned()),
 			);
 		}
 	}
@@ -117,7 +117,7 @@ pub fn tab(state: &State) -> Element {
 				return locked(
 					&state,
 					"Capture",
-					"Unlock to choose what Quant captures: the listener, calls, screenshots, and \
+					"Unlock to choose what whelmo captures: the listener, calls, screenshots, and \
 					 the apps it never records.",
 				);
 			}
@@ -189,7 +189,7 @@ fn top(state: &State, paused: bool, busy: bool, problem: Option<&str>) -> Elemen
 		.class("gap-5")
 		.child(kit::page(
 			"Capture",
-			"What Quant records on this computer. Quant encrypts your local vault.",
+			"What whelmo records on this computer. whelmo encrypts your local vault.",
 			busy.then(|| kit::badge(Tone::Plain, "Saving…")),
 		))
 		.children(paused.then(|| View().class(CARD).child(pause_row(state, true, "capture-"))))
@@ -303,8 +303,8 @@ fn listening(state: &State, settings: &CaptureSettings) -> Element {
 		.children((settings.rewind || settings.listener).then(|| {
 			kit::note(
 				"Other people are recorded too",
-				"Quant hears everyone near your computer. Let people know they're being recorded, \
-				 and check the rules where you are: some places need everyone's consent.",
+				"whelmo hears everyone near your computer. Let people know they're being \
+				 recorded, and check the rules where you are: some places need everyone's consent.",
 			)
 		}))
 }
@@ -313,7 +313,7 @@ fn calls(state: &State, settings: &CaptureSettings) -> Element {
 	let mut card = View().class(CARD).child(setting(
 		state,
 		"Notice calls",
-		"Quant sees which app is using the microphone (Zoom, FaceTime, Teams, Slack, WhatsApp, \
+		"whelmo sees which app is using the microphone (Zoom, FaceTime, Teams, Slack, WhatsApp, \
 		 Discord and more), never what is said, and adds each call to your history.",
 		settings.calls,
 		"capture-calls",
@@ -350,7 +350,7 @@ fn calls(state: &State, settings: &CaptureSettings) -> Element {
 		"Before you record a call",
 		"Recording laws differ from place to place. In many, such as California, Illinois and \
 		 Germany, everyone on the call must agree first. Say you're recording at the start of \
-		 each call. Quant keeps call audio only on this computer.",
+		 each call. whelmo keeps call audio only on this computer.",
 	))
 }
 
@@ -510,7 +510,7 @@ fn hours_picker(state: &State, hours: ScreenHours) -> Element {
 			Text(if hours.from > hours.to % 24 && hours.to != 24 {
 				"Runs overnight, into the next morning."
 			} else {
-				"Outside these hours Quant takes no screenshots."
+				"Outside these hours whelmo takes no screenshots."
 			})
 			.class(META),
 		)
@@ -531,7 +531,7 @@ fn never(state: &State, settings: &CaptureSettings) -> Element {
 		.child(
 			View()
 				.class("gap-1")
-				.child(Text("Apps Quant never captures").class(ROW_TITLE))
+				.child(Text("Apps whelmo never captures").class(ROW_TITLE))
 				.child(
 					Text(
 						"No screenshots or window titles while they're in front. Password \

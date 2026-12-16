@@ -1,6 +1,6 @@
 # Start recording today
 
-The shortest path from a checkout to Quant recording your computer, keeping
+The shortest path from a checkout to whelmo recording your computer, keeping
 your calls, and letting you clip the last minutes back. Each section stands on
 its own. Run the commands from the repository root, one line at a time (they
 work the same in zsh, bash and Nushell).
@@ -92,7 +92,7 @@ quant status
 
 In Settings, Privacy & security, Microphone, turn on **Microphone access** and
 **Let desktop apps access your microphone**. Windows records which app holds
-the microphone there, and that is how Quant notices a call. Rewind records the
+the microphone there, and that is how whelmo notices a call. Rewind records the
 microphone and whatever the default speakers play.
 
 The daemon listens on a private loopback port only your account can find; it

@@ -165,7 +165,7 @@ fn ask_ready_view(state: &State) -> Element {
 				"Prewritten fictional questions and replies showing how Ask works once paired. \
 				 Read-only offline preview — nothing is sent and no live agent is contacted."
 			} else {
-				"A question waits until the chosen agent checks its Quant inbox. Its saved reply \
+				"A question waits until the chosen agent checks its whelmo inbox. Its saved reply \
 				 appears here when it answers."
 			})
 			.class(theme::CAPTION)
@@ -269,7 +269,7 @@ fn agent_directory_card(state: &State) -> Element {
 			if ui.agents.is_empty() {
 				return card.child(
 					Text(
-						"No agents are approved yet. Approve one in desktop Quant to ask it \
+						"No agents are approved yet. Approve one in desktop whelmo to ask it \
 						 questions here.",
 					)
 					.class(theme::MUTED)
@@ -328,7 +328,7 @@ fn composer_card(state: &State) -> Element {
 			.child(
 				Text(
 					"Sending questions is disabled in Sample vault. Pair this phone with your own \
-					 Quant vault and approve Ask to message your approved agents.",
+					 whelmo vault and approve Ask to message your approved agents.",
 				)
 				.class(theme::MUTED),
 			);
@@ -489,7 +489,7 @@ fn message_row(state: &State, msg: &CompanionMessageRow) -> Element {
 		CompanionReplyStatus::Waiting => {
 			row = row.child(
 				Text(format!(
-					"Waiting for {} to check its Quant inbox. The saved reply appears here when \
+					"Waiting for {} to check its whelmo inbox. The saved reply appears here when \
 					 it answers.",
 					msg.to_name
 				))

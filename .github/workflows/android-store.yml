@@ -256,7 +256,7 @@ jobs:
           set -euo pipefail
           stage="$RUNNER_TEMP/android-store/play"
           monosecret --file scripts/store/android/monosecret.toml \
-            --reason "Quant Android Play signing build for ${EXPECTED_COMMIT}" \
+            --reason "whelmo Android Play signing build for ${EXPECTED_COMMIT}" \
             run --profile play_build \
             --include LEPTOSKIT_ANDROID_KEYSTORE_BASE64 \
             --include LEPTOSKIT_ANDROID_KEYSTORE_PASSWORD \
@@ -367,7 +367,7 @@ jobs:
           set -euo pipefail
           stage="$RUNNER_TEMP/android-store/solana"
           monosecret --file scripts/store/android/monosecret.toml \
-            --reason "Quant Android Solana signing build for ${EXPECTED_COMMIT}" \
+            --reason "whelmo Android Solana signing build for ${EXPECTED_COMMIT}" \
             run --profile solana_build \
             --include LEPTOSKIT_SOLANA_KEYSTORE_BASE64 \
             --include LEPTOSKIT_SOLANA_KEYSTORE_PASSWORD \
