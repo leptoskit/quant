@@ -82,14 +82,6 @@ impl Appearance {
 		}
 	}
 
-	fn label(self) -> &'static str {
-		match self {
-			Self::System => "Auto",
-			Self::Light => "Paper",
-			Self::Dark => "Chalk",
-		}
-	}
-
 	fn aria_label(self) -> &'static str {
 		match self {
 			Self::System => "Colour theme: following your system. Press to use paper.",
@@ -174,7 +166,8 @@ fn apply_appearance(window: &Window, doc: &Document, appearance: Appearance, per
 }
 
 fn update_theme_button(button: &Element, appearance: Appearance) {
-	button.set_text_content(Some(appearance.label()));
+	// The page selects the matching vector from data-theme, including system
+	// mode.
 	let _ = button.set_attribute("aria-label", appearance.aria_label());
 }
 

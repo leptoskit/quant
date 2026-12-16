@@ -138,16 +138,6 @@ pub fn ink() -> &'static Ink {
 	for_appearance(Store::current().appearance().get())
 }
 
-/// The label the palette toggle shows.
-#[must_use]
-pub fn label() -> &'static str {
-	match Store::current().appearance().get() {
-		Appearance::System => "Auto",
-		Appearance::Light => "Paper",
-		Appearance::Dark => "Chalk",
-	}
-}
-
 /// The name the palette toggle carries for assistive technology.
 #[must_use]
 pub fn name() -> &'static str {

@@ -233,11 +233,8 @@ body {
 [id$="-title"]:is(#how-it-works-title, #permissions-title, #memory-title, #relay-title, #platforms-title, #principles-title) {
 	display: block;
 	max-width: 17em;
-	font-family: var(--serif);
-	font-weight: 600;
-	font-size: clamp(32px, 5.2vw, 58px);
-	line-height: 1.06;
-	letter-spacing: -0.02em;
+	font-size: clamp(30px, 4.6vw, 52px);
+	line-height: 1.18;
 	text-wrap: balance;
 }
 [id$="-body"]:is(#how-it-works-body, #permissions-body, #memory-body, #relay-body, #platforms-body, #principles-body) {
@@ -245,14 +242,14 @@ body {
 	gap: clamp(28px, 4vw, 44px);
 }
 
-/* h3: the small headings inside cards */
-:where(#site) h3 {
+#site :is(h1, h2, h3) {
+	font-family: var(--hand);
+	font-weight: 400;
+}
+#site h3 {
 	display: block;
-	font-family: var(--serif);
-	font-weight: 600;
-	font-size: 22px;
+	font-size: 25px;
 	line-height: 1.25;
-	letter-spacing: -0.005em;
 }
 
 /* hand-lettered asides */
@@ -268,6 +265,7 @@ body {
 #node-relay-note,
 #relay-tunnel-label,
 #privacy-note,
+#support-note,
 #lost-note,
 #grant-denied-label {
 	font-family: var(--hand);
@@ -320,6 +318,7 @@ body {
 #nav-links > a,
 #nav-menu > a {
 	display: flex;
+	flex-direction: row;
 	align-items: center;
 	min-height: 44px;
 	padding: 0 14px;
@@ -351,6 +350,20 @@ body {
 	font-weight: 600;
 	align-items: center;
 	justify-content: center;
+}
+#theme-toggle {
+	min-width: 44px;
+	padding: 0;
+}
+#theme-toggle > * {
+	display: none;
+	width: 22px;
+	height: 22px;
+}
+:root:not([data-theme]) #theme-system,
+:root[data-theme="light"] #theme-light,
+:root[data-theme="dark"] #theme-dark {
+	display: flex;
 }
 #theme-toggle:hover,
 #menu-toggle:hover {
@@ -426,39 +439,36 @@ body {
 	display: block;
 	margin-bottom: clamp(10px, 2vw, 20px);
 	color: var(--violet);
-	font-size: clamp(22px, 2.4vw, 30px);
+	font-size: min(5.8vw, clamp(22px, 2.4vw, 30px));
 	line-height: 1.1;
 	transform: rotate(-1.5deg);
 	transform-origin: left center;
 }
-/* the headline is sized to the measure, so its first line always fits the
- * container and its second (the highlighted phrase) never breaks */
+/* The highlighted phrase measures 8.47em in Skribble. Leave room for
+ * the sloping ends of the marker and for glyph rounding on small screens. */
 #hero-title {
 	display: block;
-	font-family: var(--serif);
-	font-weight: 600;
-	font-size: clamp(38px, calc((min(100vw, var(--max)) - 2 * var(--gutter)) / 7.6), 100px);
-	line-height: 1.02;
-	letter-spacing: -0.03em;
+	font-size: min(calc((100vw - 2 * var(--gutter)) / 9), 88px);
+	line-height: 1.18;
 }
 #hero-title > span {
-	display: inline;
+	display: block;
 }
-#hero-title > div {
+:is(#hero-title, #privacy-title, #support-title) > div {
 	display: inline-block;
 	position: relative;
-	margin: 0 -0.04em;
-	padding: 0 0.1em 0.04em;
+	margin: 0 -0.32em;
+	padding: 0 0.32em 0.15em;
 	white-space: nowrap;
 	vertical-align: baseline;
 	color: var(--on-hi);
 }
-#hero-title > div > span:not(#hero-line-2) {
+:is(#hero-title, #privacy-title, #support-title) > div > span:first-child {
 	animation: ink-in 0.95s cubic-bezier(0.5, 0, 0.2, 1) 0.45s both;
 }
-#hero-title > div > span#hero-line-2 {
+:is(#hero-title, #privacy-title, #support-title) > div > span:last-child {
 	display: inline;
-	white-space: nowrap !important;
+	white-space: nowrap;
 	color: var(--on-hi);
 }
 #hero-lede,
@@ -582,8 +592,8 @@ body {
 	gap: 0 12px;
 }
 #daypage-day {
-	font-family: var(--serif);
-	font-weight: 600;
+	font-family: var(--hand);
+	font-weight: 400;
 	font-size: 32px;
 	line-height: 1;
 	letter-spacing: -0.02em;
@@ -649,8 +659,7 @@ body {
 		padding-bottom: 24px;
 	}
 	#hero-title {
-		font-size: clamp(52px, 5.1vw, 72px);
-		line-height: 1.08;
+		font-size: min(5.5vw, 65px);
 	}
 	#daypage {
 		align-self: center;
@@ -669,62 +678,95 @@ body {
 /* ---------- 01 how it works ---------- */
 
 #steps {
+	--circle: 52px;
+	--gap: 32px;
 	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: 8px;
+	gap: var(--gap);
 	margin: 0;
 }
 #steps > li {
-	gap: 10px;
-	align-items: flex-start;
-	min-width: 0;
+	position: relative;
+	display: grid;
+	grid-template-columns: var(--circle) minmax(0, 1fr);
+	gap: 6px 16px;
+	align-items: start;
 }
-[id^="step-"][id$="-mark"] {
-	width: 72px;
-	height: 72px;
-	margin-bottom: 4px;
-	font-family: var(--serif);
-	font-size: 30px;
-	font-weight: 600;
-	line-height: 1;
-	align-items: flex-start;
+#steps [id$="-mark"] {
+	grid-row: 1 / 3;
+	font: 30px/1 var(--hand);
 }
-[id^="step-"][id$="-mark"] > div {
-	width: 72px;
-	height: 72px;
+#steps [id$="-mark"] > div {
+	width: var(--circle);
+	height: var(--circle);
 	padding: 0;
 	align-items: center;
 	justify-content: center;
 }
+#steps h3 {
+	font-size: 28px;
+}
 #steps p {
 	color: var(--quiet);
 	font-size: 17px;
-	line-height: 1.65;
+	line-height: 1.55;
+	text-wrap: pretty;
 }
-[id^="step-arrow-"] {
-	align-items: flex-start;
-	padding-left: 18px;
+/* Each connector reaches into the gap before the next circle. Preserve
+ * the sketch's aspect ratio so its arrowhead scales with the line. */
+#steps li > [id^="step-arrow-"] {
+	position: absolute;
+	left: calc(var(--circle) / 2);
+	top: calc(var(--circle) + 6px);
+	bottom: calc(6px - var(--gap));
+	align-items: center;
+	width: 0;
 }
-[id$="-across"] {
+#steps [id$="-down"],
+#steps [id$="-down"] > div {
+	height: 100%;
+	width: auto;
+	aspect-ratio: 1 / 3;
+}
+#steps [id$="-across"] {
 	display: none;
-}
-[id$="-down"] {
-	display: flex;
 }
 @media (min-width: 880px) {
 	#steps {
-		grid-template-columns: minmax(0, 1fr) 84px minmax(0, 1fr) 84px minmax(0, 1fr);
-		gap: 0;
+		--circle: 72px;
+		--gap: clamp(32px, 4vw, 56px);
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 		align-items: start;
 	}
-	[id^="step-arrow-"] {
-		padding: 14px 0 0;
-		align-items: center;
-	}
-	[id$="-across"] {
+	#steps > li {
 		display: flex;
+		align-items: center;
+		text-align: center;
+		gap: 12px;
 	}
-	[id$="-down"] {
+	#steps [id$="-mark"] {
+		font-size: 36px;
+	}
+	#steps h3 {
+		font-size: 32px;
+	}
+	#steps p {
+		text-wrap: balance;
+	}
+	#steps li > [id^="step-arrow-"] {
+		top: calc(var(--circle) / 2);
+		left: calc(50% + var(--circle) / 2 + 10px);
+		width: calc(100% + var(--gap) - var(--circle) - 20px);
+		height: 0;
+		justify-content: center;
+	}
+	#steps [id$="-across"],
+	#steps [id$="-across"] > div {
+		display: flex;
+		width: 100%;
+		height: auto;
+		aspect-ratio: 6;
+	}
+	#steps [id$="-down"] {
 		display: none;
 	}
 }
@@ -933,9 +975,8 @@ li[id^="audit-"] > span:nth-child(4) {
 #claim-held-text,
 #claim-held-text-struck,
 #claim-fixed-text {
-	font-family: var(--serif);
 	font-weight: 600;
-	font-size: 23px;
+	font-size: 20px;
 	line-height: 1.25;
 	letter-spacing: -0.01em;
 }
@@ -995,9 +1036,9 @@ li[id^="audit-"] > span:nth-child(4) {
 [id^="rung-"] > div {
 	align-self: flex-start;
 	padding: 0 2px 4px;
-	font-family: var(--serif);
-	font-weight: 600;
-	font-size: 20px;
+	font-family: var(--hand);
+	font-weight: 400;
+	font-size: 22px;
 }
 [id^="rung-"] > span {
 	color: var(--quiet);
@@ -1038,9 +1079,9 @@ li[id^="audit-"] > span:nth-child(4) {
 #node-phone > span,
 #node-mac > span,
 #node-relay > div > span {
-	font-family: var(--serif);
-	font-weight: 600;
-	font-size: 19px;
+	font-family: var(--hand);
+	font-weight: 400;
+	font-size: 21px;
 	line-height: 1.2;
 }
 #node-relay > div {
@@ -1298,8 +1339,8 @@ li[id^="faq-"] {
 	text-align: left;
 }
 [id^="faq-"][id$="-question"] {
-	font-family: var(--serif);
-	font-weight: 600;
+	font-family: var(--hand);
+	font-weight: 400;
 	font-size: clamp(19px, 1.6vw + 12px, 24px);
 	line-height: 1.3;
 	letter-spacing: -0.01em;
@@ -1426,33 +1467,9 @@ li[id^="faq-"] {
 #support-title,
 #lost-title {
 	display: block;
-	font-family: var(--serif);
-	font-weight: 600;
-	font-size: clamp(38px, 9.4vw, 80px);
-	line-height: 1.04;
-	letter-spacing: -0.03em;
+	font-size: min(10.5vw, 80px);
+	line-height: 1.18;
 	text-wrap: balance;
-}
-#privacy-title > span,
-#support-title > span {
-	display: inline;
-}
-#privacy-title > div,
-#support-title > div {
-	display: inline-block;
-	padding: 0 0.1em;
-	margin: 0 -0.04em;
-	white-space: nowrap;
-	color: var(--on-hi);
-}
-#privacy-title > div > span:not(:last-child),
-#support-title > div > span:not(:last-child) {
-	animation: ink-in 0.95s cubic-bezier(0.5, 0, 0.2, 1) 0.4s both;
-}
-#privacy-title > div > span:last-child,
-#support-title > div > span:last-child {
-	display: inline;
-	color: var(--on-hi);
 }
 #privacy-lede,
 #support-lede {
@@ -1475,11 +1492,8 @@ section[id^="support-topic-"] > div:first-child {
 section[id^="topic-"] h2,
 section[id^="support-topic-"] h2 {
 	display: block;
-	font-family: var(--serif);
-	font-weight: 600;
 	font-size: clamp(26px, 3.2vw, 34px);
 	line-height: 1.15;
-	letter-spacing: -0.02em;
 }
 [id^="topic-"][id$="-body"],
 [id^="support-topic-"][id$="-body"] {
@@ -1523,8 +1537,53 @@ section[id^="support-topic-"] h2 {
 		clip-path: inset(0 0 0 0);
 	}
 }
-@supports (animation-timeline: view()) {
+@keyframes ink-down {
+	from {
+		clip-path: inset(0 0 100%);
+	}
+	to {
+		clip-path: inset(0);
+	}
+}
+@keyframes step-rise {
+	from {
+		translate: 0 8px;
+	}
+	to {
+		translate: 0 0;
+	}
+}
+@supports (view-timeline-name: --flow) and (animation-range: entry 10% entry 90%) {
 	@media (prefers-reduced-motion: no-preference) {
+		#steps > li {
+			animation: step-rise linear both;
+			animation-timeline: view();
+			animation-range: entry 0% entry 50%;
+		}
+		#steps [id$="-down"] {
+			animation: ink-down linear both;
+			animation-timeline: view();
+			animation-range: entry 0% entry 100%;
+		}
+		@media (min-width: 880px) {
+			/* One timeline keeps the left-to-right sequence in order. */
+			#steps {
+				view-timeline-name: --flow;
+			}
+			#steps [id$="-across"] {
+				animation: ink-in linear both;
+			}
+			#steps > li,
+			#steps [id$="-across"] {
+				animation-timeline: --flow;
+				animation-range: entry var(--start) entry calc(var(--start) + 30%);
+			}
+			#step-1 { --start: 0%; }
+			#step-arrow-1 { --start: 10%; }
+			#step-2 { --start: 20%; }
+			#step-arrow-2 { --start: 30%; }
+			#step-3 { --start: 40%; }
+		}
 		[id$="-rule"] > div {
 			animation: ink-in linear both;
 			animation-timeline: view();
@@ -1564,11 +1623,8 @@ section[id^="support-topic-"] h2 {
 }
 #closing-title {
 	display: block;
-	font-family: var(--serif);
-	font-weight: 600;
 	font-size: clamp(36px, 7vw, 76px);
-	line-height: 1.04;
-	letter-spacing: -0.03em;
+	line-height: 1.18;
 }
 #closing-copy,
 #closing-copy > span {
