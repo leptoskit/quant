@@ -25,26 +25,20 @@ const STEPS: [Step; 3] = [
 	Step {
 		number: "1",
 		title: "Capture",
-		body: "A quiet daemon on your Mac records what is on screen, which apps you use, and what \
-		       you hear and say. It pauses when you are idle, skips frames that did not change, \
-		       and keeps the password managers it knows and any private browsing window it \
-		       detects out of screenshots. Phones and any sensor that can print numbers feed in \
-		       through write-only grants.",
+		body: "Quant records screen text and app activity on your Mac. You can pause anytime or \
+		       pair a device to add readings like heart rate.",
 	},
 	Step {
 		number: "2",
 		title: "Vault",
-		body: "Everything lands in one encrypted vault on your own machine: a SQLCipher database \
-		       whose key is wrapped with Argon2id from your passphrase, with media sealed under \
-		       XChaCha20-Poly1305. A copy of the key also goes in your keychain, so the daemon \
-		       can start at login.",
+		body: "Quant encrypts your records, screenshots and audio in a vault on your Mac. You can \
+		       search it even when you’re offline.",
 	},
 	Step {
 		number: "3",
 		title: "Agents",
-		body: "AI agents reach the vault through an MCP server or the CLI, never the files. Each \
-		       works under a grant you approved: scoped, bounded by a lookback window and rate \
-		       limits, redacted, and written to a tamper-evident audit log.",
+		body: "You choose what each AI agent can read and how far back it can look. Quant logs \
+		       every request, even the ones it denies.",
 	},
 ];
 
@@ -64,9 +58,7 @@ pub fn HowItWorks() -> Element {
 					.id("steps")
 					.role(Role::List)
 					.child(step(0, 31))
-					.child(StepArrow(1, 34))
 					.child(step(1, 32))
-					.child(StepArrow(2, 35))
 					.child(step(2, 33)),
 			),
 		)
@@ -78,7 +70,7 @@ fn step(index: usize, seed: i64) -> Element {
 	let ink = theme::ink();
 	let one = &STEPS[index];
 
-	View()
+	let item = View()
 		.id(format!("step-{}", index + 1))
 		.role(Role::ListItem)
 		.child(
@@ -91,7 +83,13 @@ fn step(index: usize, seed: i64) -> Element {
 			),
 		)
 		.child(Heading(3, one.title))
-		.child(View().role(Role::Paragraph).child(Text(one.body)))
+		.child(View().role(Role::Paragraph).child(Text(one.body)));
+
+	if index + 1 < STEPS.len() {
+		item.child(StepArrow(index + 1, seed + 3))
+	} else {
+		item
+	}
 }
 
 /// The arrow between two steps: across on wide screens, down on narrow ones.
@@ -105,14 +103,14 @@ fn StepArrow(index: usize, seed: i64) -> Element {
 		.child(
 			View().id(format!("step-arrow-{index}-across")).child(
 				Sketch::builder()
-					.width(88.0)
+					.width(240.0)
 					.height(40.0)
 					.seed(seed)
 					.pen(RoughPen::UNIFORM)
 					.theme(ink.skribble)
 					.stroke(ink.violet)
 					.shapes(vec![
-						Shape::curve([(6.0, 26.0), (30.0, 12.0), (56.0, 28.0), (80.0, 18.0)])
+						Shape::curve([(4.0, 20.0), (74.0, 11.0), (158.0, 26.0), (235.0, 19.0)])
 							.with_arrowhead(),
 					])
 					.build(),
@@ -122,13 +120,13 @@ fn StepArrow(index: usize, seed: i64) -> Element {
 			View().id(format!("step-arrow-{index}-down")).child(
 				Sketch::builder()
 					.width(40.0)
-					.height(64.0)
+					.height(120.0)
 					.seed(seed + 50)
 					.pen(RoughPen::UNIFORM)
 					.theme(ink.skribble)
 					.stroke(ink.violet)
 					.shapes(vec![
-						Shape::curve([(18.0, 6.0), (28.0, 22.0), (12.0, 40.0), (20.0, 56.0)])
+						Shape::curve([(20.0, 4.0), (14.0, 42.0), (24.0, 78.0), (20.0, 115.0)])
 							.with_arrowhead(),
 					])
 					.build(),

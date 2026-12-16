@@ -1,6 +1,11 @@
 //! The chrome around every page: the navigation bar and the footer.
 
+use leptoskit::native::Paint;
+use leptoskit::native::PathData;
 use leptoskit::native::Role;
+use leptoskit::native::Stroke;
+use leptoskit::native::VectorPath;
+use leptoskit::native::ViewBox;
 use leptoskit::prelude::*;
 use leptoskit_skribble::HighlightKind;
 use leptoskit_skribble::WiredHighlight;
@@ -19,11 +24,10 @@ pub const REPOSITORY: &str = "https://github.com/leptoskit/quant";
 pub const QUICK_START: &str = "https://github.com/leptoskit/quant#quick-start-macos";
 
 /// The bar at the top of every page: the lockup, the section links, the
-/// palette toggle, and GitHub. Under 860px the links fold into a menu.
+/// palette toggle, and GitHub. Under 880px the links fold into a menu.
 #[component]
 pub fn Nav(navigation: &Navigation) -> Element {
 	let store = Store::current();
-	let toggle_theme = store.clone();
 	let ink = theme::ink();
 
 	View()
@@ -45,14 +49,7 @@ pub fn Nav(navigation: &Navigation) -> Element {
 				.child(
 					View()
 						.id("nav-tools")
-						.child(
-							Button(theme::label())
-								.id("theme-toggle")
-								.accessibility_label(theme::name())
-								.on_press(move || {
-									toggle_theme.cycle_appearance();
-								}),
-						)
+						.child(theme_button(store.clone()))
 						.child(
 							Pressable("Quant on GitHub")
 								.id("nav-github")
@@ -101,6 +98,40 @@ pub fn Nav(navigation: &Navigation) -> Element {
 				}
 			})
 		})
+}
+
+/// Keep all three drawings in the server markup so cycling preserves focus.
+fn theme_button(store: Store) -> Element {
+	Pressable(theme::name())
+		.id("theme-toggle")
+		.on_press(move || store.cycle_appearance())
+		.child(theme_icon(
+			"theme-system",
+			"M4 4H20Q22 4 22 6V15Q22 17 20 17H4Q2 17 2 15V6Q2 4 4 4ZM12 17V21M8 21H16",
+		))
+		.child(theme_icon(
+			"theme-light",
+			"M17 12a5 5 0 1 1-10 0a5 5 0 1 1 10 0ZM12 2V4M12 20V22M2 12H4M20 12H22M5 5L6.5 \
+			 6.5M17.5 17.5L19 19M5 19L6.5 17.5M17.5 6.5L19 5",
+		))
+		.child(theme_icon(
+			"theme-dark",
+			"M21 14A9.3 9.3 0 0 1 10 3A9.3 9.3 0 1 0 21 14Z",
+		))
+}
+
+/// The button names its mode and next action, so its icon is decorative.
+fn theme_icon(id: &str, path: &str) -> Element {
+	Vector(ViewBox::new(0.0, 0.0, 24.0, 24.0).expect("a positive size"))
+		.id(id)
+		.aria_hidden(true)
+		.path(
+			VectorPath::new(PathData::parse(path).expect("a valid theme icon")).stroke(
+				Stroke::new(Paint::CurrentColor, 1.8)
+					.expect("a positive width")
+					.round(),
+			),
+		)
 }
 
 /// The menu button in one state.

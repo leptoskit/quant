@@ -138,22 +138,12 @@ pub fn ink() -> &'static Ink {
 	for_appearance(Store::current().appearance().get())
 }
 
-/// The label the palette toggle shows.
-#[must_use]
-pub fn label() -> &'static str {
-	match Store::current().appearance().get() {
-		Appearance::System => "Auto",
-		Appearance::Light => "Paper",
-		Appearance::Dark => "Chalk",
-	}
-}
-
 /// The name the palette toggle carries for assistive technology.
 #[must_use]
 pub fn name() -> &'static str {
 	match Store::current().appearance().get() {
-		Appearance::System => "Colour theme: following your system. Press to use paper.",
-		Appearance::Light => "Colour theme: paper. Press to use chalk.",
-		Appearance::Dark => "Colour theme: chalk. Press to follow your system.",
+		Appearance::System => "Colour theme: system. Press to use light mode.",
+		Appearance::Light => "Colour theme: light. Press to use dark mode.",
+		Appearance::Dark => "Colour theme: dark. Press to follow your system.",
 	}
 }
