@@ -52,17 +52,37 @@ pub(super) fn sun() -> VectorPath {
 	VectorPath::new(PathData::circle(x, y, radius).expect("a positive sun radius"))
 }
 
+fn letters_outlines(letters: &[&str], bounds: ViewBox) -> Drawing {
+	let mut drawing = Drawing::new(bounds);
+	for letter in letters {
+		let outline = PathData::parse(letter).expect("a whelmo letter outline");
+		drawing.push(VectorPath::new(outline).fill(Paint::CurrentColor));
+	}
+	drawing
+}
+
 /// The lettering inherits its ink from the surrounding theme.
+#[allow(
+	dead_code,
+	reason = "the landing lockup only uses the lettering after the mark"
+)]
 pub(super) fn wordmark() -> Element {
 	static NAME: OnceLock<Drawing> = OnceLock::new();
 	let drawing = NAME.get_or_init(|| {
 		let bounds = ViewBox::new(-4.0, -5.0, 822.0, 163.0).expect("the wordmark bounds");
-		let mut drawing = Drawing::new(bounds);
-		for letter in LETTERS {
-			let outline = PathData::parse(letter).expect("a whelmo letter outline");
-			drawing.push(VectorPath::new(outline).fill(Paint::CurrentColor));
-		}
-		drawing
+		letters_outlines(&LETTERS, bounds)
+	});
+	Vector(drawing.view_box())
+		.drawing(drawing.clone())
+		.accessibility_label("whelmo")
+}
+
+/// The lettering beside the mark, where the mark stands in for the W.
+pub(super) fn wordmark_after_mark() -> Element {
+	static LETTERING: OnceLock<Drawing> = OnceLock::new();
+	let drawing = LETTERING.get_or_init(|| {
+		let bounds = ViewBox::new(180.0, -5.0, 638.0, 163.0).expect("the lettering bounds");
+		letters_outlines(&LETTERS[1..], bounds)
 	});
 	Vector(drawing.view_box())
 		.drawing(drawing.clone())
@@ -72,6 +92,13 @@ pub(super) fn wordmark() -> Element {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	fn paths(svg: &str) -> Vec<&str> {
+		svg.split(" d=\"")
+			.skip(1)
+			.map(|part| part.split_once('"').unwrap().0)
+			.collect()
+	}
 
 	#[test]
 	fn outlines_match_the_exported_artwork() {
@@ -95,13 +122,35 @@ mod tests {
 		let word = include_str!("wordmark.svg");
 		assert!(word.contains("<title>whelmo</title>"));
 		assert!(word.contains(r#"viewBox="-4 -5 822 163""#));
-		for svg in [word, lockup] {
-			let paths = svg
-				.split(" d=\"")
-				.skip(1)
-				.map(|part| part.split_once('"').unwrap().0)
-				.collect::<Vec<_>>();
-			assert!(paths.ends_with(&LETTERS));
-		}
+		assert!(paths(word).ends_with(&LETTERS));
+		assert!(lockup.contains(r#"viewBox="0 0 894 260""#));
+		assert!(lockup.contains(r#"transform="translate(6 6) scale(.48)""#));
+		assert!(lockup.contains(r#"transform="translate(74 54)""#));
+		assert!(paths(lockup).ends_with(&LETTERS[1..]));
+		assert!(!lockup.contains(LETTERS[0]));
+	}
+
+	#[test]
+	fn wordmarks_have_their_outlines_and_names() {
+		let word = wordmark();
+		assert_eq!(word.props.accessibility_label.as_deref(), Some("whelmo"));
+		let drawing = word.props.drawing.as_ref().expect("wordmark");
+		assert_eq!(drawing.paths().len(), 6);
+		assert_eq!(
+			drawing.view_box(),
+			ViewBox::new(-4.0, -5.0, 822.0, 163.0).expect("wordmark bounds")
+		);
+		let after = wordmark_after_mark();
+		assert_eq!(after.props.accessibility_label.as_deref(), Some("whelmo"));
+		let drawing = after
+			.props
+			.drawing
+			.as_ref()
+			.expect("lettering after the mark");
+		assert_eq!(drawing.paths().len(), 5);
+		assert_eq!(
+			drawing.view_box(),
+			ViewBox::new(180.0, -5.0, 638.0, 163.0).expect("lettering bounds")
+		);
 	}
 }

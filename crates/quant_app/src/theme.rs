@@ -130,6 +130,13 @@ pub fn wordmark(size: &'static str) -> Element {
 	geometry::wordmark().class(size).class("text-[#F4F1FF]")
 }
 
+/// The five outlined letters that follow the mark, where the mark is the W.
+pub fn wordmark_after_mark(size: &'static str) -> Element {
+	geometry::wordmark_after_mark()
+		.class(size)
+		.class("text-[#F4F1FF]")
+}
+
 /// A line icon, drawn in a 24 x 24 box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -395,6 +402,18 @@ mod tests {
 		assert_eq!(
 			name.props.drawing.as_ref().expect("wordmark").paths().len(),
 			6
+		);
+		let after = wordmark_after_mark("w-[83px] h-[21px]");
+		assert_eq!(after.props.accessibility_label.as_deref(), Some("whelmo"));
+		assert_eq!(
+			after
+				.props
+				.drawing
+				.as_ref()
+				.expect("lettering after the mark")
+				.paths()
+				.len(),
+			5
 		);
 	}
 }
