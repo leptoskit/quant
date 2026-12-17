@@ -1252,7 +1252,14 @@ fn night() -> Element {
 			(
 				ink.skribble.marker(),
 				true,
-				vec![Shape::arc(120.0, 120.0, 120.0, 120.0, 3.1416, 6.2832)],
+				vec![Shape::arc(
+					120.0,
+					120.0,
+					120.0,
+					120.0,
+					std::f64::consts::PI,
+					std::f64::consts::TAU,
+				)],
 			),
 			(
 				ink.skribble.marker(),
