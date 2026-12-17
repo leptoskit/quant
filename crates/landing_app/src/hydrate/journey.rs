@@ -1012,6 +1012,15 @@ impl Journey {
 			.unwrap_or(800.0)
 	}
 
+	/// The window's width.
+	fn width(&self) -> f64 {
+		self.window
+			.inner_width()
+			.ok()
+			.and_then(|width| width.as_f64())
+			.unwrap_or(1200.0)
+	}
+
 	/// Puts the paths on the page, in one small drawing for each stretch of
 	/// it, replacing the last set.
 	fn paint(&self, pending: Vec<Pending>) -> Vec<Piece> {
@@ -1222,7 +1231,11 @@ impl Journey {
 			self.measure();
 		}
 		self.aim();
-		let elapsed = self.last.map_or(16.0, |last| within(now - last, 0.0, 64.0));
+		// The ease counts time, not frames, so slow frames close more of
+		// the gap.
+		let elapsed = self
+			.last
+			.map_or(16.0, |last| within(now - last, 0.0, 250.0));
 		self.last = Some(now);
 		let gap = self.aim - self.at;
 		if gap.abs() > SNAP || self.still {
@@ -1232,6 +1245,7 @@ impl Journey {
 			if (self.aim - self.at).abs() < 0.3 {
 				self.at = self.aim;
 			}
+			self.keep_in_view();
 		}
 		let mut busy = false;
 		for flip in &mut self.flips {
@@ -1245,6 +1259,30 @@ impl Journey {
 		}
 		self.draw();
 		busy || (self.aim - self.at).abs() > 0.0
+	}
+
+	/// However slow the frames, the dot is in the window on every frame it
+	/// paints: if easing would leave it outside, it moves on along the line
+	/// to the first point inside, towards where it is going.
+	fn keep_in_view(&mut self) {
+		let line = &self.drawing.line;
+		let scrolled = self.window.scroll_y().unwrap_or(0.0);
+		let (height, width) = (self.height(), self.width());
+		let (top, margin) = (self.drawing.top, DOT * 2.0);
+		let seen = |point: Pt| {
+			let y = point.y + top - scrolled;
+			y >= margin && y <= height - margin && point.x >= 0.0 && point.x <= width
+		};
+		if line.points.is_empty() || seen(line.at(self.at)) {
+			return;
+		}
+		let (from, to) = (line.index_at(self.at), line.index_at(self.aim));
+		let found = if from <= to {
+			(from..=to).find(|&index| seen(line.points[index]))
+		} else {
+			(to..=from).rev().find(|&index| seen(line.points[index]))
+		};
+		self.at = found.map_or(self.aim, |index| line.along[index]);
 	}
 
 	/// How far through its journey the stream's drawing is, if it is

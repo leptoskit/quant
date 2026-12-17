@@ -387,6 +387,44 @@ async function checkJourney(type, baseURL, viewport, theme = 'light') {
   }
 }
 
+// On a slow machine every frame is long. Each frame here busies the main
+// thread for 160ms first; after any scroll the dot must still be in the
+// window by the next painted frame, with no settling time.
+async function checkSlowFrames(type, baseURL, viewport) {
+  const browser = await type.launch({ headless: true });
+  const label = `${type.name()} ${viewport.width}x${viewport.height} slow frames`;
+  try {
+    const context = await browser.newContext({ viewport, reducedMotion: 'no-preference' });
+    await context.route(`${MEDIA}**`, route => route.fulfill({ status: 404, body: '' }));
+    await context.addInitScript(() => {
+      const frame = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = callback => frame(time => {
+        const until = performance.now() + 160;
+        while (performance.now() < until);
+        callback(time);
+      });
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(30000);
+    await page.goto(baseURL, { waitUntil: 'networkidle' });
+    await page.locator('html[data-hydrated="true"][data-spine="moving"]').waitFor();
+    const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+    const painted = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await painted();
+    for (const share of [0.06, 0.19, 0.31, 0.44, 0.56, 0.69, 0.81, 0.94, 0.5, 0.12]) {
+      await scrollTo(page, Math.round(end * share));
+      await painted();
+      const at = await tip(page);
+      assert(at.x >= 0 && at.x <= at.width && at.y >= 0 && at.y <= at.height,
+        `${label}: the dot is in view at ${at.scroll}px: ${Math.round(at.x)},${Math.round(at.y)}`);
+    }
+    await context.close();
+    console.log(`Journey ${label}: the dot stays in view`);
+  } finally {
+    await browser.close();
+  }
+}
+
 // Under reduced motion the drawing is finished and still: the whole line,
 // every pin, the notebook locked, the mark lit, and nothing moves on scroll.
 async function checkStill(page, label) {
@@ -716,8 +754,10 @@ async function checkFilmFails(browser, baseURL, media, frame) {
       await checkJourney(type, baseURL, { width: 390, height: 844 });
     }
     await checkJourney(chromium, baseURL, { width: 1440, height: 900 }, 'dark');
+    await checkSlowFrames(webkit, baseURL, { width: 1440, height: 900 });
+    await checkSlowFrames(webkit, baseURL, { width: 390, height: 844 });
     await checkStillIn(webkit, baseURL);
-    console.log('PASS: hydration, themes/persistence, type, nav, word budget, targets, contrast, agent switches and suggestion, film autoplay/reduced motion/Save-Data/failure/no-script, FAQ on /support, routes, 404, menu, no overflow at every width; journey (draws, rewinds, dot in view, flips reach the agent in view, resize, still under reduced motion) in Chromium and WebKit');
+    console.log('PASS: hydration, themes/persistence, type, nav, word budget, targets, contrast, agent switches and suggestion, film autoplay/reduced motion/Save-Data/failure/no-script, FAQ on /support, routes, 404, menu, no overflow at every width; journey (draws, rewinds, dot in view, also with 160ms frames, flips reach the agent in view, resize, still under reduced motion) in Chromium and WebKit');
     console.log(`Screenshots: ${output}`);
     await context.close();
   } finally {
