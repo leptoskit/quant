@@ -37,7 +37,9 @@ Never publish an artifact built with `ui-preview` enabled. See the
 
 For the public website, use `leptoskit --app-target landing dev` and review
 both color themes, phone and desktop widths, menu navigation, privacy routes,
-FAQ and the memory demo. Screenshots and synthetic state are illustrations,
+the line drawn as you scroll (and with reduced motion), the agent switches and
+the suggestion they choose, the film, and the FAQ on `/support`.
+Screenshots, drawings and synthetic state are illustrations,
 not evidence that a user's data has been recorded or analyzed.
 
 ## Call notes on Linux
