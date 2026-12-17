@@ -725,8 +725,9 @@ html:not([data-spine="moving"]) #day-night-wrap,
 #day-night-wrap[data-night] {
 	color: var(--night-ink);
 }
+/* The wash follows the scroll, so the words must keep up with it. */
 #day-night-wrap :is([data-note], [id$="-answer"]) {
-	transition: color 0.6s;
+	transition: color 0.12s;
 }
 html:not([data-spine="moving"]) #day-night-wrap [data-prop]:not([data-sky], [data-dawn]) svg,
 #day-night-wrap[data-night] [data-prop]:not([data-sky], [data-dawn]) svg {

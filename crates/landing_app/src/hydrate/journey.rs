@@ -1461,7 +1461,7 @@ impl Journey {
 				let mut text = String::new();
 				number_fine(&mut text, dark);
 				let _ = night.wash.style().set_property("opacity", &text);
-				let after = dark > 0.45;
+				let after = dark > 0.5;
 				if night.dark != Some(after) {
 					night.dark = Some(after);
 					flag(&night.scene, "data-night", after);
