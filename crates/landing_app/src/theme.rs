@@ -30,6 +30,19 @@ pub struct Ink {
 	pub wash: Tone,
 }
 
+impl Ink {
+	/// The pen for the large illustrations: they are drawn in small
+	/// coordinates and scaled up, so a firmer line keeps them confident on a
+	/// phone.
+	#[must_use]
+	pub const fn bold(&self) -> Theme {
+		Theme {
+			stroke_width: 2.6,
+			..self.skribble
+		}
+	}
+}
+
 /// Violet, as the mark has it on paper and on charcoal.
 const VIOLET: Tone = Tone {
 	light: Rgba::new(0x5b, 0x4c, 0xf5, 0xff),

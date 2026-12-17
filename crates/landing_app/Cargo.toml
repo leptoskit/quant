@@ -30,14 +30,29 @@ leptoskit_skribble = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The embedded wasm-bindgen CLI accepts exactly its matching library version.
 wasm-bindgen = { version = "=0.2.129", optional = true }
+js-sys = "0.3"
 web-sys = { version = "0.3", features = [
+	"AddEventListenerOptions",
+	"CssStyleDeclaration",
 	"Document",
+	"DomRect",
 	"Element",
 	"Event",
 	"EventTarget",
+	"HtmlCollection",
+	"HtmlElement",
+	"HtmlImageElement",
 	"HtmlInputElement",
+	"HtmlMediaElement",
+	"HtmlVideoElement",
+	"IntersectionObserver",
+	"IntersectionObserverEntry",
+	"IntersectionObserverInit",
+	"MediaQueryList",
+	"Navigator",
 	"Node",
 	"NodeList",
+	"ResizeObserver",
 	"Storage",
 	"Window",
 ] }

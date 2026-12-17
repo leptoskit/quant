@@ -1,10 +1,24 @@
 // Exercise the built, hydrated app against an already running local server.
 // Run: WHELMO_SITE_URL=http://127.0.0.1:4202 npm run test:browser
 // (QUANT_SITE_URL and QUANT_LANDING_URL remain accepted for existing CI.)
+//
+// The film lives on another host and never in this repository. These checks
+// answer its URLs with Playwright routing: a short WebM and a WebP poster are
+// drawn and encoded in the browser at test time, so no media is committed.
+//
+// The home page is one line drawn by scrolling. Its checks (the line advances
+// and rewinds, the dot stays in view, switches change what reaches the agent,
+// reduced motion is complete and still, a resize re-measures) run in Chromium
+// and WebKit.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { chromium } = require('playwright');
+const { chromium, webkit } = require('playwright');
+
+const MEDIA = 'https://media.invalid/whelmo/';
+const WIDTHS = [1440, 1024, 768, 390, 320];
+const WORD_BUDGET = 170;
+const STREAMS = ['Places', 'Calls', 'Screen', 'Sleep'];
 
 async function checkType(page) {
   await page.evaluate(() => document.fonts.ready);
@@ -15,14 +29,22 @@ async function checkType(page) {
   assert(await headings.evaluateAll(nodes => nodes.every(node =>
     !node.textContent.trim() || getComputedStyle(node).fontFamily.includes('Skribble Sketch')
   )), 'headings use the notebook hand');
-  assert(await page.locator('p, p span').evaluateAll(nodes =>
+  // The agent's suggestion is a speech bubble in the drawing, so it speaks
+  // in the hand; every other paragraph is body copy.
+  assert(await page.locator('p:not(#say), p:not(#say) span').evaluateAll(nodes =>
     nodes.every(node => getComputedStyle(node).fontFamily.includes('sans-serif'))
   ), 'body copy stays in sans');
+  const small = await page.locator('main p, main p > span').evaluateAll(nodes =>
+    nodes.filter(node => node.textContent.trim() && parseFloat(getComputedStyle(node).fontSize) < 17)
+      .map(node => `${node.textContent.slice(0, 30)}: ${getComputedStyle(node).fontSize}`)
+  );
+  assert.deepEqual(small, [], 'body copy stays at 17px or more');
 }
 
 async function checkNav(page, menu = false) {
   const links = page.locator(menu ? '#nav-menu a' : '#nav-links a');
-  assert.equal(await links.count(), menu ? 4 : 3);
+  assert.deepEqual(await links.allTextContents(),
+    menu ? ['Your day', 'Agents', 'Privacy', 'Start', 'GitHub'] : ['Your day', 'Agents', 'Privacy', 'Start']);
   const offsets = await links.evaluateAll(links => links.map(link => {
     const center = rect => rect.top + rect.height / 2;
     const text = document.createRange();
@@ -31,6 +53,10 @@ async function checkNav(page, menu = false) {
     return center(text.getBoundingClientRect()) - center(target.getBoundingClientRect());
   }));
   assert(offsets.every(offset => Math.abs(offset) <= 2), `link text offsets: ${offsets}`);
+  // Every in-page link lands on a section that exists.
+  const anchors = await links.evaluateAll(links => links.map(link => link.getAttribute('href'))
+    .filter(href => href.startsWith('/#')).map(href => href.slice(2)));
+  for (const id of anchors) assert.equal(await page.locator(`#${id}`).count(), 1, `#${id} exists`);
 }
 
 async function checkTheme(page, mode, name) {
@@ -40,7 +66,7 @@ async function checkTheme(page, mode, name) {
   assert(await button.locator(`#theme-${mode}`).isVisible());
 }
 
-async function checkLayout(page, vertical) {
+async function checkHero(page) {
   const { line, marker, title } = await page.evaluate(() => {
     const rect = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
     return { line: rect('#hero-line-2'), marker: rect('#hero-title svg path'), title: rect('#hero-title') };
@@ -49,70 +75,439 @@ async function checkLayout(page, vertical) {
   assert(marker.right <= title.right + 2 && title.height < marker.height * 2.2, 'two-line hero fits');
   assert(await page.evaluate(() => document.querySelector('#nav-tools').getBoundingClientRect().right <= innerWidth),
     'navigation fits the viewport');
-  const steps = page.locator('#steps');
-  assert.deepEqual(await steps.getByRole('heading').allTextContents(), ['Capture', 'Vault', 'Agents']);
-  const circles = await steps.locator('[id$="-mark"]').evaluateAll(nodes =>
-    nodes.map(node => node.getBoundingClientRect().toJSON())
-  );
-  const arrows = await steps.locator('[id^="step-arrow-"] svg:visible').evaluateAll(nodes =>
-    nodes.map(node => node.querySelector('path').getBoundingClientRect().toJSON())
-  );
-  assert.equal(arrows.length, 2);
-  const [start, end, cross, size] = vertical ? ['top', 'bottom', 'left', 'width'] : ['left', 'right', 'top', 'height'];
-  const center = rect => rect[cross] + rect[size] / 2;
-  arrows.forEach((arrow, index) => {
-    const before = circles[index], after = circles[index + 1];
-    for (const gap of [arrow[start] - before[end], after[start] - arrow[end]]) {
-      assert(gap >= 0 && gap <= 24, `arrow ${index + 1} leaves ${gap}px beside a circle`);
-    }
-    assert(Math.abs(center(arrow) - center(before)) < 6 && Math.abs(center(arrow) - center(after)) < 6,
-      'arrow follows the axis of both circles');
-  });
-  assert.equal(await steps.evaluate(el => el.getAnimations({ subtree: true }).length), 0, 'reduced motion is static');
 }
 
-async function checkMotion(page) {
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const progress = await page.locator('#steps').evaluate(async steps => {
-    const at = async fraction => {
-      const rect = steps.getBoundingClientRect();
-      window.scrollBy({ top: rect.top - innerHeight + fraction * rect.height, behavior: 'instant' });
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      return steps.getAnimations({ subtree: true })
-        .filter(animation => animation.animationName === 'ink-in')
-        .map(animation => animation.effect.getComputedTiming().progress);
-    };
-    return [await at(0.25), await at(1)];
+// The film's box is exactly 16:9 and, on a phone, on screen without scrolling.
+async function checkFilmBox(page) {
+  // The layout box: the frame is drawn a half degree off square.
+  const frame = await page.locator('#film-frame').evaluate(el => ({
+    width: el.offsetWidth, height: el.offsetHeight, bottom: Math.round(el.getBoundingClientRect().bottom + scrollY),
+  }));
+  assert(Math.abs(frame.width / frame.height - 16 / 9) < 0.01, `film is 16:9: ${frame.width}x${frame.height}`);
+  return frame;
+}
+
+// Words a sighted visitor can read in <main>: text that is rendered, not
+// folded away, and not a one-pixel screen-reader note.
+async function visibleWords(page) {
+  return page.evaluate(() => {
+    const main = document.querySelector('main');
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    let count = 0;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (!parent.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+      const rect = parent.getBoundingClientRect();
+      if (rect.width <= 1 || rect.height <= 1) continue;
+      count += node.textContent.split(/\s+/).filter(word => /[\p{L}\p{N}]/u.test(word)).length;
+    }
+    return count;
   });
-  const [first, second] = progress[0];
-  assert(first > 0 && first < 1 && second === 0, `arrows draw in sequence: ${progress}`);
-  assert.deepEqual(progress[1], [1, 1]);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+}
+
+// Every interactive target on the home page is at least 44px both ways.
+async function checkTargets(page) {
+  const small = await page.locator(
+    'main a, main input, main button, main label'
+  ).evaluateAll(nodes => nodes.filter(node => node.checkVisibility())
+    .map(node => {
+      const target = node.matches('label') ? node.closest('[id$="-chip"]') ?? node : node;
+      const rect = target.getBoundingClientRect();
+      return { id: node.id || node.textContent.trim().slice(0, 20), w: rect.width, h: rect.height, label: node.matches('label') };
+    })
+    // A label is a second way to the control it names, which is itself a full target.
+    .filter(target => !target.label && (target.w < 44 || target.h < 44)));
+  assert.deepEqual(small, [], 'targets are at least 44px');
+}
+
+// Text colour against the page's paper, for the text the new page adds.
+async function checkContrast(page) {
+  const low = await page.evaluate(() => {
+    const rgb = value => value.match(/[\d.]+/g).slice(0, 3).map(Number);
+    const luminance = ([r, g, b]) => [r, g, b].map(c => {
+      c /= 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    }).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+    const paper = rgb(getComputedStyle(document.body).backgroundColor);
+    const selectors = ['#hero-lede span', '#day-note', '#moment-0-ask', '#moment-0-answer', '#moment-3-answer',
+      '#vault-words p span', '#vault-privacy', '#share-0-label', '#agent-name', '#say-3', '#start-status span',
+      '#start-consent > span', '#start-guide', '#film-play > span:last-child'];
+    return selectors.flatMap(selector => {
+      const el = document.querySelector(selector);
+      let background = paper;
+      for (let node = el; node; node = node.parentElement) {
+        const color = getComputedStyle(node).backgroundColor;
+        if (!color.includes('rgba(0, 0, 0, 0)') && color !== 'transparent') { background = rgb(color); break; }
+      }
+      const [a, b] = [luminance(rgb(getComputedStyle(el).color)), luminance(background)];
+      const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      return ratio < 4.5 ? [`${selector}: ${ratio.toFixed(2)}`] : [];
+    });
+  });
+  assert.deepEqual(low, [], 'text contrast is at least 4.5:1');
+}
+
+// "You choose what each one sees": four switches, only sleep on. An "on"
+// strand runs through to the agent, an "off" one stops in a scribble, and the
+// one suggestion follows what is shared. `live` is false without script,
+// where the suggestion is CSS alone and nothing writes the live region.
+async function checkSwitches(page, { live = true } = {}) {
+  const switches = page.getByRole('switch');
+  assert.deepEqual(await switches.evaluateAll(nodes => nodes.map(node => node.labels[0].textContent)), STREAMS);
+  const states = () => page.locator('#share-rows > li').evaluateAll(rows => rows.map(row => {
+    const shown = selector => row.querySelector(selector).checkVisibility();
+    return {
+      on: row.querySelector('input').checked,
+      reaches: shown('[id$="-wire"]'),
+      stops: shown('[id$="-knot"]'),
+      said: [...row.querySelectorAll('[id$="-yes"], [id$="-no"]')].filter(el => el.checkVisibility()).map(el => el.textContent),
+    };
+  }));
+  const row = (on, name) => ({
+    on, reaches: on, stops: !on, said: [on ? `${name}: the agent can read it.` : `${name}: the agent sees nothing.`],
+  });
+  assert.deepEqual(await states(), STREAMS.map((name, index) => row(index === 3, name)));
+  // The suggestion shows exactly one piece of advice. The live region stays
+  // quiet on load and says each change politely.
+  const advice = async (expected, { said = true } = {}) => {
+    await page.waitForFunction(text => {
+      const shown = [...document.querySelectorAll('#say > span:not(#say-live)')].filter(el => el.checkVisibility());
+      return shown.length === 1 && shown[0].textContent === text;
+    }, expected);
+    if (live && said) await page.waitForFunction(text => document.querySelector('#say-live').textContent === text, expected);
+  };
+  // What reaches the agent: a strand's last part shows only while it is on.
+  const reaches = async (stream, on) => {
+    if (!live) return;
+    await page.waitForFunction(([stream, on]) => {
+      const tail = document.querySelector(`#spine-${stream}-c`);
+      if (!tail) return false;
+      const opacity = Number(getComputedStyle(tail).opacity);
+      return on ? opacity > 0.5 : opacity === 0;
+    }, [stream, on]);
+  };
+  await advice('You sleep best in bed by 11.', { said: false });
+  await reaches(3, true);
+  await reaches(1, false);
+  assert(!(await page.locator('#agent-shrug').evaluate(el => Number(getComputedStyle(el).opacity))), 'the agent sees sleep');
+
+  const calls = page.getByRole('switch', { name: 'Calls' });
+  await calls.focus();
+  await page.keyboard.press('Space');
+  assert(await calls.isChecked());
+  assert(await page.locator('#share-1-switch').evaluate(el => getComputedStyle(el).outlineStyle === 'dashed'),
+    'the switch shows keyboard focus');
+  assert.deepEqual((await states())[1], row(true, 'Calls'));
+  await advice('Late calls cost you 40 min of sleep.');
+  await reaches(1, true);
+  // The name toggles its switch too.
+  await page.locator('#share-3-label').click();
+  assert(!(await page.getByRole('switch', { name: 'Sleep' }).isChecked()));
+  await advice('Your calls run long after four.');
+  await reaches(3, false);
+  await calls.press('Space');
+  await advice('Nothing shared. Nothing seen.');
+  await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('#agent-shrug')).opacity) === 1);
+  assert.deepEqual(await states(), STREAMS.map(name => row(false, name)));
+  // Put the defaults back.
+  await page.locator('#share-3-label').click();
+  await advice('You sleep best in bed by 11.');
+}
+
+// How much of the line is drawn, and where the dot is in the window.
+const tip = page => page.evaluate(() => {
+  let drawn = 0;
+  let total = 0;
+  for (const path of document.querySelectorAll('#spine .spine-line')) {
+    const dash = parseFloat(path.getAttribute('stroke-dasharray'));
+    const offset = parseFloat(path.getAttribute('stroke-dashoffset'));
+    total += dash - 1;
+    drawn += Math.min(dash - 1, Math.max(0, dash - offset));
+  }
+  const dot = document.querySelector('#spine-dot').getBoundingClientRect();
+  return {
+    drawn, total, x: dot.left + dot.width / 2, y: dot.top + dot.height / 2,
+    width: innerWidth, height: innerHeight, scroll: scrollY,
+  };
+});
+
+// The dot eases after the scroll: wait until it has rested for three reads
+// in a row, so one slow frame is not taken for rest.
+async function settle(page) {
+  let before = await tip(page);
+  let still = 0;
+  for (let tries = 0; tries < 60 && still < 3; tries++) {
+    await page.waitForTimeout(60);
+    const now = await tip(page);
+    still = Math.abs(now.drawn - before.drawn) < 0.5 && Math.abs(now.y - before.y) < 0.5 ? still + 1 : 0;
+    before = now;
+  }
+  return before;
+}
+
+const scrollTo = (page, top) => page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), top);
+
+// With motion allowed, scrolling draws the line and scrolling back rewinds it,
+// the dot stays in view the whole way, a switch flip shakes its strand, and a
+// resize measures the page again.
+async function checkJourney(type, baseURL, viewport, theme = 'light') {
+  const browser = await type.launch({ headless: true });
+  const label = `${type.name()} ${viewport.width}x${viewport.height} ${theme}`;
+  try {
+    const context = await browser.newContext({ viewport, colorScheme: theme, reducedMotion: 'no-preference' });
+    await context.route(`${MEDIA}**`, route => route.fulfill({ status: 404, body: '' }));
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(baseURL, { waitUntil: 'networkidle' });
+    await page.locator('html[data-hydrated="true"][data-spine="moving"]').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    // Content never waits on scroll: every word is there from the start.
+    const hidden = await page.locator('main :is(h1, h2, p, [id$="-ask"], [id$="-answer"])').evaluateAll(nodes =>
+      nodes.filter(node => node.textContent.trim() && !node.closest('#say, #film-summary') &&
+        !node.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map(node => node.id || node.textContent.slice(0, 20)));
+    assert.deepEqual(hidden, [], `${label}: words wait for nothing`);
+
+    const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+    const SAMPLES = 24;
+    const seen = [];
+    for (let step = 0; step < SAMPLES; step++) {
+      await scrollTo(page, Math.round(end * step / (SAMPLES - 1)));
+      const at = await settle(page);
+      seen.push(at);
+      assert(at.x >= 0 && at.x <= at.width && at.y >= 0 && at.y <= at.height,
+        `${label}: the dot is in view at ${at.scroll}px: ${Math.round(at.x)},${Math.round(at.y)}`);
+      if (step > 0) assert(at.drawn >= seen[step - 1].drawn - 0.5, `${label}: the line advances at ${at.scroll}px`);
+    }
+    assert(seen[0].drawn < seen[0].total * 0.1, `${label}: little is drawn at the top`);
+    assert(seen.at(-1).drawn > seen.at(-1).total - 2, `${label}: the line is whole at the bottom`);
+    const middle = seen[SAMPLES >> 1];
+    await scrollTo(page, middle.scroll);
+    const back = await settle(page);
+    assert(back.drawn < seen.at(-1).drawn * 0.8 && Math.abs(back.drawn - middle.drawn) < middle.total * 0.02,
+      `${label}: scrolling back rewinds the line: ${Math.round(back.drawn)} vs ${Math.round(middle.drawn)}`);
+    assert(back.y >= 0 && back.y <= back.height, `${label}: the dot is in view after rewinding`);
+
+    // The stretch past the hop: the dot becomes the mark's sun.
+    await scrollTo(page, end);
+    await settle(page);
+    assert(await page.locator('#start-mark[data-lit]').count(), `${label}: the mark lights at the end`);
+
+    // A switch flip shakes its strand and changes what reaches the agent.
+    await page.locator('#agents-board').scrollIntoViewIfNeeded();
+    await checkSwitches(page);
+    await page.getByRole('switch', { name: 'Screen' }).click();
+    // The flip re-measures on the next frame; the rebuilt strand shakes.
+    await page.waitForFunction(() => {
+      const strand = document.querySelector('#spine-2-a');
+      return strand?.hasAttribute('data-twitch') && strand.getAnimations().some(animation => animation.animationName === 'twitch');
+    }, null, { polling: 'raf', timeout: 2000 });
+    await page.getByRole('switch', { name: 'Screen' }).click();
+
+    // A new width measures the page again: the line follows the new layout.
+    const narrow = viewport.width < 900;
+    await page.setViewportSize(narrow ? { width: 320, height: 640 } : { width: 1024, height: 768 });
+    await page.waitForFunction(total => {
+      let sum = 0;
+      for (const path of document.querySelectorAll('#spine .spine-line')) sum += parseFloat(path.getAttribute('stroke-dasharray')) - 1;
+      return Math.abs(sum - total) > 1;
+    }, seen[0].total);
+    // The drawing covers the home page at its new size, footer aside.
+    await page.waitForFunction(() => {
+      const [spine, home] = ['#spine', '#home'].map(id => document.querySelector(id).getBoundingClientRect());
+      return Math.abs(spine.width - home.width) < 2 && Math.abs(spine.height - home.height) < 2;
+    });
+    const resized = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+    await scrollTo(page, Math.round(resized / 2));
+    const after = await settle(page);
+    assert(after.y >= 0 && after.y <= after.height && after.x >= 0 && after.x <= after.width,
+      `${label}: the dot is in view after a resize`);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${label}: no overflow after a resize`);
+    assert.deepEqual(errors, [], `${label}: no page errors`);
+    await context.close();
+    console.log(`Journey ${label}: ${SAMPLES} positions in view, line ${Math.round(seen.at(-1).total)}px`);
+  } finally {
+    await browser.close();
+  }
+}
+
+// Under reduced motion the drawing is finished and still: the whole line,
+// every pin, the notebook locked, the mark lit, and nothing moves on scroll.
+async function checkStill(page, label) {
+  await page.locator('html[data-spine="still"]').waitFor();
+  const whole = () => page.evaluate(() => [...document.querySelectorAll('#spine .spine-line')].every(path =>
+    parseFloat(path.getAttribute('stroke-dasharray')) - parseFloat(path.getAttribute('stroke-dashoffset')) >= -0.01));
+  assert(await whole(), `${label}: the whole line is drawn`);
+  assert.equal(await page.locator('#home [data-pop]:not([data-on])').count(), 0, `${label}: every drawing is complete`);
+  assert(await page.locator('#start-mark[data-lit]').count(), `${label}: the mark is lit`);
+  assert.equal(await page.locator('#vault-lock').evaluate(el => getComputedStyle(el).opacity), '1', `${label}: the notebook is locked`);
+  const before = await tip(page);
+  await scrollTo(page, 2000);
+  await page.waitForTimeout(300);
+  const after = await tip(page);
+  assert(Math.abs(after.drawn - before.drawn) < 0.01, `${label}: nothing draws on scroll`);
+  assert.equal(await page.evaluate(() => document.getAnimations().filter(animation => animation.playState === 'running').length), 0,
+    `${label}: nothing moves`);
+  await scrollTo(page, 0);
+}
+
+// Reduced motion and the switches, in another engine.
+async function checkStillIn(type, baseURL) {
+  const browser = await type.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+    await page.route(`${MEDIA}**`, route => route.fulfill({ status: 404, body: '' }));
+    await page.goto(baseURL, { waitUntil: 'networkidle' });
+    await page.locator('html[data-hydrated="true"]').waitFor();
+    await checkStill(page, type.name());
+    await checkSwitches(page);
+  } finally {
+    await browser.close();
+  }
+}
+
+// Draw and encode a short WebM and a WebP poster in the browser.
+async function makeMedia(browser) {
+  const page = await browser.newPage();
+  const { webm, poster } = await page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 180 });
+    const pen = canvas.getContext('2d');
+    const paint = t => {
+      pen.fillStyle = '#fffdf6';
+      pen.fillRect(0, 0, 320, 180);
+      pen.fillStyle = '#e04f2c';
+      pen.beginPath();
+      pen.arc(40 + (t % 240), 90, 12, 0, Math.PI * 2);
+      pen.fill();
+    };
+    paint(0);
+    const poster = canvas.toDataURL('image/webp').split(',')[1];
+    const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: 'video/webm' });
+    const chunks = [];
+    recorder.ondataavailable = event => chunks.push(event.data);
+    const done = new Promise(resolve => { recorder.onstop = resolve; });
+    recorder.start();
+    let t = 0;
+    const timer = setInterval(() => paint(t += 8), 33);
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    clearInterval(timer);
+    recorder.stop();
+    await done;
+    const bytes = new Uint8Array(await new Blob(chunks, { type: 'video/webm' }).arrayBuffer());
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return { webm: btoa(binary), poster };
+  });
+  await page.close();
+  return { webm: Buffer.from(webm, 'base64'), poster: Buffer.from(poster, 'base64') };
+}
+
+// Answer the film's URLs: the media, or nothing at all.
+async function serveMedia(target, media, { fail = false } = {}) {
+  await target.route(`${MEDIA}**`, route => {
+    const url = route.request().url();
+    if (!fail && url.endsWith('.webm')) {
+      return route.fulfill({ status: 200, contentType: 'video/webm', body: media.webm });
+    }
+    if (!fail && url.endsWith('.webp')) {
+      return route.fulfill({ status: 200, contentType: 'image/webp', body: media.poster });
+    }
+    return route.fulfill({ status: 404, body: '' });
+  });
+}
+
+const film = page => page.locator('#film-video');
+const filmState = page => film(page).evaluate(video => ({
+  paused: video.paused, muted: video.muted, loop: video.loop, controls: video.controls,
+  preload: video.preload, time: video.currentTime, role: video.getAttribute('role'),
+}));
+
+// With motion allowed, the film plays muted and looping while mostly in view,
+// pauses when scrolled away, and "Play with sound" starts it over with sound.
+async function checkFilmPlays(browser, baseURL, media) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'no-preference' });
+  await serveMedia(context, media);
+  const page = await context.newPage();
+  await page.goto(baseURL, { waitUntil: 'networkidle' });
+  await page.locator('html[data-hydrated="true"]').waitFor();
+  await page.waitForFunction(() => {
+    const video = document.querySelector('#film-video');
+    return !video.paused && video.muted && video.loop;
+  });
+  const playing = await filmState(page);
+  assert.equal(playing.role, null, 'once it can play, the native controls name it');
+  assert.equal(playing.preload, 'metadata');
+  await page.waitForFunction(() => document.querySelector('#film-video').controls, null, { timeout: 5000 });
+  await page.locator('#vault').scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => document.querySelector('#film-video').paused);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForFunction(() => !document.querySelector('#film-video').paused);
+  await page.waitForFunction(() => document.querySelector('#film-video').currentTime > 0.3);
+  await page.locator('#film-play').click();
+  await page.waitForFunction(() => document.querySelector('#film').dataset.film === 'sound');
+  const sound = await filmState(page);
+  assert(!sound.muted && !sound.loop && sound.time < 0.3, `restarted with sound: ${JSON.stringify(sound)}`);
+  await page.waitForFunction(() => !document.querySelector('#film-video').paused);
+  assert(!(await page.locator('#film-play').isVisible()), 'the sound button steps aside while it plays');
+  await context.close();
+}
+
+// Under reduced motion, or Save-Data, the film never starts by itself.
+async function checkFilmWaits(browser, baseURL, media, how) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: how === 'reduce' ? 'reduce' : 'no-preference' });
+  if (how === 'save-data') {
+    await context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'connection', {
+      configurable: true, get: () => ({ saveData: true }),
+    }));
+  }
+  await serveMedia(context, media);
+  const page = await context.newPage();
+  await page.goto(baseURL, { waitUntil: 'networkidle' });
+  await page.locator('html[data-hydrated="true"]').waitFor();
+  await page.waitForTimeout(1500);
+  const state = await filmState(page);
+  assert(state.paused && state.preload === 'none', `${how}: the film waits: ${JSON.stringify(state)}`);
+  assert.equal(await page.locator('#film').getAttribute('data-film'), 'ready');
+  assert(await page.locator('#film-poster').isVisible(), 'the poster stands in');
+  await page.locator('#film-play').click();
+  await page.waitForFunction(() => !document.querySelector('#film-video').paused);
+  assert(!(await filmState(page)).muted, `${how}: an explicit press plays with sound`);
+  await context.close();
+}
+
+// With no film and no poster, the frame keeps its size and its drawing.
+async function checkFilmFails(browser, baseURL, media, frame) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'no-preference' });
+  await serveMedia(context, media, { fail: true });
+  const page = await context.newPage();
+  await page.goto(baseURL, { waitUntil: 'networkidle' });
+  await page.locator('html[data-hydrated="true"]').waitFor();
+  await page.waitForFunction(() => document.querySelector('#film').dataset.film === 'failed');
+  assert(!(await film(page).isVisible()), 'the empty player is put away');
+  assert(!(await page.locator('#film-play').isVisible()), 'nothing offers to play what failed');
+  assert(!(await page.locator('#film-poster').isVisible()), 'no broken poster');
+  assert(await page.locator('#film-standin svg').first().isVisible(), 'the drawn stand-in shows');
+  assert(!(await filmState(page)).controls, 'no player chrome over a failed film');
+  assert.deepEqual(await checkFilmBox(page), frame, 'the frame keeps its size when the film fails');
+  await page.screenshot({ path: path.join(process.env.OUTPUT, 'film-failed.png') });
+  await context.close();
 }
 
 (async () => {
   const baseURL = process.env.WHELMO_SITE_URL || process.env.QUANT_SITE_URL ||
     process.env.QUANT_LANDING_URL || 'http://127.0.0.1:4202';
   const output = path.resolve(__dirname, '../../test-results');
+  process.env.OUTPUT = output;
   await fs.mkdir(output, { recursive: true });
   const browser = await chromium.launch({ timeout: 20000, headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
   try {
     console.log("Browser launched");
+    const media = await makeMedia(browser);
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: 'light', reducedMotion: 'reduce' });
+    await serveMedia(context, media);
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
-    const checkFrames = () => page.waitForFunction(() =>
-      getComputedStyle(document.querySelector('#grant > div')).position === 'relative' &&
-      getComputedStyle(document.querySelector('#grant svg')).position === 'absolute'
-    );
-    // Capture the entire sequence even when it is taller than a phone screen.
-    const captureSteps = async name => {
-      const clip = await page.locator('#how-it-works').evaluate(section => {
-        const rect = section.getBoundingClientRect();
-        return { x: rect.x, y: rect.y + scrollY, width: rect.width, height: rect.height + 24 };
-      });
-      await page.screenshot({ path: path.join(output, name), fullPage: true, clip });
-    };
     console.log("Page created");
     const errors = [];
     page.on('pageerror', error => { errors.push(error.message); console.error('pageerror:', error.message); });
@@ -131,7 +526,6 @@ async function checkMotion(page) {
     // Registering the API must not turn every unknown path into a hit.
     assert.equal((await context.request.get(`${baseURL}/api/not-a-function`)).status(), 404);
     await page.locator('html[data-hydrated="true"]').waitFor({ timeout: 30000 });
-    await checkFrames();
     assert((await page.title()).includes('whelmo'));
     assert((await page.title()).includes('Make sense of your life'));
     assert((await page.locator('meta[name="description"]').getAttribute('content')).includes('whelmo'));
@@ -139,98 +533,86 @@ async function checkMotion(page) {
     assert.equal(await page.locator('h1').count(), 1);
     await checkType(page);
     await checkNav(page);
-    await checkLayout(page, false);
+    await checkHero(page);
+    const frame = await checkFilmBox(page);
+    assert(frame.bottom <= 1000, 'the film is in the first screen');
     await checkTheme(page, 'system', 'Colour theme: system. Press to use light mode.');
+    const words = await visibleWords(page);
+    assert(words <= WORD_BUDGET, `${words} visible words in <main>, budget ${WORD_BUDGET}`);
+    console.log(`Visible words in <main>: ${words}`);
+    await checkTargets(page);
+    await checkContrast(page);
+    // Reduced motion: nothing moves, and the page is complete.
+    await page.waitForFunction(() => document.querySelector('#film').dataset.film === 'ready');
+    assert((await filmState(page)).paused, 'reduced motion: the film waits');
+    await checkStill(page, 'chromium');
+    await checkSwitches(page);
+    assert.equal(await page.locator('#home').evaluate(el => el.getAnimations({ subtree: true }).length), 0, 'reduced motion is static');
     await page.screenshot({ path: path.join(output, 'desktop-hero.png') });
-    await page.screenshot({ path: path.join(output, 'desktop-light.png'), fullPage: true });
-    await captureSteps('desktop-light-steps.png');
-    await checkMotion(page);
     await page.locator('#theme-toggle').press('Enter');
     assert(await page.locator('#theme-toggle').evaluate(el => el.matches(':focus-visible')));
     await checkTheme(page, 'light', 'Colour theme: light. Press to use dark mode.');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
-    await checkFrames();
     await page.locator('#theme-toggle').click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
-    await checkFrames();
     await checkTheme(page, 'dark', 'Colour theme: dark. Press to follow your system.');
-    await captureSteps('desktop-dark-steps.png');
+    await checkContrast(page);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(output, 'desktop-dark-hero.png') });
-    await page.screenshot({ path: path.join(output, 'desktop-dark.png'), fullPage: true });
     await page.reload({ waitUntil: 'networkidle' });
     await page.locator('html[data-hydrated="true"]').waitFor();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
-    await checkFrames();
     await checkTheme(page, 'dark', 'Colour theme: dark. Press to follow your system.');
-    await page.locator('#faq-0-button').click();
-    await page.waitForFunction(() => document.querySelector('#faq-0-button')?.getAttribute('aria-expanded') === 'true');
-    assert(await page.locator('#faq-0-answer').isVisible());
-    await page.locator('#faq-0-button').click();
-    await page.waitForFunction(() => !document.querySelector('#faq-0-answer'));
-    const input = page.getByRole('textbox', { name: 'Your correction to the held claim' });
-    await input.pressSequentially('Tea only on trains', { delay: 30 });
-    assert.equal(await input.inputValue(), 'Tea only on trains');
-    await checkFrames();
-    for (let i = 0; i < 'Tea only on trains'.length; i++) await input.press('ArrowLeft');
-    await input.pressSequentially('Hot ', { delay: 30 });
-    assert.equal(await input.inputValue(), 'Hot Tea only on trains');
-    await input.press('Delete');
-    await input.pressSequentially('t');
-    assert.equal(await input.inputValue(), 'Hot tea only on trains');
-    // Typing keeps the field's own node and caret, so a caret restore queued
-    // by one key must never replay over the visitor's next selection. Holding
-    // zero-delay timers puts that restore after the select-all, the order a
-    // busy main thread can produce on its own.
-    await page.evaluate(() => {
-      window.__heldTimers = [];
-      window.__setTimeout = window.setTimeout;
-      window.setTimeout = (callback, delay, ...args) => {
-        if (delay === 0 && typeof callback === 'function') {
-          window.__heldTimers.push(() => callback(...args));
-          return 0;
-        }
-        return window.__setTimeout(callback, delay, ...args);
-      };
-    });
-    for (let i = 0; i < 3; i++) await input.press('ArrowLeft');
-    await input.press('X');
-    assert.equal(await input.inputValue(), 'HoXt tea only on trains');
-    const selection = () => page.evaluate(() => {
-      const field = document.querySelector('#claim-field input');
-      return [field.selectionStart, field.selectionEnd];
-    });
-    await input.press('ControlOrMeta+A');
-    assert.deepEqual(await selection(), [0, 23]);
-    const afterRestore = await page.evaluate(() => {
-      const held = window.__heldTimers.splice(0);
-      window.setTimeout = window.__setTimeout;
-      for (const callback of held) callback();
-      const field = document.querySelector('#claim-field input');
-      return [field.selectionStart, field.selectionEnd];
-    });
-    assert.deepEqual(afterRestore, [0, 23], 'a queued caret restore must not override the select-all');
-    await input.press('Z');
-    assert.equal(await input.inputValue(), 'Z', 'typing replaces the selection the visitor made');
-    await input.press('ControlOrMeta+A');
-    await input.pressSequentially('Tea only on trains', { delay: 30 });
-    assert.equal(await input.inputValue(), 'Tea only on trains');
-    await page.getByRole('button', { name: 'Correct this', exact: true }).click();
-    await page.waitForFunction(() => document.querySelector('#claim-fixed-text')?.textContent.includes('Tea only on trains'));
+
+    // Every width, both themes: no sideways scrolling, and a full-page record.
+    for (const theme of ['light', 'dark']) {
+      if (theme === 'light') {
+        await page.locator('#theme-toggle').click();
+        await page.waitForFunction(() => !document.documentElement.dataset.theme);
+        await page.emulateMedia({ colorScheme: 'light' });
+      } else {
+        await page.emulateMedia({ colorScheme: 'dark' });
+      }
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: width < 700 ? 844 : 1000 });
+        await page.evaluate(() => window.scrollTo(0, 0));
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `no horizontal overflow at ${width} (${theme})`);
+        await checkFilmBox(page);
+        await page.screenshot({ path: path.join(output, `home-${theme}-${width}.png`), fullPage: true });
+      }
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+
     await page.locator('#nav-links').getByRole('link', { name: 'Privacy', exact: true }).click();
     await page.waitForURL('**/privacy');
     assert((await page.locator('h1').textContent()).includes('plain language'));
     await checkType(page);
-    await page.goto(baseURL + '/support');
+    // The questions people ask live on /support, folded shut.
+    await page.goto(baseURL + '/support', { waitUntil: 'networkidle' });
+    await page.locator('html[data-hydrated="true"]').waitFor();
     await checkType(page);
+    assert.equal(await page.locator('#faq [id$="-button"]').count(), 5);
+    assert.equal(await page.locator('[id^="faq-"][id$="-answer"]').count(), 0);
+    assert.equal(await page.locator('#faq-0-button').textContent(), 'Is whelmo open source?', 'each question is written once');
+    await page.locator('#faq-0-button').click();
+    await page.waitForFunction(() => document.querySelector('#faq-0-button')?.getAttribute('aria-expanded') === 'true');
+    assert(await page.locator('#faq-0-answer').isVisible());
+    assert((await page.locator('#faq-0-answer').textContent()).includes('Unlicense'));
+    await page.locator('#faq-0-button').click();
+    await page.waitForFunction(() => !document.querySelector('#faq-0-answer'));
+    await page.screenshot({ path: path.join(output, 'support.png'), fullPage: true });
     const privacy = await context.request.get(`${baseURL}/privacy`);
     assert.equal(privacy.status(), 200);
     assert((await privacy.text()).includes('Where it lives'));
     const missing = await context.request.get(`${baseURL}/not-a-page`);
     assert.equal(missing.status(), 404);
+
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(baseURL, { waitUntil: 'networkidle' });
     await page.locator('html[data-hydrated="true"]').waitFor();
+    const phoneFrame = await checkFilmBox(page);
+    assert(phoneFrame.bottom <= 844, `the film is on a phone's first screen: ${phoneFrame.bottom}`);
     await page.locator('#menu-toggle').click();
     await page.waitForFunction(() => document.querySelector('#menu-toggle')?.getAttribute('aria-expanded') === 'true');
     assert(await page.locator('#nav-menu').isVisible());
@@ -238,39 +620,49 @@ async function checkMotion(page) {
     await page.screenshot({ path: path.join(output, 'mobile-menu.png') });
     await page.locator('#menu-toggle').click();
     await page.waitForFunction(() => !document.querySelector('#nav-menu'));
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no mobile horizontal overflow');
-    await page.screenshot({ path: path.join(output, 'mobile-dark-hero.png') });
-    await checkLayout(page, true);
-    await captureSteps('mobile-dark-steps.png');
-    await page.locator('#permissions').screenshot({ path: path.join(output, 'mobile-dark-agents.png') });
-    await page.screenshot({ path: path.join(output, 'mobile.png'), fullPage: true });
+    await checkHero(page);
+    await checkTargets(page);
     await page.locator('#theme-toggle').click();
-    await checkTheme(page, 'system', 'Colour theme: system. Press to use light mode.');
+    await checkTheme(page, 'light', 'Colour theme: light. Press to use dark mode.');
     const paper = await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor);
-    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.locator('#theme-toggle').click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     assert.notEqual(await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor), paper);
     await page.locator('#theme-toggle').click();
-    await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({ path: path.join(output, 'mobile-light-hero.png') });
-    await captureSteps('mobile-light-steps.png');
-    await page.setViewportSize({ width: 320, height: 700 });
-    for (const theme of ['light', 'dark']) {
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await checkLayout(page, true);
-      await page.screenshot({ path: path.join(output, `narrow-${theme}-hero.png`) });
-      await captureSteps(`narrow-${theme}-steps.png`);
-      if (theme === 'light') await page.locator('#theme-toggle').click();
-    }
-    const staticPage = await browser.newPage({ javaScriptEnabled: false, reducedMotion: 'reduce' });
+    await checkTheme(page, 'system', 'Colour theme: system. Press to use light mode.');
+
+    // The film, with motion allowed, held back, and failing.
+    await checkFilmPlays(browser, baseURL, media);
+    await checkFilmWaits(browser, baseURL, media, 'reduce');
+    await checkFilmWaits(browser, baseURL, media, 'save-data');
+    await checkFilmFails(browser, baseURL, media, frame);
+
+    // Without script: the same page, the same box, and the inputs still work.
+    const staticPage = await browser.newPage({ javaScriptEnabled: false, reducedMotion: 'reduce', viewport: { width: 1440, height: 1000 } });
+    await serveMedia(staticPage, media);
     await staticPage.goto(baseURL);
     await checkTheme(staticPage, 'system', 'Colour theme: system. Press to use light mode.');
-    await checkLayout(staticPage, false);
+    await checkHero(staticPage);
+    assert.deepEqual(await checkFilmBox(staticPage), frame, 'hydration does not move the film');
+    assert.equal(await staticPage.locator('#film-play').getAttribute('href'), `${MEDIA}whelmo-film-v1.mp4`,
+      'without script, Play with sound opens the film in the browser player');
+    assert(await staticPage.locator('#film-poster').isVisible());
+    // Every moment of the day is there, and the switches still pick the suggestion.
+    for (const moment of [0, 1, 2, 3]) assert(await staticPage.locator(`#moment-${moment}-answer`).isVisible());
+    assert.equal(await staticPage.locator('#spine').count(), 0, 'without script there is no drawn spine');
+    await checkSwitches(staticPage, { live: false });
     await staticPage.goto(baseURL + '/not-a-page');
     await checkType(staticPage);
     await staticPage.close();
     assert.deepEqual(errors, []);
-    console.log('PASS: hydration, themes/persistence, type, nav alignment, step layout and motion, FAQ, correction demo, routes, 404, menu, mobile layout');
+    // The journey, in both engines.
+    for (const type of [chromium, webkit]) {
+      await checkJourney(type, baseURL, { width: 1440, height: 900 });
+      await checkJourney(type, baseURL, { width: 390, height: 844 });
+    }
+    await checkJourney(chromium, baseURL, { width: 1440, height: 900 }, 'dark');
+    await checkStillIn(webkit, baseURL);
+    console.log('PASS: hydration, themes/persistence, type, nav, word budget, targets, contrast, agent switches and suggestion, film autoplay/reduced motion/Save-Data/failure/no-script, FAQ on /support, routes, 404, menu, no overflow at every width; journey (draws, rewinds, dot in view, twitch, resize, still under reduced motion) in Chromium and WebKit');
     console.log(`Screenshots: ${output}`);
     await context.close();
   } finally {

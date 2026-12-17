@@ -38,9 +38,10 @@ pub fn Nav(navigation: &Navigation) -> Element {
 						.id("nav-links")
 						.role(Role::Navigation)
 						.aria_label("Primary")
-						.child(section_link("How it works", "/#how-it-works"))
+						.child(section_link("Your day", "/#day"))
+						.child(section_link("Agents", "/#agents"))
 						.child(privacy_link(navigation))
-						.child(source_link("Open source")),
+						.child(section_link("Start", "/#start")),
 				)
 				.child(
 					View()
@@ -87,9 +88,10 @@ pub fn Nav(navigation: &Navigation) -> Element {
 						.id("nav-menu")
 						.role(Role::Navigation)
 						.aria_label("Sections")
-						.child(section_link("How it works", "/#how-it-works"))
+						.child(section_link("Your day", "/#day"))
+						.child(section_link("Agents", "/#agents"))
 						.child(privacy_link(&navigation))
-						.child(source_link("Open source"))
+						.child(section_link("Start", "/#start"))
 						.child(source_link("GitHub"))
 				}
 			})
@@ -181,7 +183,7 @@ fn source_link(label: &str) -> Element {
 		.child(Text(label))
 }
 
-/// The footer: the lockup, the licence, and the same few links.
+/// The footer: the lockup and a tagline, the few links, and the licence.
 #[component]
 pub fn Footer(navigation: &Navigation) -> Element {
 	View().id("footer").role(Role::ContentInfo).child(
@@ -192,11 +194,8 @@ pub fn Footer(navigation: &Navigation) -> Element {
 					.id("footer-brand")
 					.child(home_link(navigation, "footer-home"))
 					.child(
-						Text(
-							"Make sense of your life. Your history stays on your own devices, and \
-							 AI sees only what you grant.",
-						)
-						.id("footer-tagline"),
+						Text("Your life, kept private. Agents see what you share.")
+							.id("footer-tagline"),
 					),
 			)
 			.child(
@@ -206,16 +205,8 @@ pub fn Footer(navigation: &Navigation) -> Element {
 					.aria_label("Footer")
 					.child(privacy_link(navigation))
 					.child(support_link(navigation))
-					.child(source_link("GitHub"))
-					.child(section_link("How it works", "/#how-it-works")),
+					.child(source_link("GitHub")),
 			)
-			.child(
-				Text(
-					"whelmo is released under the Unlicense: public domain, no strings. Early \
-					 days: the vault, access control, daemon, CLI, MCP server and Mac capture are \
-					 tested end to end.",
-				)
-				.id("footer-licence"),
-			),
+			.child(Text("Open source under the Unlicense: public domain.").id("footer-licence")),
 	)
 }

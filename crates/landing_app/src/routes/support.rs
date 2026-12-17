@@ -1,4 +1,5 @@
-//! `/support`: where to get help and what the phone app needs.
+//! `/support`: where to get help, what the phone app needs, and the
+//! questions people ask.
 
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
@@ -7,6 +8,7 @@ use leptoskit_skribble::HighlightKind;
 use leptoskit_skribble::WiredDivider;
 use leptoskit_skribble::WiredHighlight;
 
+use crate::components::Faq;
 use crate::components::Para;
 use crate::theme;
 
@@ -139,6 +141,22 @@ pub fn Page(navigation: &crate::routes::Navigation) -> Element {
 				))),
 		)
 		.child(View().id("support-topics").children(topics))
+		.child(
+			View()
+				.id("support-questions")
+				.role(Role::Region)
+				.aria_label("Questions people ask")
+				.child(
+					View().aria_hidden(true).child(
+						WiredDivider::builder()
+							.seed(280)
+							.theme(ink.skribble)
+							.build(),
+					),
+				)
+				.child(Heading(2, "Questions people ask"))
+				.child(Faq()),
+		)
 		.child(
 			View()
 				.id("support-foot")

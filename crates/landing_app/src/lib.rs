@@ -9,6 +9,7 @@ pub mod components;
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(missing_docs, clippy::useless_conversion)]
 pub mod routes;
+pub mod spine;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
 #[cfg(not(target_arch = "wasm32"))]
@@ -74,8 +75,8 @@ pub fn shell() -> leptoskit::web::HtmlNode {
 		meta.set_title("whelmo — Make sense of your life.");
 		meta.set_meta(
 			"description",
-			"whelmo turns overwhelming streams of daily data into a private, searchable history \
-			 on your own devices. You choose, grant by grant, what your AI can read.",
+			"whelmo keeps your days on your own devices, encrypted and searchable. You choose, \
+			 grant by grant, what each AI agent can read.",
 		);
 		meta.set_meta("color-scheme", "light dark");
 		meta.add_head_node(
@@ -120,12 +121,17 @@ mod tests {
 	use leptoskit_router::Routable;
 
 	use super::*;
-	use crate::components::Closing;
+	use crate::components::CAPTURE_WARNING;
+	use crate::components::FILM_BASE;
+	use crate::components::FILM_MP4;
+	use crate::components::FILM_POSTER;
+	use crate::components::FILM_WEBM;
 	use crate::components::Hero;
 	use crate::components::MACOS_DOWNLOAD;
 	use crate::components::MACOS_RELEASE_AVAILABLE;
 	use crate::components::REPOSITORY;
 	use crate::components::SOURCE_GUIDE;
+	use crate::components::Start;
 	use crate::components::install_copy;
 
 	#[test]
@@ -161,6 +167,26 @@ mod tests {
 	}
 
 	#[test]
+	fn the_questions_live_on_support_folded_shut() {
+		let support = render_page(routes::Route::Support);
+		for question in [
+			"Is whelmo open source?",
+			"Does any server ever hold my key?",
+			"Can I get my data out, and delete it?",
+			"What if an agent has a shell on my machine?",
+			"Does it work without the internet?",
+		] {
+			assert!(support.contains(question), "{question} is on /support");
+		}
+		assert!(support.contains("id=\"faq-4-button\""));
+		assert!(
+			!support.contains("id=\"faq-0-answer\""),
+			"answers start folded"
+		);
+		assert!(!render_page(routes::Route::Home).contains("id=\"faq\""));
+	}
+
+	#[test]
 	fn brand_links_point_to_whelmo_and_keep_archive_name() {
 		for url in [SOURCE_GUIDE, MACOS_DOWNLOAD] {
 			assert!(
@@ -177,99 +203,182 @@ mod tests {
 	}
 
 	#[test]
-	fn home_explains_the_whelmo_promise() {
+	fn home_shows_the_promise_in_drawings() {
 		let home = render_page(routes::Route::Home);
-		assert!(home.contains("whelmo turns those streams"));
 		assert!(home.contains("Make sense of "));
 		assert!(home.contains("your life."));
-		assert!(home.contains("private, searchable history on your own devices"));
-		assert!(home.contains("explicit grant you approve"));
+		assert!(home.contains("Agents see only what you share."));
+		for heading in [
+			"Your day leaves a trail.",
+			"Locked, on your devices.",
+			"You choose what each one sees.",
+			"Better decisions, from your own life.",
+			"Start on your Mac.",
+		] {
+			assert!(home.contains(heading), "{heading}");
+		}
+		for question in [
+			"Where was I yesterday?",
+			"Who did I talk to?",
+			"Could I say it better?",
+			"How did I sleep?",
+		] {
+			assert!(home.contains(question), "{question}");
+		}
+		assert_eq!(
+			home.matches("illustrated examples").count(),
+			1,
+			"labelled once"
+		);
 		assert!(home.contains("https://github.com/leptoskit/whelmo"));
 		assert!(!home.contains("https://github.com/leptoskit/quant"));
-		assert!(home.contains("keeps its original name, quant"));
 		assert!(!home.contains(MACOS_DOWNLOAD));
+		assert!(home.contains("href=\"/privacy\""));
+	}
+
+	#[test]
+	fn only_sleep_starts_shared() {
+		let home = render_page(routes::Route::Home);
+		assert_eq!(checked(&home, "share-3"), Some(true), "sleep");
+		for id in ["share-0", "share-1", "share-2"] {
+			assert_eq!(checked(&home, id), Some(false), "{id}");
+		}
+		assert_eq!(home.matches("role=\"switch\"").count(), 4);
+		assert!(home.contains("for=\"share-3\""));
+		assert!(!home.contains("type=\"radio\""), "the day needs no picker");
+	}
+
+	#[test]
+	fn the_line_is_written_into_every_scene_in_order() {
+		let home = render_page(routes::Route::Home);
+		let mut last = 0;
+		for id in [
+			"hero-line-2",
+			"film-frame",
+			"day-head",
+			"moment-0-sheet",
+			"bend-1",
+			"moment-3-sheet",
+			"vault-book",
+			"agents-head",
+			"share-0-in",
+			"share-3-in",
+			"payoff-head",
+			"payoff-line",
+			"start-title",
+			"start-consent",
+			"start-mark",
+		] {
+			let at = home
+				.find(&format!("id=\"{id}\""))
+				.unwrap_or_else(|| panic!("{id}"));
+			assert!(at > last, "{id} follows the scene before it");
+			last = at;
+			assert!(
+				tag(&home, id).is_some_and(|tag| tag.contains("data-spine")),
+				"{id}"
+			);
+		}
+		// The day leaves four strands, the notebook takes them in and lets
+		// them out, each peels off to its switch, and the line ends in a hop.
+		for mark in [
+			":s0", ":s1", ":s2", ":s3", ":m", ":e", ":p0", ":p3", ":a", ":h",
+		] {
+			assert!(home.contains(mark), "{mark}");
+		}
+		assert!(
+			tag(&home, "share-2-switch")
+				.is_some_and(|tag| tag.contains("data-tail=\"2=500,500:g\""))
+		);
+		assert!(tag(&home, "agent").is_some_and(|tag| tag.contains(":b")));
+	}
+
+	#[test]
+	fn every_choice_of_streams_gets_one_suggestion() {
+		use crate::components::ADVICE;
+		let given = |shared: [bool; 4]| {
+			ADVICE
+				.iter()
+				.position(|(needs, _)| needs.iter().all(|&stream| shared[stream]))
+				.expect("the last advice needs nothing")
+		};
+		for choice in 0..16u8 {
+			let shared = [0, 1, 2, 3].map(|stream| choice & (1 << stream) != 0);
+			let advice = ADVICE[given(shared)].1;
+			assert_eq!(
+				advice == "Nothing shared. Nothing seen.",
+				choice == 0,
+				"{shared:?}"
+			);
+		}
+		assert_eq!(
+			ADVICE[given([false, true, false, true])].1,
+			"Late calls cost you 40 min of sleep."
+		);
+		assert_eq!(
+			ADVICE[given([false, false, false, true])].1,
+			"You sleep best in bed by 11."
+		);
+		let home = render_page(routes::Route::Home);
+		for (index, (_, advice)) in ADVICE.iter().enumerate() {
+			assert!(tag(&home, &format!("say-{index}")).is_some(), "{advice}");
+		}
+		assert!(tag(&home, "say-live").is_some_and(|tag| tag.contains("aria-live=\"polite\"")));
+	}
+
+	#[test]
+	fn the_film_works_without_script_and_never_asks_for_captions_cross_origin() {
+		let home = render_page(routes::Route::Home);
+		let poster = format!("src=\"{FILM_BASE}{FILM_POSTER}\"");
+		let play = format!("href=\"{FILM_BASE}{FILM_MP4}\"");
+		assert!(home.contains(&poster));
+		assert!(home.contains(&play), "Play with sound links to the MP4");
+		assert!(home.contains(&format!("data-webm=\"{FILM_BASE}{FILM_WEBM}\"")));
+		let video = tag(&home, "film-video").expect("the film's video surface");
+		assert!(video.starts_with("<video"));
+		assert!(video.contains("playsinline"));
+		assert!(!video.contains("crossorigin"));
+		assert!(
+			!video.contains("autoplay"),
+			"playback waits for the hydrator"
+		);
+		assert!(!home.contains("<track"));
 	}
 
 	#[test]
 	fn source_install_state_renders_the_source_guide_and_capture_warning() {
 		let hero = render_hero(false);
-		let closing = render_closing(false);
+		let start = render_start(false);
 		let source_href = format!("href=\"{SOURCE_GUIDE}\"");
-		for html in [&hero, &closing] {
+		for html in [&hero, &start] {
 			assert!(html.contains(&source_href));
 			assert!(html.contains("Install from source"));
 			assert!(!html.contains(MACOS_DOWNLOAD));
 			assert!(!html.contains("releases/latest/download"));
 		}
-		assert!(hero.contains("no signed download yet"));
-		assert!(closing.contains("There is no signed download yet"));
-		assert!(closing.contains("Build it, then open your vault"));
-		assert!(closing.contains(
-			"Before quant service install: it starts the daemon and capture immediately and at \
-			 every login"
-		));
-		assert!(closing.contains("Rewind"));
-		assert!(closing.contains("24-hour microphone and system-audio buffer"));
-		assert!(closing.contains("cargo install --path crates/quant_cli"));
-		assert!(closing.contains("quant init"));
-		assert!(closing.contains("quant daemon --no-capture"));
-		assert!(closing.contains("quant capture pause"));
-		assert!(closing.contains("quant capture resume"));
-		let warning = closing
-			.find("Before quant service install")
-			.expect("capture warning is rendered");
-		let service_step = closing
-			.find("When ready, run quant service install")
-			.expect("service install step is rendered");
-		assert!(
-			warning < service_step,
-			"the capture warning must precede the service install step"
-		);
-		assert!(!closing.contains("Capture is opt-in"));
-		assert!(!closing.contains("capture set --audio on"));
-		assert!(!closing.contains("/Applications/Quant.app"));
+		assert!(start.contains("No signed download yet"));
+		assert!(start.contains("released"));
+		assert!(start.contains(CAPTURE_WARNING));
+		assert!(CAPTURE_WARNING.contains("starts recording immediately"));
+		assert!(CAPTURE_WARNING.contains("microphone and call audio"));
+		assert!(start.contains("Read the source guide first."));
 	}
 
 	#[test]
 	fn published_release_state_renders_the_apple_silicon_download() {
 		let hero = render_hero(true);
-		let closing = render_closing(true);
+		let start = render_start(true);
 		let download_href = format!("href=\"{MACOS_DOWNLOAD}\"");
 		let source_href = format!("href=\"{SOURCE_GUIDE}\"");
-		for html in [&hero, &closing] {
+		for html in [&hero, &start] {
 			assert!(html.contains(&download_href));
 			assert!(html.contains("Download for Mac"));
 			assert!(!html.contains("no signed download"));
 		}
-		assert!(hero.contains("Download for Apple silicon Macs"));
-		assert!(closing.contains("Apple silicon Macs (M-series)"));
-		assert!(closing.contains(&source_href));
-		assert!(closing.contains("Install from source"));
-		assert!(closing.contains("Download whelmo for Apple silicon Macs"));
-		assert!(closing.contains("Quant-macos-arm64.zip"));
-		assert!(closing.contains("/Applications/Quant.app/Contents/MacOS/quant init"));
-		assert!(
-			closing.contains("/Applications/Quant.app/Contents/MacOS/quant daemon --no-capture")
-		);
-		assert!(closing.contains("/Applications/Quant.app/Contents/MacOS/quant service install"));
-		assert!(closing.contains(
-			"Before quant service install: it starts the daemon and capture immediately and at \
-			 every login"
-		));
-		assert!(closing.contains("quant capture pause"));
-		assert!(closing.contains("quant capture resume"));
-		let warning = closing
-			.find("Before quant service install")
-			.expect("capture warning is rendered");
-		let service_step = closing
-			.find("When ready, run /Applications/Quant.app/Contents/MacOS/quant service install")
-			.expect("service install step is rendered");
-		assert!(
-			warning < service_step,
-			"the capture warning must precede the service install step"
-		);
-		assert!(!closing.contains("Build it"));
-		assert!(!closing.contains("cargo install --path"));
+		assert!(start.contains("Apple silicon Macs"));
+		assert!(start.contains(&source_href));
+		assert!(start.contains("Install from source"));
+		assert!(start.contains(CAPTURE_WARNING));
 	}
 
 	#[test]
@@ -278,10 +387,20 @@ mod tests {
 		let copy = install_copy(MACOS_RELEASE_AVAILABLE);
 		let primary_href = format!("href=\"{}\"", copy.primary.href);
 		assert!(home.matches(&primary_href).count() >= 2);
-		assert!(home.contains(copy.hero_note));
-		assert!(home.contains(copy.lede));
-		assert!(home.contains(copy.steps_title));
-		assert!(home.contains("Before quant service install: it starts the daemon and capture"));
+		assert!(home.contains(CAPTURE_WARNING));
+	}
+
+	/// The opening tag of the element with `id`, if it is rendered.
+	fn tag<'a>(html: &'a str, id: &str) -> Option<&'a str> {
+		let at = html.find(&format!("id=\"{id}\""))?;
+		let start = html[..at].rfind('<')?;
+		let end = at + html[at..].find('>')?;
+		Some(&html[start..end])
+	}
+
+	/// Whether the input with `id` is rendered checked, if it is rendered.
+	fn checked(html: &str, id: &str) -> Option<bool> {
+		tag(html, id).map(|input| input.contains(" checked"))
 	}
 
 	fn render_hero(release_available: bool) -> String {
@@ -296,11 +415,14 @@ mod tests {
 		.html
 	}
 
-	fn render_closing(release_available: bool) -> String {
+	fn render_start(release_available: bool) -> String {
 		leptoskit::web::render_document_sync(
 			&leptoskit::web::SsrOptions::default(),
 			|| {},
-			move || leptoskit::web::render(Closing(release_available)),
+			move || {
+				leptoskit::reactive::provide_context(store::Store::default());
+				leptoskit::web::render(Start(release_available))
+			},
 		)
 		.html
 	}

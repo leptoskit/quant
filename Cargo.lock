@@ -2955,6 +2955,7 @@ dependencies = [
 name = "landing_app"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "leptoskit",
  "leptoskit_build",
  "leptoskit_router",
