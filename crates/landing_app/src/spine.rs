@@ -37,8 +37,17 @@ pub enum Mark {
 	Braid,
 	/// The shared strands reach the suggestion when the line reaches here.
 	Arrive,
-	/// The line rises here, by as much as the visitor shares.
+	/// The line rises here, by as much as the visitor shares: the point's
+	/// height is where it reaches with every stream shared, and its nudge
+	/// down is how jagged it is with none.
 	Rise,
+	/// The strands reach the agent and the suggestion by the time the dot
+	/// is here, so the switches are live while they are in view.
+	Ready,
+	/// Night falls around the dot here.
+	Night,
+	/// Morning comes here.
+	Wake,
 	/// The line ends; the dot hops on alone to the mark's sun.
 	Hop,
 }
@@ -58,6 +67,9 @@ impl Mark {
 			Self::Braid => "b".into(),
 			Self::Arrive => "a".into(),
 			Self::Rise => "r".into(),
+			Self::Ready => "k".into(),
+			Self::Night => "n".into(),
+			Self::Wake => "w".into(),
 			Self::Hop => "h".into(),
 		})
 	}
@@ -76,6 +88,9 @@ impl Mark {
 			Some(b'b') => Self::Braid,
 			Some(b'a') => Self::Arrive,
 			Some(b'r') => Self::Rise,
+			Some(b'k') => Self::Ready,
+			Some(b'n') => Self::Night,
+			Some(b'w') => Self::Wake,
 			Some(b'h') => Self::Hop,
 			_ => Self::Smooth,
 		}

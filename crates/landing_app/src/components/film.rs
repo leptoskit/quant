@@ -22,9 +22,10 @@ use crate::spine;
 use crate::spine::Way;
 use crate::theme;
 
-/// Where the film's files are served from, ending in `/`. A placeholder that
-/// never resolves until the published host replaces it.
-pub const FILM_BASE: &str = "https://media.invalid/whelmo/";
+/// Where the film's files are served from, ending in `/`: a public bucket
+/// that answers range requests and caches each file for a year, so a new
+/// cut gets new file names.
+pub const FILM_BASE: &str = "https://f002.backblazeb2.com/file/slopper-media/whelmo/";
 
 /// The film as `WebM`, offered first.
 pub const FILM_WEBM: &str = "whelmo-film-v1.webm";
@@ -36,9 +37,9 @@ pub const FILM_MP4: &str = "whelmo-film-v1.mp4";
 pub const FILM_POSTER: &str = "whelmo-film-v1-poster.webp";
 
 /// What the film shows, for anyone who cannot watch or hear it.
-const SUMMARY: &str = "A hand-drawn film, about 46 seconds long, with sound. A coral dot, you, \
-                       moves through a day, and the violet line it leaves becomes a route through \
-                       town, a night's sleep, a conversation, and a notebook that locks.";
+const SUMMARY: &str = "A hand-drawn film, 49 seconds long, with sound. A coral dot, you, moves \
+                       through a day, and the violet line it leaves becomes a route through town, \
+                       a night's sleep, a conversation, and a notebook that locks.";
 
 /// The full URL of one of the film's files.
 fn media(file: &str) -> String {

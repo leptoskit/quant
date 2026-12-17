@@ -237,11 +237,15 @@ mod tests {
 	}
 
 	#[test]
-	fn only_sleep_starts_shared() {
+	fn calls_and_sleep_start_shared() {
 		let home = render_page(routes::Route::Home);
-		assert_eq!(checked(&home, "share-3"), Some(true), "sleep");
-		for id in ["share-0", "share-1", "share-2"] {
-			assert_eq!(checked(&home, id), Some(false), "{id}");
+		for (id, on) in [
+			("share-0", false),
+			("share-1", true),
+			("share-2", false),
+			("share-3", true),
+		] {
+			assert_eq!(checked(&home, id), Some(on), "{id}");
 		}
 		assert_eq!(home.matches("role=\"switch\"").count(), 4);
 		assert!(home.contains("for=\"share-3\""));
@@ -256,13 +260,17 @@ mod tests {
 			"hero-line-2",
 			"film-frame",
 			"day-head",
-			"moment-0-sheet",
-			"bend-1",
-			"moment-3-sheet",
+			"day-street-sheet",
+			"day-calls-sheet",
+			"day-say-sheet",
+			"day-screen-sheet",
+			"day-night-sheet",
 			"vault-book",
 			"agents-head",
-			"share-0-in",
-			"share-3-in",
+			"agents-book",
+			"share-0-line",
+			"share-3-line",
+			"say-bubble",
 			"payoff-head",
 			"payoff-line",
 			"start-title",
@@ -279,10 +287,12 @@ mod tests {
 				"{id}"
 			);
 		}
-		// The day leaves four strands, the notebook takes them in and lets
-		// them out, each peels off to its switch, and the line ends in a hop.
+		// The day leaves four strands, night falls and lifts, the notebook
+		// takes them in and lets them out, they reach the agent before the
+		// board is in view, each peels off to its switch, and the line ends in
+		// a hop.
 		for mark in [
-			":s0", ":s1", ":s2", ":s3", ":m", ":e", ":p0", ":p3", ":a", ":h",
+			":s0", ":s1", ":s2", ":s3", ":n", ":w", ":m", ":e", ":k", ":p0", ":p3", ":a", ":h",
 		] {
 			assert!(home.contains(mark), "{mark}");
 		}
@@ -317,8 +327,21 @@ mod tests {
 		);
 		assert_eq!(
 			ADVICE[given([false, false, false, true])].1,
-			"You sleep best in bed by 11."
+			"Lights out by 11 suits you."
 		);
+		// Every flip of any one switch, from any choice, changes the advice.
+		for choice in 0..16u8 {
+			let shared = [0, 1, 2, 3].map(|stream| choice & (1 << stream) != 0);
+			for stream in 0..4 {
+				let mut flipped = shared;
+				flipped[stream] = !flipped[stream];
+				assert_ne!(
+					given(shared),
+					given(flipped),
+					"{shared:?} flipping {stream}"
+				);
+			}
+		}
 		let home = render_page(routes::Route::Home);
 		for (index, (_, advice)) in ADVICE.iter().enumerate() {
 			assert!(tag(&home, &format!("say-{index}")).is_some(), "{advice}");

@@ -7,7 +7,11 @@
 //! a little below the middle of the window: where the line runs sideways or
 //! loops, scroll is spent on the line's length instead, so the dot neither
 //! races nor stalls. The day's strands follow in a bundle, wind into the
-//! notebook, leave it for their switches, and braid into the suggestion.
+//! notebook, come out of it again for their switches, and braid into the
+//! suggestion.
+//!
+//! The line is drawn into one small drawing per stretch of the page rather
+//! than one page-tall one, so a frame repaints only the stretch at the tip.
 //!
 //! Scrolling stays native: one passive scroll listener sets where the dot
 //! should be, and one animation frame loop eases it there, then sleeps. Only
@@ -52,8 +56,20 @@ const SNAP: f64 = 2400.0;
 /// Samples per path element, so a frame repaints one short piece of line.
 const CHUNK: usize = 90;
 
+/// The height of the page each drawing of the line covers.
+const STRETCH: f64 = 1100.0;
+
 /// How far each strand runs beside the line, by stream.
 const BESIDE: [f64; 4] = [9.0, -9.0, 18.0, -18.0];
+
+/// How much line before `Ready` the strands take to reach the agent.
+const LEAD: f64 = 520.0;
+
+/// A switch's drawing takes this long to travel to the agent, in ms.
+const TRAVEL: f64 = 750.0;
+
+/// The agent stays pleased, or put out, this long after, in ms.
+const MOOD: f64 = 1100.0;
 
 /// The dot's radius, in pixels.
 const DOT: f64 = 8.0;
@@ -296,6 +312,8 @@ struct Piece {
 	clock: Vec<f64>,
 	along: Vec<f64>,
 	shown: f64,
+	/// For a strand's way from its switch to the agent: its stream.
+	through: Option<usize>,
 }
 
 impl Piece {
@@ -303,22 +321,25 @@ impl Piece {
 		self.along.last().copied().unwrap_or(self.to - self.from)
 	}
 
-	/// Shows as much as `at` along the line has reached.
-	fn show(&mut self, at: f64) {
-		let drawn = if self.clock.is_empty() {
-			within(at - self.from, 0.0, self.to - self.from)
+	/// How much of it `at` along the line has reached.
+	fn reach(&self, at: f64) -> f64 {
+		if self.clock.is_empty() {
+			return within(at - self.from, 0.0, self.to - self.from);
+		}
+		let index = self.clock.partition_point(|&c| c <= at);
+		if index == 0 {
+			0.0
+		} else if index >= self.clock.len() {
+			self.length()
 		} else {
-			let index = self.clock.partition_point(|&c| c <= at);
-			if index == 0 {
-				0.0
-			} else if index >= self.clock.len() {
-				self.length()
-			} else {
-				let (c0, c1) = (self.clock[index - 1], self.clock[index]);
-				let share = if c1 > c0 { (at - c0) / (c1 - c0) } else { 1.0 };
-				self.along[index - 1] + (self.along[index] - self.along[index - 1]) * share
-			}
-		};
+			let (c0, c1) = (self.clock[index - 1], self.clock[index]);
+			let share = if c1 > c0 { (at - c0) / (c1 - c0) } else { 1.0 };
+			self.along[index - 1] + (self.along[index] - self.along[index - 1]) * share
+		}
+	}
+
+	/// Shows `drawn` pixels of it.
+	fn set(&mut self, drawn: f64) {
 		if (drawn - self.shown).abs() < 0.05 {
 			return;
 		}
@@ -329,6 +350,20 @@ impl Piece {
 		number(&mut offset, self.length() + 1.0 + hidden - drawn);
 		let _ = self.path.set_attribute("stroke-dashoffset", &offset);
 	}
+}
+
+/// A path not yet on the page: its data, its box, and its timing.
+struct Pending {
+	data: String,
+	low: Pt,
+	high: Pt,
+	class: &'static str,
+	id: Option<String>,
+	from: f64,
+	to: f64,
+	clock: Vec<f64>,
+	along: Vec<f64>,
+	through: Option<usize>,
 }
 
 /// A piece of a drawing that appears as the dot passes.
@@ -343,9 +378,28 @@ struct Book {
 	cover: HtmlElement,
 	strap: HtmlElement,
 	lock: HtmlElement,
+	shackle: Option<HtmlElement>,
 	from: f64,
 	to: f64,
 	shown: f64,
+}
+
+/// A switch just flipped: when its animation started, and which way.
+#[derive(Clone, Copy, Default)]
+struct Flip {
+	start: Option<f64>,
+	on: bool,
+	live: bool,
+}
+
+/// Night: where it falls and lifts along the line, and what darkens.
+struct Night {
+	falls: f64,
+	lifts: f64,
+	wash: HtmlElement,
+	scene: Element,
+	shown: f64,
+	dark: Option<bool>,
 }
 
 /// Everything measured from the layout.
@@ -362,7 +416,17 @@ struct Drawing {
 	pieces: Vec<Piece>,
 	pops: Vec<Pop>,
 	book: Option<Book>,
+	/// The agent, its pupils and where its eyes are.
+	agent: Option<Element>,
 	eyes: Option<(HtmlElement, Pt)>,
+	/// Each switch's centre, and each stream's way from it to the agent.
+	switches: [Pt; 4],
+	through: [Option<Line>; 4],
+	/// Each stream's drawing, sent along its strand, and the board it is
+	/// placed on.
+	tokens: [Option<HtmlElement>; 4],
+	board: Pt,
+	night: Option<Night>,
 	/// The sun's centre and the dot's scale once it is the sun.
 	sun: Option<(Pt, f64)>,
 	dot: Option<Element>,
@@ -382,12 +446,16 @@ struct Journey {
 	at: f64,
 	aim: f64,
 	last: Option<f64>,
+	now: f64,
 	running: bool,
 	stale: bool,
 	still: bool,
-	/// The stream whose switch just flipped: the measure the flip asks for
-	/// rebuilds its strand, and the new strand shakes.
-	twitch: Option<usize>,
+	flips: [Flip; 4],
+	/// The agent's face as last set, and which way it last gulped.
+	mood: &'static str,
+	gulp: bool,
+	tokens_shown: [bool; 4],
+	going: [bool; 4],
 }
 
 type Frame = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
@@ -410,10 +478,15 @@ pub fn wire(window: &Window, doc: &Document) {
 		at: 0.0,
 		aim: 0.0,
 		last: None,
+		now: 0.0,
 		running: false,
 		stale: true,
 		still,
-		twitch: None,
+		flips: [Flip::default(); 4],
+		mood: "",
+		gulp: false,
+		tokens_shown: [true; 4],
+		going: [false; 4],
 	}));
 	{
 		let mut journey = journey.borrow_mut();
@@ -503,7 +576,16 @@ pub fn wire(window: &Window, doc: &Document) {
 		let doc = doc.clone();
 		let journey = journey.clone();
 		let flipped = Closure::<dyn FnMut()>::new(move || {
-			journey.borrow_mut().twitch = Some(stream);
+			{
+				let mut state = journey.borrow_mut();
+				if !state.still {
+					state.flips[stream] = Flip {
+						start: None,
+						on: shared(&doc, stream),
+						live: true,
+					};
+				}
+			}
 			speak(&doc);
 			kick(true);
 		});
@@ -524,6 +606,15 @@ fn strand_id(stream: usize, part: &str) -> String {
 	let digit = u8::try_from(stream).map_or('0', |stream| char::from(b'0' + stream % 10));
 	let mut id = String::from("spine-");
 	id.push(digit);
+	id.push('-');
+	id.push_str(part);
+	id
+}
+
+/// The id of a stream's part of the board, `share-N-part`.
+fn share_id(stream: usize, part: &str) -> String {
+	let mut id = String::from("share-");
+	id.push(char::from(b'0' + u8::try_from(stream % 10).unwrap_or(0)));
 	id.push('-');
 	id.push_str(part);
 	id
@@ -556,10 +647,31 @@ fn shared(doc: &Document, stream: usize) -> bool {
 		.is_some_and(|input| input.checked())
 }
 
-/// One measured waypoint.
+/// Sets or clears a valueless attribute.
+fn flag(element: &Element, name: &str, on: bool) {
+	let _ = if on {
+		element.set_attribute(name, "")
+	} else {
+		element.remove_attribute(name)
+	};
+}
+
+/// `transform: translate(x, y)` in pixels.
+fn translate(x: f64, y: f64) -> String {
+	let mut text = String::from("translate(");
+	number(&mut text, x);
+	text.push_str("px,");
+	number(&mut text, y);
+	text.push_str("px)");
+	text
+}
+
+/// One measured waypoint: where it is, what it means, and whether the line
+/// turns sharply there.
 struct Placed {
 	at: Pt,
 	mark: Mark,
+	sharp: bool,
 }
 
 /// A strand's own waypoints after it leaves the line, in page coordinates.
@@ -576,11 +688,29 @@ impl Journey {
 		)
 	}
 
-	fn place(origin: Pt, size: Pt, way: &spine::Way, rise: f64) -> Pt {
-		let lift = if way.mark == Mark::Rise { rise } else { 1.0 };
-		Pt::new(
-			origin.x + size.x * f64::from(way.x) / 1000.0 + f64::from(way.dx),
-			origin.y + size.y * f64::from(way.y) / 1000.0 + f64::from(way.dy) * lift,
+	/// The element with `id`'s centre on the page, if it is there.
+	fn centre(&self, id: &str) -> Option<Pt> {
+		let element = self.doc.get_element_by_id(id)?;
+		let (origin, size) = self.frame_of(&element);
+		Some(origin.plus(size.times(0.5)))
+	}
+
+	/// Where `way` falls in the box at `origin`, `size` big. A rising way
+	/// lies flat and jagged with nothing shared, and smooths out and rises
+	/// as `rise`, the share of streams shared, grows: its nudge across is
+	/// its jag and its nudge down its rise.
+	fn place(origin: Pt, size: Pt, way: &spine::Way, rise: f64) -> (Pt, bool) {
+		let across = f64::from(way.x) / 1000.0;
+		let x = origin.x + size.x * across;
+		let y = origin.y + size.y * f64::from(way.y) / 1000.0;
+		if way.mark == Mark::Rise {
+			let jag = f64::from(way.dx) * (1.0 - rise * ease(across * 1.25));
+			let lift = f64::from(way.dy) * rise;
+			return (Pt::new(x, y + lift + jag), jag.abs() > 6.0);
+		}
+		(
+			Pt::new(x + f64::from(way.dx), y + f64::from(way.dy)),
+			way.mark == Mark::Corner,
 		)
 	}
 
@@ -620,9 +750,11 @@ impl Journey {
 				.or_else(|| element.get_attribute("data-spine"));
 			if let Some(text) = text {
 				for way in spine::read(&text) {
+					let (at, sharp) = Self::place(origin, size, &way, rise);
 					ways.push(Placed {
-						at: Self::place(origin, size, &way, rise),
+						at,
 						mark: way.mark,
+						sharp,
 					});
 				}
 			}
@@ -632,9 +764,11 @@ impl Journey {
 						continue;
 					};
 					tail.extend(list.iter().map(|way| {
+						let (at, sharp) = Self::place(origin, size, way, rise);
 						Placed {
-							at: Self::place(origin, size, way, rise),
+							at,
 							mark: way.mark,
+							sharp,
 						}
 					}));
 				}
@@ -646,11 +780,10 @@ impl Journey {
 	/// Measures the layout and rebuilds the drawing.
 	fn measure(&mut self) {
 		self.stale = false;
-		let twitch = self.twitch.take();
 		let (ways, tails) = self.waypoints();
 		let corners = ways
 			.iter()
-			.map(|way| (way.at, way.mark == Mark::Corner))
+			.map(|way| (way.at, way.sharp))
 			.collect::<Vec<_>>();
 		let (line, at) = Line::through(&corners);
 		let mark_at = |wanted: Mark| -> Option<f64> {
@@ -663,30 +796,33 @@ impl Journey {
 		let merge = mark_at(Mark::Merge);
 		let emerge = mark_at(Mark::Emerge);
 		let arrive = mark_at(Mark::Arrive);
+		let ready = mark_at(Mark::Ready);
 
-		let svg = self.canvas();
-		let mut pieces = Vec::new();
+		let mut pending = Vec::new();
 		// the line, in short pieces, up to where the dot hops alone
 		let end = line.index_at(hop);
 		let mut from = 0;
 		while from < end {
 			let to = (from + CHUNK).min(end);
-			let path = self.path(&svg, &line.data(from, to), "spine-line", None);
-			let (start, stop) = (line.along[from], line.along[to]);
-			dash(&path, stop - start);
-			pieces.push(Piece {
-				path,
-				from: start,
-				to: stop,
+			let (low, high) = bounds(&line.points[from..=to]);
+			pending.push(Pending {
+				data: line.data(from, to),
+				low,
+				high,
+				class: "spine-line",
+				id: None,
+				from: line.along[from],
+				to: line.along[to],
 				clock: Vec::new(),
 				along: Vec::new(),
-				shown: -1.0,
+				through: None,
 			});
 			from = to;
 		}
 
 		// the strands
 		let flow = line.smoothed(22);
+		let mut through: [Option<Line>; 4] = Default::default();
 		for stream in 0..4u8 {
 			let (Some(start), Some(peel)) = (
 				ways.iter().position(|way| way.mark == Mark::Strand(stream)),
@@ -707,117 +843,124 @@ impl Journey {
 				BESIDE[usize::from(stream)] * if self.narrow() { 0.55 } else { 1.0 },
 				(merge, emerge),
 				&tails[usize::from(stream)],
-				arrive,
+				(ready, arrive),
 				stream,
 			);
-			for (part, (points, clock)) in ["a", "b", "c"].iter().zip(parts) {
+			let stream = usize::from(stream);
+			for (part, (points, clock)) in ["a", "b", "c"].into_iter().zip(parts) {
 				if points.len() < 2 {
 					continue;
 				}
 				let shape = Line::from_points(points);
-				let id = strand_id(usize::from(stream), part);
-				let path = self.path(
-					&svg,
-					&shape.data(0, shape.points.len() - 1),
-					"spine-strand",
-					Some(&id),
-				);
-				if twitch == Some(usize::from(stream)) {
-					let _ = path.set_attribute("data-twitch", "");
+				if part == "b" {
+					through[stream] = Some(Line::from_points(shape.points.clone()));
 				}
-				dash(&path, shape.total());
-				pieces.push(Piece {
-					path,
-					from: clock.first().copied().unwrap_or(0.0),
-					to: clock.last().copied().unwrap_or(0.0),
-					clock,
-					along: shape.along,
-					shown: -1.0,
-				});
+				// The long way beside the line is cut like the line, so a
+				// frame repaints only the piece at the tip.
+				let size = if part == "a" {
+					CHUNK
+				} else {
+					shape.points.len()
+				};
+				let mut from = 0;
+				let last = shape.points.len() - 1;
+				while from < last {
+					let to = (from + size).min(last);
+					let (low, high) = bounds(&shape.points[from..=to]);
+					let base = shape.along[from];
+					pending.push(Pending {
+						data: shape.data(from, to),
+						low,
+						high,
+						class: "spine-strand",
+						// the last piece of each part carries its name
+						id: (to == last).then(|| strand_id(stream, part)),
+						from: clock[from],
+						to: clock[to],
+						clock: clock[from..=to].to_vec(),
+						along: shape.along[from..=to].iter().map(|a| a - base).collect(),
+						through: (part == "b").then_some(stream),
+					});
+					from = to;
+				}
 			}
 		}
+		let pieces = self.paint(pending);
 
 		// the dot, on its own small surface over the drawing
 		let dot = self.dot();
 
 		// what appears as the dot passes
-		let mut pops = Vec::new();
-		if let Ok(found) = self.home.query_selector_all("[data-pop]") {
-			for index in 0..found.length() {
-				let Some(element) = found
-					.item(index)
-					.and_then(|node| node.dyn_into::<Element>().ok())
-				else {
-					continue;
-				};
-				let Some(way) = element
-					.get_attribute("data-pop")
-					.and_then(|text| spine::read(&text).into_iter().next())
-				else {
-					continue;
-				};
-				let (origin, size) = self.frame_of(&element);
-				let point = Self::place(origin, size, &way, 1.0);
-				// It grows from where it sits, not from the middle of its
-				// sheet.
-				if let Some(style) = element.dyn_ref::<HtmlElement>().map(HtmlElement::style) {
-					let mut origin = String::new();
-					number(&mut origin, f64::from(way.x) / 10.0);
-					origin.push_str("% ");
-					number(&mut origin, f64::from(way.y) / 10.0);
-					origin.push('%');
-					let _ = style.set_property("transform-origin", &origin);
-				}
-				let nearest = line
-					.points
-					.iter()
-					.enumerate()
-					.min_by(|a, b| {
-						let (da, db) = (a.1.minus(point).length(), b.1.minus(point).length());
-						da.total_cmp(&db)
-					})
-					.map_or(0, |(index, _)| index);
-				pops.push(Pop {
-					element,
-					at: line.along.get(nearest).copied().unwrap_or(0.0),
-					on: None,
-				});
-			}
-		}
+		let pops = self.pops(&line);
 
-		let book = match (merge, emerge) {
-			(Some(merge), Some(emerge)) => {
-				let part = |id: &str| {
-					self.doc
-						.get_element_by_id(id)
-						.and_then(|element| element.dyn_into::<HtmlElement>().ok())
-				};
-				match (part("vault-cover"), part("vault-strap"), part("vault-lock")) {
-					(Some(cover), Some(strap), Some(lock)) => {
-						Some(Book {
-							cover,
-							strap,
-							lock,
-							from: merge - 160.0,
-							to: emerge + 40.0,
-							shown: -1.0,
-						})
-					}
-					_ => None,
-				}
-			}
-			_ => None,
-		};
+		let book = merge.and_then(|merge| {
+			let part = |id: &str| {
+				self.doc
+					.get_element_by_id(id)
+					.and_then(|element| element.dyn_into::<HtmlElement>().ok())
+			};
+			let shackle = self
+				.doc
+				.query_selector("#vault-lock [data-part=shackle]")
+				.ok()
+				.flatten()
+				.and_then(|element| element.dyn_into::<HtmlElement>().ok());
+			Some(Book {
+				cover: part("vault-cover")?,
+				strap: part("vault-strap")?,
+				lock: part("vault-lock")?,
+				shackle,
+				from: merge - 30.0,
+				to: merge + 100.0,
+				shown: -1.0,
+			})
+		});
 
 		let eyes = self
 			.doc
-			.get_element_by_id("agent-eyes")
+			.get_element_by_id("agent-pupils")
 			.and_then(|element| element.dyn_into::<HtmlElement>().ok())
-			.map(|eyes| {
-				let (origin, size) = self.frame_of(&eyes);
-				let centre = origin.plus(size.times(0.5));
-				(eyes, centre)
+			.map(|pupils| {
+				let centre = self.centre("agent-eyes").unwrap_or_default();
+				(pupils, centre)
 			});
+		let mut switches = [Pt::default(); 4];
+		let mut tokens: [Option<HtmlElement>; 4] = Default::default();
+		for stream in 0..4 {
+			switches[stream] = self.centre(&share_id(stream, "switch")).unwrap_or_default();
+			tokens[stream] = self
+				.doc
+				.get_element_by_id(&share_id(stream, "token"))
+				.and_then(|element| element.dyn_into::<HtmlElement>().ok());
+		}
+		self.tokens_shown = [true; 4];
+		self.going = [false; 4];
+		let board = self
+			.doc
+			.get_element_by_id("agents-board")
+			.map(|board| self.frame_of(&board).0)
+			.unwrap_or_default();
+
+		let night = match (
+			mark_at(Mark::Night),
+			mark_at(Mark::Wake),
+			self.doc
+				.get_element_by_id("night-wash")
+				.and_then(|element| element.dyn_into::<HtmlElement>().ok()),
+			self.doc.get_element_by_id("day-night-wrap"),
+		) {
+			(Some(falls), Some(lifts), Some(wash), Some(scene)) => {
+				Some(Night {
+					falls,
+					lifts,
+					wash,
+					scene,
+					shown: -1.0,
+					dark: None,
+				})
+			}
+			_ => None,
+		};
 
 		let sun = self.doc.get_element_by_id("start-mark").map(|mark| {
 			let (_, size) = self.frame_of(&mark);
@@ -825,12 +968,7 @@ impl Journey {
 			(centre, (size.x * 62.0 / 512.0 / DOT).max(1.0))
 		});
 
-		let height = self
-			.window
-			.inner_height()
-			.ok()
-			.and_then(|height| height.as_f64())
-			.unwrap_or(800.0);
+		let height = self.height();
 		let keys = keys(&line, height);
 		let home = self.home.get_bounding_client_rect();
 		let scrolled = self.window.scroll_y().unwrap_or(0.0);
@@ -842,7 +980,13 @@ impl Journey {
 			pieces,
 			pops,
 			book,
+			agent: self.doc.get_element_by_id("agent"),
 			eyes,
+			switches,
+			through,
+			tokens,
+			board,
+			night,
 			sun,
 			dot: Some(dot),
 			mark: self
@@ -859,25 +1003,151 @@ impl Journey {
 		}
 	}
 
-	/// A fresh drawing surface the size of the page, replacing the last.
-	fn canvas(&self) -> Element {
+	/// The window's height.
+	fn height(&self) -> f64 {
+		self.window
+			.inner_height()
+			.ok()
+			.and_then(|height| height.as_f64())
+			.unwrap_or(800.0)
+	}
+
+	/// Puts the paths on the page, in one small drawing for each stretch of
+	/// it, replacing the last set.
+	fn paint(&self, pending: Vec<Pending>) -> Vec<Piece> {
 		if let Some(old) = self.doc.get_element_by_id("spine") {
 			old.remove();
 		}
-		let svg = self.svg("svg");
-		svg.set_id("spine");
-		let _ = svg.set_attribute("aria-hidden", "true");
-		let _ = svg.set_attribute("focusable", "false");
-		let (_, size) = self.frame_of(&self.home);
-		let mut width = String::new();
-		number(&mut width, size.x);
-		let mut height = String::new();
-		number(&mut height, size.y);
-		let _ = svg.set_attribute("width", &width);
-		let _ = svg.set_attribute("height", &height);
-		let _ = svg.set_attribute("viewBox", &["0 0 ", &width, " ", &height].concat());
-		let _ = self.home.prepend_with_node_1(&svg);
-		svg
+		let Ok(holder) = self.doc.create_element("div") else {
+			return Vec::new();
+		};
+		holder.set_id("spine");
+		let _ = holder.set_attribute("aria-hidden", "true");
+		// Which stretch of the page each path belongs to, by its middle.
+		let stretch = |item: &Pending| -> usize {
+			let middle = f64::midpoint(item.low.y, item.high.y).max(0.0) / STRETCH;
+			#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+			let index = middle as usize;
+			index
+		};
+		let count = pending
+			.iter()
+			.map(|item| stretch(item) + 1)
+			.max()
+			.unwrap_or(0);
+		let mut boxes = vec![(Pt::new(f64::MAX, f64::MAX), Pt::new(f64::MIN, f64::MIN)); count];
+		for item in &pending {
+			let (low, high) = &mut boxes[stretch(item)];
+			*low = Pt::new(low.x.min(item.low.x), low.y.min(item.low.y));
+			*high = Pt::new(high.x.max(item.high.x), high.y.max(item.high.y));
+		}
+		let svgs = boxes
+			.iter()
+			.map(|(low, high)| {
+				if low.x > high.x {
+					return None;
+				}
+				let svg = self.svg("svg");
+				let _ = svg.set_attribute("class", "spine-stretch");
+				let (x, y) = (low.x - 12.0, low.y - 12.0);
+				let (w, h) = (high.x - low.x + 24.0, high.y - low.y + 24.0);
+				let mut sizes = [String::new(), String::new(), String::new(), String::new()];
+				for (text, value) in sizes.iter_mut().zip([x, y, w, h]) {
+					number(text, value);
+				}
+				let [x, y, w, h] = sizes;
+				let _ = svg.set_attribute("width", &w);
+				let _ = svg.set_attribute("height", &h);
+				let _ = svg.set_attribute("viewBox", &[&x, " ", &y, " ", &w, " ", &h].concat());
+				let _ = svg.set_attribute("style", &["left:", &x, "px;top:", &y, "px"].concat());
+				let _ = holder.append_child(&svg);
+				Some(svg)
+			})
+			.collect::<Vec<_>>();
+		let mut pieces = Vec::with_capacity(pending.len());
+		for item in pending {
+			let Some(svg) = &svgs[stretch(&item)] else {
+				continue;
+			};
+			let path = self.svg("path");
+			let _ = path.set_attribute("d", &item.data);
+			let _ = path.set_attribute("class", item.class);
+			if let Some(id) = &item.id {
+				path.set_id(id);
+			}
+			let _ = svg.append_child(&path);
+			let piece = Piece {
+				path,
+				from: item.from,
+				to: item.to,
+				clock: item.clock,
+				along: item.along,
+				shown: -1.0,
+				through: item.through,
+			};
+			dash(&piece.path, piece.length());
+			pieces.push(piece);
+		}
+		let _ = self.home.prepend_with_node_1(&holder);
+		pieces
+	}
+
+	/// Everything marked to appear as the dot passes, and where along the
+	/// line it does.
+	fn pops(&self, line: &Line) -> Vec<Pop> {
+		let mut pops = Vec::new();
+		let Ok(found) = self.home.query_selector_all("[data-pop]") else {
+			return pops;
+		};
+		for index in 0..found.length() {
+			let Some(element) = found
+				.item(index)
+				.and_then(|node| node.dyn_into::<Element>().ok())
+			else {
+				continue;
+			};
+			let Some(way) = element
+				.get_attribute("data-pop")
+				.and_then(|text| spine::read(&text).into_iter().next())
+			else {
+				continue;
+			};
+			let (origin, size) = self.frame_of(&element);
+			// Left out of this layout: held finished, out of sight.
+			if size.x <= 0.0 {
+				pops.push(Pop {
+					element,
+					at: 0.0,
+					on: None,
+				});
+				continue;
+			}
+			let (point, _) = Self::place(origin, size, &way, 1.0);
+			// It grows from where it sits, not from the middle of its sheet.
+			if let Some(style) = element.dyn_ref::<HtmlElement>().map(HtmlElement::style) {
+				let mut origin = String::new();
+				number(&mut origin, f64::from(way.x) / 10.0);
+				origin.push_str("% ");
+				number(&mut origin, f64::from(way.y) / 10.0);
+				origin.push('%');
+				let _ = style.set_property("transform-origin", &origin);
+			}
+			let mut nearest = 0;
+			let mut best = f64::MAX;
+			for (index, at) in line.points.iter().enumerate().step_by(3) {
+				let distance = at.minus(point).length();
+				if distance < best {
+					best = distance;
+					nearest = index;
+				}
+			}
+			pops.push(Pop {
+				element,
+				at: line.along.get(nearest).copied().unwrap_or(0.0),
+				on: None,
+			});
+		}
+		pops
 	}
 
 	fn svg(&self, tag: &str) -> Element {
@@ -887,20 +1157,8 @@ impl Journey {
 		element
 	}
 
-	fn path(&self, svg: &Element, data: &str, class: &str, id: Option<&str>) -> Element {
-		let path = self.svg("path");
-		let _ = path.set_attribute("d", data);
-		let _ = path.set_attribute("class", class);
-		if let Some(id) = id {
-			path.set_id(id);
-		}
-		let _ = svg.append_child(&path);
-		path
-	}
-
-	/// The dot: a small drawing of its own, moved by a transform. Moving a
-	/// mark inside the page-tall line drawing would have Safari repaint the
-	/// whole drawing, and the page under it, every frame.
+	/// The dot: a small drawing of its own, moved by a transform on its own
+	/// layer, so moving it repaints nothing.
 	fn dot(&self) -> Element {
 		if let Some(old) = self.doc.get_element_by_id("spine-dot") {
 			old.remove();
@@ -931,12 +1189,7 @@ impl Journey {
 			return;
 		}
 		let scrolled = self.window.scroll_y().unwrap_or(0.0);
-		let height = self
-			.window
-			.inner_height()
-			.ok()
-			.and_then(|height| height.as_f64())
-			.unwrap_or(800.0);
+		let height = self.height();
 		let bottom = drawing.page - height;
 		if scrolled >= bottom - 2.0 {
 			self.aim = total;
@@ -964,11 +1217,9 @@ impl Journey {
 	/// One frame: re-measure if the layout changed, ease the dot toward its
 	/// aim, draw. Returns whether another frame is needed.
 	fn step(&mut self, now: f64) -> bool {
+		self.now = now;
 		if self.stale {
 			self.measure();
-			for piece in &mut self.drawing.pieces {
-				piece.shown = -1.0;
-			}
 		}
 		self.aim();
 		let elapsed = self.last.map_or(16.0, |last| within(now - last, 0.0, 64.0));
@@ -982,20 +1233,58 @@ impl Journey {
 				self.at = self.aim;
 			}
 		}
+		let mut busy = false;
+		for flip in &mut self.flips {
+			if flip.live && flip.start.is_none() {
+				flip.start = Some(now);
+			}
+			if flip.live && flip.start.is_some_and(|start| now - start > TRAVEL + MOOD) {
+				flip.live = false;
+			}
+			busy |= flip.live;
+		}
 		self.draw();
-		(self.aim - self.at).abs() > 0.0
+		busy || (self.aim - self.at).abs() > 0.0
+	}
+
+	/// How far through its journey the stream's drawing is, if it is
+	/// travelling, and which way.
+	fn travel(&self, stream: usize) -> Option<(f64, bool)> {
+		let flip = self.flips[stream];
+		let start = flip.start?;
+		(flip.live && self.now - start < TRAVEL)
+			.then(|| (ease((self.now - start) / TRAVEL), flip.on))
 	}
 
 	/// Draws everything as far as the dot has come.
 	fn draw(&mut self) {
 		let at = self.at;
+		let still = self.still;
+		let travels = [0, 1, 2, 3].map(|stream| self.travel(stream));
 		let drawing = &mut self.drawing;
 		let hop = drawing.hop;
 		for piece in &mut drawing.pieces {
-			if piece.clock.is_empty() {
-				piece.show(at.min(hop));
+			let mut drawn = piece.reach(if piece.clock.is_empty() {
+				at.min(hop)
 			} else {
-				piece.show(at);
+				at
+			});
+			if let Some((progress, on)) = piece.through.and_then(|stream| travels[stream]) {
+				let length = piece.length();
+				drawn = drawn.min(length * if on { progress } else { 1.0 - progress });
+			}
+			piece.set(drawn);
+		}
+		for (stream, travel) in travels.iter().enumerate() {
+			// A strand switched off stays in sight while it pulls back.
+			let going = travel.is_some_and(|(_, on)| !on);
+			if going != self.going[stream] {
+				self.going[stream] = going;
+				for part in ["b", "c"] {
+					if let Some(path) = self.doc.get_element_by_id(&strand_id(stream, part)) {
+						flag(&path, "data-going", going);
+					}
+				}
 			}
 		}
 
@@ -1013,11 +1302,9 @@ impl Journey {
 		}
 		if let Some(dot) = &drawing.dot {
 			// The surface is 24px square and scales about its centre.
-			let mut transform = String::from("transform:translate(");
-			number(&mut transform, place.x - 12.0);
-			transform.push_str("px,");
-			number(&mut transform, place.y - 12.0);
-			transform.push_str("px) scale(");
+			let mut transform = String::from("transform:");
+			transform.push_str(&translate(place.x - 12.0, place.y - 12.0));
+			transform.push_str(" scale(");
 			number(&mut transform, scale);
 			transform.push(')');
 			let _ = dot.set_attribute("style", &transform);
@@ -1027,66 +1314,156 @@ impl Journey {
 			&& *shown != Some(lit)
 		{
 			*shown = Some(lit);
-			let _ = if lit {
-				mark.set_attribute("data-lit", "")
-			} else {
-				mark.remove_attribute("data-lit")
-			};
+			flag(mark, "data-lit", lit);
 		}
 
 		for pop in &mut drawing.pops {
-			let on = self.still || at >= pop.at;
+			let on = still || at >= pop.at;
 			if pop.on != Some(on) {
 				pop.on = Some(on);
-				let _ = if on {
-					pop.element.set_attribute("data-on", "")
-				} else {
-					pop.element.remove_attribute("data-on")
-				};
+				flag(&pop.element, "data-on", on);
+			}
+		}
+
+		if let Some(night) = &mut drawing.night {
+			let dark = if still {
+				1.0
+			} else {
+				ease((at - night.falls + 80.0) / 220.0)
+					* (1.0 - ease((at - night.lifts + 40.0) / 220.0))
+			};
+			if (dark - night.shown).abs() > 0.01 {
+				night.shown = dark;
+				let mut text = String::new();
+				number_fine(&mut text, dark);
+				let _ = night.wash.style().set_property("opacity", &text);
+				let after = dark > 0.45;
+				if night.dark != Some(after) {
+					night.dark = Some(after);
+					flag(&night.scene, "data-night", after);
+				}
 			}
 		}
 
 		if let Some(book) = &mut drawing.book {
-			let shut = if self.still {
+			let shut = if still {
 				1.0
 			} else {
 				within((at - book.from) / (book.to - book.from), 0.0, 1.0)
 			};
 			if (shut - book.shown).abs() > 0.001 {
 				book.shown = shut;
-				let cover = ease(shut / 0.55);
-				let strap = ease((shut - 0.5) / 0.25);
-				let lock = ease((shut - 0.72) / 0.28);
+				let cover = 1.0 - 2.0 * ease(shut / 0.5);
+				let strap = ease((shut - 0.5) / 0.2);
+				let lock = ease((shut - 0.66) / 0.2);
+				let click = ease((shut - 0.86) / 0.14);
 				let mut turn = String::from("scaleX(");
-				number_fine(&mut turn, -1.0 + 2.0 * cover);
+				number_fine(&mut turn, cover);
 				turn.push(')');
 				let _ = book.cover.style().set_property("transform", &turn);
-				let mut drop = String::from("scaleY(");
+				flag(&book.cover, "data-face", cover < 0.0);
+				let mut drop = String::from("scaleX(");
 				number_fine(&mut drop, strap);
 				drop.push(')');
 				let _ = book.strap.style().set_property("transform", &drop);
-				let mut fall = String::from("translateY(");
-				number(&mut fall, (1.0 - lock) * -28.0);
-				fall.push_str("px)");
-				let _ = book.lock.style().set_property("transform", &fall);
+				let _ = book
+					.lock
+					.style()
+					.set_property("transform", &translate(0.0, (1.0 - lock) * -30.0));
 				let mut seen = String::new();
 				number_fine(&mut seen, lock);
 				let _ = book.lock.style().set_property("opacity", &seen);
+				if let Some(shackle) = &book.shackle {
+					let _ = shackle
+						.style()
+						.set_property("transform", &translate(0.0, (1.0 - click) * -12.0));
+				}
+				flag(&book.lock, "data-shut", shut >= 0.999);
 			}
 		}
 
-		if let Some((eyes, centre)) = &drawing.eyes {
-			let toward = place.minus(*centre);
-			let reach = (toward.length() / 60.0).min(5.0);
+		// The drawings sent along their strands.
+		let board = drawing.board;
+		for stream in 0..4 {
+			let (Some(token), Some(way)) = (&drawing.tokens[stream], &drawing.through[stream])
+			else {
+				continue;
+			};
+			match travels[stream] {
+				Some((progress, on)) => {
+					let along = way.total() * if on { progress } else { 1.0 - progress };
+					let spot = way.at(along).minus(board);
+					let style = token.style();
+					let _ =
+						style.set_property("transform", &translate(spot.x - 24.0, spot.y - 24.0));
+					let fade = within(progress / 0.1, 0.0, 1.0)
+						* within((1.0 - progress) / 0.15, 0.0, 1.0);
+					let mut seen = String::new();
+					number_fine(&mut seen, fade);
+					let _ = style.set_property("opacity", &seen);
+					self.tokens_shown[stream] = true;
+				}
+				None if self.tokens_shown[stream] => {
+					let _ = token.style().set_property("opacity", "0");
+					self.tokens_shown[stream] = false;
+				}
+				None => {}
+			}
+		}
+
+		// The agent: it watches the dot, or a drawing coming in along its
+		// strand; it lights up when one arrives, and frowns when one is
+		// taken back.
+		let latest = (0..4)
+			.filter_map(|stream| {
+				let flip = self.flips[stream];
+				Some((stream, flip.start?, flip.on)).filter(|_| flip.live)
+			})
+			.max_by(|a, b| a.1.total_cmp(&b.1));
+		let (mut mood, mut look) = ("", place);
+		if let Some((stream, start, on)) = latest {
+			let since = self.now - start;
+			look = drawing.switches[stream];
+			if on && since < TRAVEL {
+				if let Some(way) = &drawing.through[stream] {
+					look = way.at(way.total() * ease(since / TRAVEL));
+				}
+			} else if on {
+				mood = "happy";
+			} else if since < MOOD {
+				mood = "frown";
+			}
+		}
+		if let Some(agent) = &drawing.agent {
+			if mood != self.mood {
+				if mood == "happy" {
+					self.gulp = !self.gulp;
+					let _ = agent.set_attribute("data-gulp", if self.gulp { "a" } else { "b" });
+				}
+				self.mood = mood;
+				let _ = agent.set_attribute("data-mood", mood);
+			}
+		}
+		if let Some((pupils, centre)) = &drawing.eyes {
+			let toward = look.minus(*centre);
+			let reach = (toward.length() / 50.0).min(7.0);
 			let look = toward.unit().times(reach);
-			let mut transform = String::from("translate(");
-			number(&mut transform, look.x);
-			transform.push_str("px,");
-			number(&mut transform, look.y);
-			transform.push_str("px)");
-			let _ = eyes.style().set_property("transform", &transform);
+			let _ = pupils
+				.style()
+				.set_property("transform", &translate(look.x, look.y));
 		}
 	}
+}
+
+/// The box around `points`.
+fn bounds(points: &[Pt]) -> (Pt, Pt) {
+	let mut low = Pt::new(f64::MAX, f64::MAX);
+	let mut high = Pt::new(f64::MIN, f64::MIN);
+	for point in points {
+		low = Pt::new(low.x.min(point.x), low.y.min(point.y));
+		high = Pt::new(high.x.max(point.x), high.y.max(point.y));
+	}
+	(low, high)
 }
 
 /// Writes `value` to two decimal places, for scales near one.
@@ -1152,6 +1529,11 @@ fn keys(line: &Line, height: f64) -> Vec<f64> {
 
 /// One strand's three parts (beside the line and on to its switch, through
 /// to the agent, braided into the suggestion), each with its clock.
+///
+/// Beside the line, a strand keeps pace with the dot. Its own way, from
+/// where it leaves the notebook to the suggestion, is drawn in the stretch
+/// of line just before `ready`, so the switches are live, their strands
+/// already at the agent, by the time the board is in view.
 #[allow(clippy::too_many_arguments)]
 fn strand(
 	line: &Line,
@@ -1161,10 +1543,16 @@ fn strand(
 	beside: f64,
 	(merge, emerge): (Option<f64>, Option<f64>),
 	tail: &[Placed],
-	arrive: Option<f64>,
+	(ready, arrive): (Option<f64>, Option<f64>),
 	stream: u8,
 ) -> [(Vec<Pt>, Vec<f64>); 3] {
 	let start = line.along[first];
+	let from = line.along[last];
+	// When its own way starts and ends.
+	let until = ready.or(arrive).unwrap_or(from + 400.0);
+	let begin = (until - LEAD)
+		.max(merge.unwrap_or(0.0) + 40.0)
+		.min(until - 1.0);
 	// How far the strand sits from the line at `distance` along: it peels
 	// out after its drawing, winds in to the notebook and out again.
 	let apart = |distance: f64| -> f64 {
@@ -1187,7 +1575,8 @@ fn strand(
 		let side = after.minus(before).unit().normal();
 		let base = line.points[index].lerp(flow[index], share);
 		beside_line.push(base.plus(side.times(beside * share)));
-		clock.push(line.along[index]);
+		// Hidden inside the notebook from there on, so drawn early.
+		clock.push(line.along[index].min(begin));
 	}
 
 	// Its own way: to the switch, through to the agent, then braided.
@@ -1233,23 +1622,17 @@ fn strand(
 		let side = after.minus(before).unit().normal();
 		let swell = js_sys::Math::sin(std::f64::consts::PI * distance / reach);
 		let swing = js_sys::Math::sin(distance / 9.0 + phase);
-		*point = point.plus(side.times(9.0 * swell * swing));
+		*point = point.plus(side.times(7.0 * swell * swing));
 	}
 
-	// The tail keeps time with the line: it reaches the suggestion when the
-	// dot reaches the point below it.
 	let lengths = [&to_switch, &through, &braided].map(|points| Line::from_points(points.clone()));
 	let whole: f64 = lengths.iter().map(Line::total).sum::<f64>().max(1.0);
-	let from = line.along[last];
-	let until = arrive
-		.filter(|&arrive| arrive > from)
-		.unwrap_or(from + whole);
 	let mut gone = 0.0;
 	let mut timed = lengths.map(|part| {
 		let clock = part
 			.along
 			.iter()
-			.map(|&a| from + (until - from) * (gone + a) / whole)
+			.map(|&a| begin + (until - begin) * (gone + a) / whole)
 			.collect::<Vec<_>>();
 		gone += part.total();
 		(part.points, clock)

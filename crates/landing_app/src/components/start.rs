@@ -13,25 +13,43 @@ use crate::spine;
 use crate::spine::Mark as Meaning;
 use crate::spine::Way;
 
-/// The line's last waypoints: down the mark's wave, then the dot's hop up
-/// to the sun, in the mark's own 512-unit square.
-fn route() -> Vec<Way> {
-	let on = |x: f64, y: f64| Way::on(512.0, 512.0, x, y);
-	vec![
-		on(36.0, 116.0),
-		on(112.0, 186.0),
-		on(160.0, 300.0),
-		on(196.0, 396.0),
-		on(228.0, 320.0),
-		on(256.0, 262.0),
-		on(284.0, 320.0),
-		on(316.0, 396.0),
-		on(352.0, 300.0),
-		on(400.0, 186.0),
-		on(476.0, 116.0).mark(Meaning::Hop),
-		on(420.0, 30.0),
-		on(256.0, 114.0),
-	]
+/// A point on the mark's own 512-unit square.
+fn on(x: f64, y: f64) -> Way {
+	Way::on(512.0, 512.0, x, y)
+}
+
+/// The mark's wave, left tip to right tip.
+const WAVE: [(f64, f64); 11] = [
+	(36.0, 116.0),
+	(112.0, 186.0),
+	(160.0, 300.0),
+	(196.0, 396.0),
+	(228.0, 320.0),
+	(256.0, 262.0),
+	(284.0, 320.0),
+	(316.0, 396.0),
+	(352.0, 300.0),
+	(400.0, 186.0),
+	(476.0, 116.0),
+];
+
+/// The line's last waypoints: down the right-hand edge, `right` units
+/// along from the mark, past the words; then in from the right through the
+/// room a wordmark could take, down the mark's wave from its right tip, and
+/// the dot's hop up to the sun.
+fn route(right: f64) -> Vec<Way> {
+	let mut ways = vec![
+		on(right, 30.0),
+		on(right - 300.0, 112.0),
+		on(right.min(1200.0) - 150.0, 112.0),
+		on(640.0, 112.0),
+	];
+	ways.extend(WAVE.iter().rev().map(|&(x, y)| on(x, y)));
+	if let Some(last) = ways.last_mut() {
+		*last = last.mark(Meaning::Hop);
+	}
+	ways.extend([on(90.0, 30.0), on(256.0, 114.0)]);
+	ways
 }
 
 /// The install actions, where whelmo stands, and what installing the service
@@ -100,7 +118,8 @@ pub fn Start(release_available: bool) -> Element {
 		.child(
 			View()
 				.id("start-mark")
-				.data("spine", spine::write(&route()))
+				.data("spine", spine::write(&route(2950.0)))
+				.data("spine-narrow", spine::write(&route(1460.0)))
 				.child(Mark(240.0, 0)),
 		)
 }

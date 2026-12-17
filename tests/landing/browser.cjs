@@ -7,15 +7,15 @@
 // drawn and encoded in the browser at test time, so no media is committed.
 //
 // The home page is one line drawn by scrolling. Its checks (the line advances
-// and rewinds, the dot stays in view, switches change what reaches the agent,
-// reduced motion is complete and still, a resize re-measures) run in Chromium
-// and WebKit.
+// and rewinds, the dot stays in view, each switch flip changes what reaches
+// the agent, its face and its suggestion with no scrolling, reduced motion is
+// complete and still, a resize re-measures) run in Chromium and WebKit.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium, webkit } = require('playwright');
 
-const MEDIA = 'https://media.invalid/whelmo/';
+const MEDIA = 'https://f002.backblazeb2.com/file/slopper-media/whelmo/';
 const WIDTHS = [1440, 1024, 768, 390, 320];
 const WORD_BUDGET = 170;
 const STREAMS = ['Places', 'Calls', 'Screen', 'Sleep'];
@@ -129,13 +129,20 @@ async function checkContrast(page) {
       return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
     }).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
     const paper = rgb(getComputedStyle(document.body).backgroundColor);
+    // Night falls behind its scene as a wash of its own: words in the night
+    // scene are read against the night while the wash is up.
+    const wash = document.querySelector('#night-wash');
+    const night = Number(getComputedStyle(wash).opacity) > 0.5
+      ? getComputedStyle(wash.parentElement).getPropertyValue('--night').trim().match(/\w\w/g).map(hex => parseInt(hex, 16))
+      : null;
     const selectors = ['#hero-lede span', '#day-note', '#moment-0-ask', '#moment-0-answer', '#moment-3-answer',
-      '#vault-words p span', '#vault-privacy', '#share-0-label', '#agent-name', '#say-3', '#start-status span',
-      '#start-consent > span', '#start-guide', '#film-play > span:last-child'];
+      '#day-night [data-note]', '#vault-words p span', '#vault-privacy', '#share-0-label', '#say-0', '#say-11',
+      '#start-status span', '#start-consent > span', '#start-guide', '#film-play > span:last-child'];
     return selectors.flatMap(selector => {
       const el = document.querySelector(selector);
-      let background = paper;
-      for (let node = el; node; node = node.parentElement) {
+      const scene = night && el.closest('#day-night-wrap');
+      let background = scene ? night : paper;
+      for (let node = el; node && node !== scene; node = node.parentElement) {
         const color = getComputedStyle(node).backgroundColor;
         if (!color.includes('rgba(0, 0, 0, 0)') && color !== 'transparent') { background = rgb(color); break; }
       }
@@ -147,10 +154,14 @@ async function checkContrast(page) {
   assert.deepEqual(low, [], 'text contrast is at least 4.5:1');
 }
 
-// "You choose what each one sees": four switches, only sleep on. An "on"
-// strand runs through to the agent, an "off" one stops in a scribble, and the
-// one suggestion follows what is shared. `live` is false without script,
-// where the suggestion is CSS alone and nothing writes the live region.
+// "You choose what each one sees": four switches, calls and sleep on. An
+// "on" strand runs through to the agent, an "off" one stops in a scribble,
+// and the one suggestion follows what is shared. `live` is false without
+// script, where the suggestion is CSS alone and nothing writes the live
+// region.
+const DEFAULTS = [false, true, false, true];
+const shrugs = page => page.locator('#agent-lids').evaluate(el => Number(getComputedStyle(el).opacity));
+
 async function checkSwitches(page, { live = true } = {}) {
   const switches = page.getByRole('switch');
   assert.deepEqual(await switches.evaluateAll(nodes => nodes.map(node => node.labels[0].textContent)), STREAMS);
@@ -166,7 +177,7 @@ async function checkSwitches(page, { live = true } = {}) {
   const row = (on, name) => ({
     on, reaches: on, stops: !on, said: [on ? `${name}: the agent can read it.` : `${name}: the agent sees nothing.`],
   });
-  assert.deepEqual(await states(), STREAMS.map((name, index) => row(index === 3, name)));
+  assert.deepEqual(await states(), STREAMS.map((name, index) => row(DEFAULTS[index], name)));
   // The suggestion shows exactly one piece of advice. The live region stays
   // quiet on load and says each change politely.
   const advice = async (expected, { said = true } = {}) => {
@@ -186,32 +197,82 @@ async function checkSwitches(page, { live = true } = {}) {
       return on ? opacity > 0.5 : opacity === 0;
     }, [stream, on]);
   };
-  await advice('You sleep best in bed by 11.', { said: false });
+  await advice('Late calls cost you 40 min of sleep.', { said: false });
   await reaches(3, true);
-  await reaches(1, false);
-  assert(!(await page.locator('#agent-shrug').evaluate(el => Number(getComputedStyle(el).opacity))), 'the agent sees sleep');
+  await reaches(1, true);
+  await reaches(0, false);
+  assert.equal(await shrugs(page), 0, 'the agent has something to go on');
 
   const calls = page.getByRole('switch', { name: 'Calls' });
   await calls.focus();
   await page.keyboard.press('Space');
-  assert(await calls.isChecked());
+  assert(!(await calls.isChecked()));
   assert(await page.locator('#share-1-switch').evaluate(el => getComputedStyle(el).outlineStyle === 'dashed'),
     'the switch shows keyboard focus');
-  assert.deepEqual((await states())[1], row(true, 'Calls'));
-  await advice('Late calls cost you 40 min of sleep.');
-  await reaches(1, true);
+  assert.deepEqual((await states())[1], row(false, 'Calls'));
+  await advice('Lights out by 11 suits you.');
+  await reaches(1, false);
   // The name toggles its switch too.
   await page.locator('#share-3-label').click();
   assert(!(await page.getByRole('switch', { name: 'Sleep' }).isChecked()));
-  await advice('Your calls run long after four.');
-  await reaches(3, false);
-  await calls.press('Space');
   await advice('Nothing shared. Nothing seen.');
-  await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('#agent-shrug')).opacity) === 1);
+  await reaches(3, false);
+  await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('#agent-lids')).opacity) === 1);
   assert.deepEqual(await states(), STREAMS.map(name => row(false, name)));
+  await calls.press('Space');
+  await advice('Your calls run long after four.');
   // Put the defaults back.
   await page.locator('#share-3-label').click();
-  await advice('You sleep best in bed by 11.');
+  await advice('Late calls cost you 40 min of sleep.');
+  assert.deepEqual(await states(), STREAMS.map((name, index) => row(DEFAULTS[index], name)));
+}
+
+// With the switches in view and no more scrolling, each flip shows: the
+// drawing travels along its strand into the agent (or the strand snaps back
+// to a scribble), the agent's face changes, and so does the suggestion; the
+// switch, the agent and the suggestion are all in the window.
+async function checkFlips(page, label) {
+  await page.locator('#share-rows').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await settle(page);
+  const scroll = await page.evaluate(() => scrollY);
+  // The strands already reach the agent: each shared one is drawn to its end.
+  const drawnTo = stream => page.evaluate(stream => {
+    const tail = document.querySelector(`#spine-${stream}-c`);
+    return parseFloat(tail.getAttribute('stroke-dashoffset')) <= 1.5 ? 1 : 0;
+  }, stream);
+  for (const stream of [1, 3]) assert.equal(await drawnTo(stream), 1, `${label}: strand ${stream} reaches the agent in view`);
+  const look = () => page.evaluate(() => ({
+    mood: document.querySelector('#agent').getAttribute('data-mood') || '',
+    said: [...document.querySelectorAll('#say > span')].find(el => el.checkVisibility())?.textContent,
+  }));
+  const inView = stream => page.evaluate(stream => ['#share-' + stream + '-switch', '#agent', '#say-bubble'].flatMap(selector => {
+    const rect = document.querySelector(selector).getBoundingClientRect();
+    return rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth ? [] : [selector];
+  }), stream);
+  for (const [stream, name] of STREAMS.entries()) {
+    assert.deepEqual(await inView(stream), [], `${label}: ${name}'s switch, the agent and the suggestion are in view`);
+    for (const on of [!DEFAULTS[stream], DEFAULTS[stream]]) {
+      const before = await look();
+      await page.locator(`#share-${stream}-switch input`).click({ noWaitAfter: true });
+      // What reaches the agent changes at once: the drawing sets off along the
+      // strand, or the strand pulls back.
+      await page.waitForFunction(([stream, on]) => {
+        const token = Number(getComputedStyle(document.querySelector(`#share-${stream}-token`)).opacity);
+        const tail = Number(getComputedStyle(document.querySelector(`#spine-${stream}-c`)).opacity);
+        return on ? token > 0.2 : tail === 0 || document.querySelector(`#spine-${stream}-b`).hasAttribute('data-going');
+      }, [stream, on], { polling: 'raf', timeout: 1500 });
+      await page.waitForFunction(([stream, on]) => {
+        const mood = document.querySelector('#agent').getAttribute('data-mood');
+        return on ? mood === 'happy' : mood === 'frown' ||
+          (Number(getComputedStyle(document.querySelector('#agent-lids')).opacity) === 1);
+      }, [stream, on], { polling: 'raf', timeout: 2500 });
+      const after = await look();
+      assert.notEqual(after.said, before.said, `${label}: flipping ${name} changes the suggestion`);
+      assert.equal(await page.evaluate(() => scrollY), scroll, `${label}: flipping ${name} needs no scrolling`);
+      await page.waitForTimeout(150);
+    }
+  }
+  await page.waitForFunction(() => !document.querySelector('#agent').getAttribute('data-mood'), null, { timeout: 4000 });
 }
 
 // How much of the line is drawn, and where the dot is in the window.
@@ -248,8 +309,8 @@ async function settle(page) {
 const scrollTo = (page, top) => page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), top);
 
 // With motion allowed, scrolling draws the line and scrolling back rewinds it,
-// the dot stays in view the whole way, a switch flip shakes its strand, and a
-// resize measures the page again.
+// the dot stays in view the whole way, each switch flip visibly reaches the
+// agent without scrolling, and a resize measures the page again.
 async function checkJourney(type, baseURL, viewport, theme = 'light') {
   const browser = await type.launch({ headless: true });
   const label = `${type.name()} ${viewport.width}x${viewport.height} ${theme}`;
@@ -294,16 +355,10 @@ async function checkJourney(type, baseURL, viewport, theme = 'light') {
     await settle(page);
     assert(await page.locator('#start-mark[data-lit]').count(), `${label}: the mark lights at the end`);
 
-    // A switch flip shakes its strand and changes what reaches the agent.
-    await page.locator('#agents-board').scrollIntoViewIfNeeded();
+    // Each flip, with the switches in view, sends a drawing to the agent or
+    // takes it back, and the agent and its suggestion answer.
+    await checkFlips(page, label);
     await checkSwitches(page);
-    await page.getByRole('switch', { name: 'Screen' }).click();
-    // The flip re-measures on the next frame; the rebuilt strand shakes.
-    await page.waitForFunction(() => {
-      const strand = document.querySelector('#spine-2-a');
-      return strand?.hasAttribute('data-twitch') && strand.getAnimations().some(animation => animation.animationName === 'twitch');
-    }, null, { polling: 'raf', timeout: 2000 });
-    await page.getByRole('switch', { name: 'Screen' }).click();
 
     // A new width measures the page again: the line follows the new layout.
     const narrow = viewport.width < 900;
@@ -662,7 +717,7 @@ async function checkFilmFails(browser, baseURL, media, frame) {
     }
     await checkJourney(chromium, baseURL, { width: 1440, height: 900 }, 'dark');
     await checkStillIn(webkit, baseURL);
-    console.log('PASS: hydration, themes/persistence, type, nav, word budget, targets, contrast, agent switches and suggestion, film autoplay/reduced motion/Save-Data/failure/no-script, FAQ on /support, routes, 404, menu, no overflow at every width; journey (draws, rewinds, dot in view, twitch, resize, still under reduced motion) in Chromium and WebKit');
+    console.log('PASS: hydration, themes/persistence, type, nav, word budget, targets, contrast, agent switches and suggestion, film autoplay/reduced motion/Save-Data/failure/no-script, FAQ on /support, routes, 404, menu, no overflow at every width; journey (draws, rewinds, dot in view, flips reach the agent in view, resize, still under reduced motion) in Chromium and WebKit');
     console.log(`Screenshots: ${output}`);
     await context.close();
   } finally {

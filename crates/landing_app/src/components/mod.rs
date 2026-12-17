@@ -2,12 +2,14 @@
 
 mod agents;
 mod capture;
+mod cast;
 mod chrome;
 mod drawing;
 mod faq;
 mod film;
 mod hero;
 mod install;
+mod landscape;
 mod mark;
 mod payoff;
 mod prose;
@@ -34,6 +36,7 @@ pub use mark::Lockup;
 pub use mark::Mark;
 pub use payoff::ADVICE;
 pub use payoff::Payoff;
+pub use payoff::Suggestion;
 pub use prose::Para;
 pub use start::Start;
 pub use vault::Vault;
