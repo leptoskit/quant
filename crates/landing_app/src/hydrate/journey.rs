@@ -1221,6 +1221,20 @@ impl Journey {
 			let (a0, a1) = (drawing.line.along[index - 1], drawing.line.along[index]);
 			a0 + (a1 - a0) * share
 		};
+		// Where the line climbs faster than the page scrolls, the point the
+		// scroll asks for can sit above the window: aim instead at the next
+		// point of the line inside it.
+		let line = &self.drawing.line;
+		let here = line.index_at(self.aim);
+		if !line.points.is_empty() && self.in_view(here, true, 0).is_none() {
+			let reach = line.points.len();
+			if let Some(index) = self
+				.in_view(here, true, reach)
+				.or_else(|| self.in_view(here, false, reach))
+			{
+				self.aim = self.drawing.line.along[index];
+			}
+		}
 	}
 
 	/// One frame: re-measure if the layout changed, ease the dot toward its
@@ -1261,28 +1275,48 @@ impl Journey {
 		busy || (self.aim - self.at).abs() > 0.0
 	}
 
-	/// However slow the frames, the dot is in the window on every frame it
-	/// paints: if easing would leave it outside, it moves on along the line
-	/// to the first point inside, towards where it is going.
-	fn keep_in_view(&mut self) {
+	/// The index of the first point of the line in the window, looking
+	/// from `from` forward (or back) along it, within `steps` points.
+	fn in_view(&self, from: usize, forward: bool, steps: usize) -> Option<usize> {
 		let line = &self.drawing.line;
 		let scrolled = self.window.scroll_y().unwrap_or(0.0);
 		let (height, width) = (self.height(), self.width());
 		let (top, margin) = (self.drawing.top, DOT * 2.0);
-		let seen = |point: Pt| {
+		let seen = |index: usize| {
+			let point = line.points[index];
 			let y = point.y + top - scrolled;
 			y >= margin && y <= height - margin && point.x >= 0.0 && point.x <= width
 		};
-		if line.points.is_empty() || seen(line.at(self.at)) {
+		let last = line.points.len().checked_sub(1)?;
+		let from = from.min(last);
+		if forward {
+			(from..=last.min(from + steps)).find(|&index| seen(index))
+		} else {
+			(from.saturating_sub(steps)..=from)
+				.rev()
+				.find(|&index| seen(index))
+		}
+	}
+
+	/// However slow the frames, the dot is in the window on every frame it
+	/// paints: if easing would leave it outside, it moves on along the line,
+	/// towards where it is going, to the first point inside.
+	fn keep_in_view(&mut self) {
+		let line = &self.drawing.line;
+		if line.points.is_empty() {
 			return;
 		}
 		let (from, to) = (line.index_at(self.at), line.index_at(self.aim));
-		let found = if from <= to {
-			(from..=to).find(|&index| seen(line.points[index]))
+		if self.in_view(from, true, 0).is_some() {
+			return;
+		}
+		let forward = to >= from;
+		let steps = from.abs_diff(to);
+		if let Some(index) = self.in_view(from, forward, steps) {
+			self.at = self.drawing.line.along[index];
 		} else {
-			(to..=from).rev().find(|&index| seen(line.points[index]))
-		};
-		self.at = found.map_or(self.aim, |index| line.along[index]);
+			self.at = self.aim;
+		}
 	}
 
 	/// How far through its journey the stream's drawing is, if it is
