@@ -139,6 +139,8 @@ pub(crate) fn clear_session(state: &State) {
 /// badge, read-only disclosure banner with an obvious exit button, and the
 /// `Vault · Ask` switcher.
 pub(crate) fn header(sample_state: &State, on_exit: impl Fn() + Send + Sync + 'static) -> Element {
+	let mut lettering = theme::wordmark_after_mark("w-[83px] h-[21px]").aria_hidden(true);
+	lettering.props.accessibility_label = None;
 	View()
 		.class("gap-3 px-5 pt-safe-offset-4 pb-3 border-b border-[#2A2560] bg-[#0E0C24]")
 		.test_id("sample-header")
@@ -147,9 +149,9 @@ pub(crate) fn header(sample_state: &State, on_exit: impl Fn() + Send + Sync + 's
 				.class("flex-row items-center justify-between gap-2")
 				.child(
 					View()
-						.class("flex-row items-center gap-2")
+						.class("flex-row items-center")
 						.child(theme::logo("w-8 h-8"))
-						.child(theme::wordmark("w-[68px] h-[24px]")),
+						.child(lettering),
 				)
 				.child(
 					Text("SAMPLE DATA")

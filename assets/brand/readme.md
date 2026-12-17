@@ -1,14 +1,14 @@
 # whelmo
 
-A violet wave folds into a w. The coral sun is the one thing you can pick out above the swell, like a pattern emerging from a busy day. The space between the two shapes keeps the sun distinct even in a one-colour menu bar.
+A violet wave folds into a w. The coral sun is the one thing you can pick out above the swell, like a pattern emerging from a busy day. The space between the two shapes keeps the sun distinct even in a one-colour menu bar. Beside the mark the lettering is "helmo", because the mark is the W.
 
-Always write whelmo in lowercase, even at the start of a sentence. The hand-drawn w echoes the wave, the e tilts up like a smile and the l curls at the foot. Keep the lettering as outlines so every platform shows the same name.
+Always write whelmo in lowercase, even at the start of a sentence. The hand-drawn e tilts up like a smile and the l curls at the foot. Keep the lettering as outlines so every platform shows the same name.
 
 | File | Use |
 | --- | --- |
 | `mark.svg` | Standalone symbol. The landing favicon is an identical copy. |
-| `lockup.svg` | Symbol and name, with light and dark colours for use on paper or night. |
-| `wordmark.svg` | Lettering alone. Set `color` on the inline SVG to choose its ink. |
+| `lockup.svg` | Mark and the "helmo" lettering beside it; read together they say whelmo. Light and dark colours for use on paper or night. |
+| `wordmark.svg` | Full "whelmo" lettering alone, for use without the mark. Set `color` on the inline SVG to choose its ink. |
 | `mono.svg` | Single-colour symbol in `currentColor`. Source for the 36 × 36 RGBA tray template. |
 | `icon.svg` | macOS icon with an 824 × 824 rounded tile inside the 1024 grid. |
 | `icon-square.svg` | Opaque, full-bleed app icon for platforms that apply their own mask. |

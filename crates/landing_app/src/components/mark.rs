@@ -36,32 +36,36 @@ pub fn Mark(
 		)
 }
 
-/// The whelmo mark and wordmark, side by side.
+/// The whelmo mark and the lettering that follows it, side by side.
 #[component]
 pub fn Lockup(
 	/// The mark's width and height in logical pixels.
 	size: f32,
 	/// Passed through to the mark for compatibility.
 	seed: i64,
-	/// The wordmark's id appends `-word` to this id.
+	/// The lettering's id appends `-word` to this id.
 	#[prop(into)]
 	id: String,
 ) -> Element {
+	let width = (size * 2.596).round();
+	let height = (size * 0.663 * 2.0).round() / 2.0;
+	let mut lettering = geometry::wordmark_after_mark()
+		.id(format!("{id}-word"))
+		.class(format!("w-[{width}px] h-[{height}px]"))
+		.class(tone_class("text", theme::ink().skribble.ink()));
+	if size >= 60.0 {
+		lettering = lettering.class(format!("translate-y-[{:.2}px]", size * 0.0075));
+	}
 	View()
 		.id(id.clone())
-		.class("flex-row items-center gap-1.5")
+		.class("flex-row items-center")
 		.child(Mark(size, seed))
-		.child(
-			geometry::wordmark()
-				.id(format!("{id}-word"))
-				.class(format!("w-[{}px] h-[{size}px]", size * 2.8))
-				.class(tone_class("text", theme::ink().skribble.ink())),
-		)
+		.child(lettering)
 }
 
 #[cfg(all(test, feature = "ssr"))]
 #[test]
-fn both_home_links_render_the_whelmo_wordmark() {
+fn both_home_links_render_the_whelmo_lockup() {
 	let html = leptoskit::web::render_document_sync(
 		&leptoskit::web::SsrOptions::default(),
 		|| {},
@@ -76,6 +80,6 @@ fn both_home_links_render_the_whelmo_wordmark() {
 		let label = "aria-label=\"whelmo\"";
 		assert!(start.contains(label) || end.contains(label));
 		let (svg, _) = word.split_once("</svg>").expect("inline vector");
-		assert_eq!(svg.matches("<path").count(), 6);
+		assert_eq!(svg.matches("<path").count(), 5);
 	}
 }
