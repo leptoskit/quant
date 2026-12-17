@@ -389,15 +389,16 @@ fn sidebar(state: &State) -> Element {
 fn brand(state: &State) -> Element {
 	let snapshot = state.snapshot;
 	let live = move || snapshot.with(activity);
-	let mut wordmark = theme::wordmark("w-[68px] h-[24px] max-md:hidden").aria_hidden(true);
-	wordmark.props.accessibility_label = None;
+	let mut lettering =
+		theme::wordmark_after_mark("w-[83px] h-[21px] max-md:hidden").aria_hidden(true);
+	lettering.props.accessibility_label = None;
 	let view = View()
 		.class("shrink-0 gap-4")
 		.child(
 			View()
-				.class("flex-row items-center gap-2.5 px-1.5 max-md:justify-center max-md:px-0")
+				.class("flex-row items-center px-1.5 max-md:justify-center max-md:px-0")
 				.child(theme::logo("w-8 h-8"))
-				.child(wordmark),
+				.child(lettering),
 		)
 		.child(For(
 			move || vec![live()],

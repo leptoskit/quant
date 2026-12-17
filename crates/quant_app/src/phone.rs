@@ -2118,17 +2118,19 @@ fn phone_segment(state: &State) -> Element {
 }
 
 #[cfg(companion_ui)]
-/// The mark and wordmark on the left, whether the phone is recording on the
-/// right.
+/// The mark and the lettering that follows it on the left, whether the phone
+/// is recording on the right.
 fn top_bar(state: &State) -> Element {
 	let snapshot = state.snapshot;
+	let mut lettering = theme::wordmark_after_mark("w-[83px] h-[21px]").aria_hidden(true);
+	lettering.props.accessibility_label = None;
 	View()
 		.class("flex-row items-center justify-between")
 		.child(
 			View()
-				.class("flex-row items-center gap-2")
+				.class("flex-row items-center")
 				.child(theme::logo("w-8 h-8"))
-				.child(theme::wordmark("w-[68px] h-[24px]")),
+				.child(lettering),
 		)
 		.child(For(
 			move || vec![snapshot.with(|s| s.collecting)],
