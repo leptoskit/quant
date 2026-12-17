@@ -31,7 +31,7 @@ pub const FILM_BASE: &str = "https://f002.backblazeb2.com/file/slopper-media/whe
 /// moving to a new cut is this one line.
 macro_rules! cut {
 	($suffix:literal) => {
-		concat!("whelmo-film-v1.1", $suffix)
+		concat!("whelmo-film-v1.2", $suffix)
 	};
 }
 
@@ -48,9 +48,10 @@ pub const FILM_MP4: &str = cut!(".mp4");
 pub const FILM_POSTER: &str = cut!("-poster.webp");
 
 /// What the film shows, for anyone who cannot watch or hear it.
-const SUMMARY: &str = "A hand-drawn film, 49 seconds long, with sound. A coral dot, you, moves \
-                       through a day, and the violet line it leaves becomes a route through town, \
-                       a night's sleep, a conversation, and a notebook that locks.";
+const SUMMARY: &str = "A hand-drawn film, about 52 seconds long, with sound. A coral dot, you, \
+                       moves through a day, and the violet line it leaves becomes a route through \
+                       town, a hop across a hand-drawn globe, a night's sleep, a conversation, \
+                       and a notebook that locks.";
 
 /// The full URL of one of the film's files.
 fn media(file: &str) -> String {
