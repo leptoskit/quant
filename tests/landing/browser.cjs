@@ -16,6 +16,8 @@ const path = require('node:path');
 const { chromium, webkit } = require('playwright');
 
 const MEDIA = 'https://f002.backblazeb2.com/file/slopper-media/whelmo/';
+// The film's cut, as `FILM_CUT` names it in film.rs.
+const CUT = 'whelmo-film-v1.1';
 const WIDTHS = [1440, 1024, 768, 390, 320];
 const WORD_BUDGET = 170;
 const STREAMS = ['Places', 'Calls', 'Screen', 'Sleep'];
@@ -737,7 +739,7 @@ async function checkFilmFails(browser, baseURL, media, frame) {
     await checkTheme(staticPage, 'system', 'Colour theme: system. Press to use light mode.');
     await checkHero(staticPage);
     assert.deepEqual(await checkFilmBox(staticPage), frame, 'hydration does not move the film');
-    assert.equal(await staticPage.locator('#film-play').getAttribute('href'), `${MEDIA}whelmo-film-v1.mp4`,
+    assert.equal(await staticPage.locator('#film-play').getAttribute('href'), `${MEDIA}${CUT}.mp4`,
       'without script, Play with sound opens the film in the browser player');
     assert(await staticPage.locator('#film-poster').isVisible());
     // Every moment of the day is there, and the switches still pick the suggestion.

@@ -27,14 +27,25 @@ use crate::theme;
 /// cut gets new file names.
 pub const FILM_BASE: &str = "https://f002.backblazeb2.com/file/slopper-media/whelmo/";
 
+/// The cut on the media host. Every file name below is built from it, so
+/// moving to a new cut is this one line.
+macro_rules! cut {
+	($suffix:literal) => {
+		concat!("whelmo-film-v1.1", $suffix)
+	};
+}
+
+/// The cut's name, the stem of each of its files.
+pub const FILM_CUT: &str = cut!("");
+
 /// The film as `WebM`, offered first.
-pub const FILM_WEBM: &str = "whelmo-film-v1.webm";
+pub const FILM_WEBM: &str = cut!(".webm");
 
 /// The film as `MP4`, for browsers without `WebM` and for the no-script link.
-pub const FILM_MP4: &str = "whelmo-film-v1.mp4";
+pub const FILM_MP4: &str = cut!(".mp4");
 
 /// The film's first frame, shown before and instead of playback.
-pub const FILM_POSTER: &str = "whelmo-film-v1-poster.webp";
+pub const FILM_POSTER: &str = cut!("-poster.webp");
 
 /// What the film shows, for anyone who cannot watch or hear it.
 const SUMMARY: &str = "A hand-drawn film, 49 seconds long, with sound. A coral dot, you, moves \

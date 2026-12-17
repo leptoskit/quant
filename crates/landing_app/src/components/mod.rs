@@ -23,6 +23,7 @@ pub use chrome::Nav;
 pub use chrome::REPOSITORY;
 pub use faq::Faq;
 pub use film::FILM_BASE;
+pub use film::FILM_CUT;
 pub use film::FILM_MP4;
 pub use film::FILM_POSTER;
 pub use film::FILM_WEBM;

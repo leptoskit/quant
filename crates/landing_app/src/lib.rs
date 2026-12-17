@@ -123,6 +123,7 @@ mod tests {
 	use super::*;
 	use crate::components::CAPTURE_WARNING;
 	use crate::components::FILM_BASE;
+	use crate::components::FILM_CUT;
 	use crate::components::FILM_MP4;
 	use crate::components::FILM_POSTER;
 	use crate::components::FILM_WEBM;
@@ -352,6 +353,12 @@ mod tests {
 	#[test]
 	fn the_film_works_without_script_and_never_asks_for_captions_cross_origin() {
 		let home = render_page(routes::Route::Home);
+		for file in [FILM_WEBM, FILM_MP4, FILM_POSTER] {
+			assert!(
+				file.starts_with(FILM_CUT),
+				"{file} is built from the cut's name"
+			);
+		}
 		let poster = format!("src=\"{FILM_BASE}{FILM_POSTER}\"");
 		let play = format!("href=\"{FILM_BASE}{FILM_MP4}\"");
 		assert!(home.contains(&poster));
