@@ -15,7 +15,9 @@
 //!
 //! Scrolling stays native: one passive scroll listener sets where the dot
 //! should be, and one animation frame loop eases it there, then sleeps. Only
-//! `stroke-dashoffset`, `transform` and `opacity` change while it runs. The
+//! `stroke-dashoffset`, `transform`, `opacity` and the dot's circles' centres
+//! change while it runs: the dot sits on a page-sized layer that never
+//! moves, because moving any layer made the browser rebuild them all. The
 //! line is decorative and hidden from assistive technology; under reduced
 //! motion it is drawn once, whole.
 
@@ -352,6 +354,32 @@ impl Piece {
 	}
 }
 
+/// The dot's two circles, and where and how large they were last drawn.
+struct Dot {
+	halo: Element,
+	you: Element,
+	shown: (Pt, f64),
+}
+
+impl Dot {
+	/// Draws the dot centred on `place`, `scale` times its size.
+	fn show(&mut self, place: Pt, scale: f64) {
+		let (was, size) = self.shown;
+		if (place.x - was.x).abs() + (place.y - was.y).abs() < 0.1 && (scale - size).abs() < 0.01 {
+			return;
+		}
+		self.shown = (place, scale);
+		let mut value = String::new();
+		for (circle, radius) in [(&self.halo, 11.0), (&self.you, 8.0)] {
+			for (name, amount) in [("cx", place.x), ("cy", place.y), ("r", radius * scale)] {
+				value.clear();
+				number(&mut value, amount);
+				let _ = circle.set_attribute(name, &value);
+			}
+		}
+	}
+}
+
 /// A path not yet on the page: its data, its box, and its timing.
 struct Pending {
 	data: String,
@@ -429,7 +457,7 @@ struct Drawing {
 	night: Option<Night>,
 	/// The sun's centre and the dot's scale once it is the sun.
 	sun: Option<(Pt, f64)>,
-	dot: Option<Element>,
+	dot: Option<Dot>,
 	/// whelmo's mark, and whether it is lit: the line has reached it.
 	mark: Option<(Element, Option<bool>)>,
 	/// The page's full height when measured. Read each frame, it would
@@ -456,6 +484,10 @@ struct Journey {
 	gulp: bool,
 	tokens_shown: [bool; 4],
 	going: [bool; 4],
+	/// Where the pupils were last moved to.
+	pupils: Pt,
+	/// The window's size, read only when measuring, never per frame.
+	view: Pt,
 }
 
 type Frame = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
@@ -487,6 +519,8 @@ pub fn wire(window: &Window, doc: &Document) {
 		gulp: false,
 		tokens_shown: [true; 4],
 		going: [false; 4],
+		pupils: Pt::new(f64::MAX, f64::MAX),
+		view: Pt::default(),
 	}));
 	{
 		let mut journey = journey.borrow_mut();
@@ -509,7 +543,9 @@ pub fn wire(window: &Window, doc: &Document) {
 			if more {
 				request(&window, &again);
 			} else {
-				journey.borrow_mut().running = false;
+				let mut state = journey.borrow_mut();
+				state.running = false;
+				state.resting(true);
 			}
 		}));
 	}
@@ -526,6 +562,7 @@ pub fn wire(window: &Window, doc: &Document) {
 			if !state.running {
 				state.running = true;
 				state.last = None;
+				state.resting(false);
 				drop(state);
 				request(&window, &frame);
 			}
@@ -550,6 +587,8 @@ pub fn wire(window: &Window, doc: &Document) {
 		if let Ok(observer) = ResizeObserver::new(resized.as_ref().unchecked_ref()) {
 			observer.observe(&home);
 		}
+		// A window that changes only its height leaves the page's box alone.
+		let _ = window.add_event_listener_with_callback("resize", resized.as_ref().unchecked_ref());
 		resized.forget();
 	}
 	if let Some(ready) = js_sys::Reflect::get(doc, &"fonts".into())
@@ -592,6 +631,14 @@ pub fn wire(window: &Window, doc: &Document) {
 		let _ = switch.add_event_listener_with_callback("change", flipped.as_ref().unchecked_ref());
 		flipped.forget();
 	}
+}
+
+/// A window dimension as a number, or `fallback`.
+fn read(value: Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>, fallback: f64) -> f64 {
+	value
+		.ok()
+		.and_then(|value| value.as_f64())
+		.unwrap_or(fallback)
 }
 
 fn request(window: &Window, frame: &Frame) {
@@ -716,11 +763,7 @@ impl Journey {
 
 	/// Whether the window is narrow enough for the phone route.
 	fn narrow(&self) -> bool {
-		self.window
-			.inner_width()
-			.ok()
-			.and_then(|width| width.as_f64())
-			.is_some_and(|width| width < NARROW)
+		self.view.x < NARROW
 	}
 
 	/// Every waypoint on the page, in order, and every strand's tail.
@@ -780,6 +823,10 @@ impl Journey {
 	/// Measures the layout and rebuilds the drawing.
 	fn measure(&mut self) {
 		self.stale = false;
+		self.view = Pt::new(
+			read(self.window.inner_width(), 1200.0),
+			read(self.window.inner_height(), 800.0),
+		);
 		let (ways, tails) = self.waypoints();
 		let corners = ways
 			.iter()
@@ -988,7 +1035,7 @@ impl Journey {
 			board,
 			night,
 			sun,
-			dot: Some(dot),
+			dot,
 			mark: self
 				.doc
 				.get_element_by_id("start-mark")
@@ -1003,22 +1050,14 @@ impl Journey {
 		}
 	}
 
-	/// The window's height.
+	/// The window's height, as last measured.
 	fn height(&self) -> f64 {
-		self.window
-			.inner_height()
-			.ok()
-			.and_then(|height| height.as_f64())
-			.unwrap_or(800.0)
+		self.view.y
 	}
 
-	/// The window's width.
+	/// The window's width, as last measured.
 	fn width(&self) -> f64 {
-		self.window
-			.inner_width()
-			.ok()
-			.and_then(|width| width.as_f64())
-			.unwrap_or(1200.0)
+		self.view.x
 	}
 
 	/// Puts the paths on the page, in one small drawing for each stretch of
@@ -1166,27 +1205,34 @@ impl Journey {
 		element
 	}
 
-	/// The dot: a small drawing of its own, moved by a transform on its own
-	/// layer, so moving it repaints nothing.
-	fn dot(&self) -> Element {
-		if let Some(old) = self.doc.get_element_by_id("spine-dot") {
+	/// The dot: two circles on a clear sheet the size of the page, which
+	/// rides on a layer of its own and never moves. Moving the dot changes
+	/// only the circles' centres, so a frame redraws a few pixels of that
+	/// sheet and never rebuilds the page's layers, as moving a layer would.
+	fn dot(&self) -> Option<Dot> {
+		if let Some(old) = self.doc.get_element_by_id("spine-ride") {
 			old.remove();
 		}
-		let dot = self.svg("svg");
-		dot.set_id("spine-dot");
-		let _ = dot.set_attribute("aria-hidden", "true");
-		let _ = dot.set_attribute("focusable", "false");
-		let _ = dot.set_attribute("width", "24");
-		let _ = dot.set_attribute("height", "24");
-		let _ = dot.set_attribute("viewBox", "-12 -12 24 24");
-		for (class, radius) in [("spine-halo", "11"), ("spine-you", "8")] {
+		let sheet = self.svg("svg");
+		sheet.set_id("spine-ride");
+		let _ = sheet.set_attribute("aria-hidden", "true");
+		let _ = sheet.set_attribute("focusable", "false");
+		let group = self.svg("g");
+		group.set_id("spine-dot");
+		let circle = |class: &str| {
 			let circle = self.svg("circle");
 			let _ = circle.set_attribute("class", class);
-			let _ = circle.set_attribute("r", radius);
-			let _ = dot.append_child(&circle);
-		}
-		let _ = self.home.prepend_with_node_1(&dot);
-		dot
+			let _ = group.append_child(&circle);
+			circle
+		};
+		let dot = Dot {
+			halo: circle("spine-halo"),
+			you: circle("spine-you"),
+			shown: (Pt::new(f64::MAX, f64::MAX), 0.0),
+		};
+		let _ = sheet.append_child(&group);
+		let _ = self.home.prepend_with_node_1(&sheet);
+		Some(dot)
 	}
 
 	/// Sets where the dot should be from the scroll position.
@@ -1234,6 +1280,18 @@ impl Journey {
 			{
 				self.aim = self.drawing.line.along[index];
 			}
+		}
+	}
+
+	/// Marks the page as at rest, or not. The line boil breathes only at
+	/// rest, so no frame of a scroll pays for it.
+	fn resting(&self, rest: bool) {
+		if let Some(root) = self.doc.document_element() {
+			let _ = if rest {
+				root.remove_attribute("data-run")
+			} else {
+				root.set_attribute("data-run", "")
+			};
 		}
 	}
 
@@ -1372,14 +1430,8 @@ impl Journey {
 				}
 			}
 		}
-		if let Some(dot) = &drawing.dot {
-			// The surface is 24px square and scales about its centre.
-			let mut transform = String::from("transform:");
-			transform.push_str(&translate(place.x - 12.0, place.y - 12.0));
-			transform.push_str(" scale(");
-			number(&mut transform, scale);
-			transform.push(')');
-			let _ = dot.set_attribute("style", &transform);
+		if let Some(dot) = &mut drawing.dot {
+			dot.show(place, scale);
 		}
 		let lit = at >= drawing.line.total() - 0.5;
 		if let Some((mark, shown)) = &mut drawing.mark
@@ -1413,6 +1465,11 @@ impl Journey {
 				if night.dark != Some(after) {
 					night.dark = Some(after);
 					flag(&night.scene, "data-night", after);
+					// The line lightens at night: one flag on the root, not a
+					// `:has()` over the page.
+					if let Some(root) = self.doc.document_element() {
+						flag(&root, "data-night", after);
+					}
 				}
 			}
 		}
@@ -1520,9 +1577,13 @@ impl Journey {
 			let toward = look.minus(*centre);
 			let reach = (toward.length() / 50.0).min(7.0);
 			let look = toward.unit().times(reach);
-			let _ = pupils
-				.style()
-				.set_property("transform", &translate(look.x, look.y));
+			// Written only when the eyes move a visible amount.
+			if (look.x - self.pupils.x).abs() + (look.y - self.pupils.y).abs() > 0.25 {
+				self.pupils = look;
+				let _ = pupils
+					.style()
+					.set_property("transform", &translate(look.x, look.y));
+			}
 		}
 	}
 }

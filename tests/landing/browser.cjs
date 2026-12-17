@@ -336,9 +336,12 @@ async function checkJourney(type, baseURL, viewport, theme = 'light') {
     const SAMPLES = 24;
     const seen = [];
     for (let step = 0; step < SAMPLES; step++) {
-      await scrollTo(page, Math.round(end * step / (SAMPLES - 1)));
+      const top = Math.round(end * step / (SAMPLES - 1));
+      await scrollTo(page, top);
       const at = await settle(page);
       seen.push(at);
+      // Nothing the line does may move the scroll, as scroll anchoring on the dot once did.
+      assert(Math.abs(at.scroll - top) <= 2, `${label}: the page stays at ${top}px, not ${at.scroll}px`);
       assert(at.x >= 0 && at.x <= at.width && at.y >= 0 && at.y <= at.height,
         `${label}: the dot is in view at ${at.scroll}px: ${Math.round(at.x)},${Math.round(at.y)}`);
       if (step > 0) assert(at.drawn >= seen[step - 1].drawn - 0.5, `${label}: the line advances at ${at.scroll}px`);

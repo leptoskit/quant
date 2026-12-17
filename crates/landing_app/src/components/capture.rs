@@ -977,6 +977,12 @@ fn better() -> Element {
 			Some(at(0.0, 0.0, 1.0)),
 			(150, 860),
 		),
+		// The tightened sentence comes first, so the stylesheet can put the
+		// long one away once it is in with a sibling selector rather than a
+		// `:has()` that every passing drawing would invalidate.
+		panel
+			.pop(said(760.0, &tight, 524), card_desk, card_phone, (0, 1000))
+			.data("said", "tight"),
 		panel
 			.pop(said(760.0, &long, 522), card_desk, card_phone, (60, 0))
 			.data("said", "long"),
@@ -984,9 +990,6 @@ fn better() -> Element {
 		panel
 			.pop(caught, card_desk, card_phone, (900, 1000))
 			.data("said", "caught"),
-		panel
-			.pop(said(760.0, &tight, 524), card_desk, card_phone, (0, 1000))
-			.data("said", "tight"),
 	];
 	moment(
 		"day-say",
