@@ -870,7 +870,7 @@ async function checkFilmFails(browser, baseURL, media, frame) {
     await checkSlowFrames(webkit, baseURL, { width: 1440, height: 900 });
     await checkSlowFrames(webkit, baseURL, { width: 390, height: 844 });
     await checkStillIn(webkit, baseURL);
-    console.log('PASS: hydration, themes/persistence, type, nav, word budget, targets, contrast, agent switches and suggestion, film autoplay/reduced motion/Save-Data/failure/no-script, FAQ on /support, routes, 404, menu, no overflow at every width; journey (draws, rewinds, dot in view, also with 160ms frames, flips reach the agent in view, resize, still under reduced motion) in Chromium and WebKit');
+    console.log('PASS: hydration, themes/persistence, type, nav, word budget, targets, contrast, agent switches and suggestion, film autoplay/reduced motion/Save-Data/failure/no-script, FAQ on /support, routes, 404, menu, no overflow at every width; journey (draws, rewinds, dot in view, also with 160ms frames, flips reach the agent in view, resize, still under reduced motion; tomorrow follows the switches, before hydration too, and a flip redraws it) in Chromium and WebKit');
     console.log(`Screenshots: ${output}`);
     await context.close();
   } finally {
