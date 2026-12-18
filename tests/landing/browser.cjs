@@ -139,6 +139,7 @@ async function checkContrast(page) {
       : null;
     const selectors = ['#hero-lede span', '#day-note', '#moment-0-ask', '#moment-0-answer', '#moment-3-answer',
       '#day-night [data-note]', '#vault-words p span', '#vault-privacy', '#share-0-label', '#say-0', '#say-11',
+      '#payoff-note', '#payoff-title',
       '#start-status span', '#start-consent > span', '#start-guide', '#film-play > span:last-child'];
     return selectors.flatMap(selector => {
       const el = document.querySelector(selector);
@@ -162,6 +163,37 @@ async function checkContrast(page) {
 // script, where the suggestion is CSS alone and nothing writes the live
 // region.
 const DEFAULTS = [false, true, false, true];
+
+// Tomorrow shows each stream's change exactly while it is shared, and today's
+// way otherwise: with motion a change may still be landing, so wait for it.
+const tomorrowFollows = page => page.waitForFunction(() => [0, 1, 2, 3].every(stream => {
+  const on = document.querySelector(`#share-${stream}`).checked;
+  const seen = way => Number(getComputedStyle(document.querySelector(`#tomorrow [data-${way}="${stream}"]`)).opacity);
+  return on ? seen('will') === 1 && seen('was') === 0 : seen('will') === 0 && seen('was') === 1;
+}), null, { timeout: 5000 });
+
+// Sets the switches to `want` by clicking them, as a visitor would.
+async function share(page, want) {
+  for (const [stream, on] of want.entries()) {
+    if (await page.locator(`#share-${stream}`).isChecked() !== Boolean(on)) {
+      await page.locator(`#share-${stream}-switch input`).click({ noWaitAfter: true });
+    }
+  }
+}
+
+// For nothing shared, each stream alone, and all four, tomorrow shows exactly
+// the changes for the streams shared, then the defaults come back.
+async function checkTomorrow(page, label) {
+  for (const want of [[0, 0, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1], [1, 1, 1, 1]]) {
+    await share(page, want);
+    await tomorrowFollows(page).catch(error => {
+      throw new Error(`${label}: tomorrow shows the changes for ${want.join('')}: ${error.message}`);
+    });
+  }
+  await share(page, DEFAULTS);
+  await tomorrowFollows(page);
+}
+
 const shrugs = page => page.locator('#agent-lids').evaluate(el => Number(getComputedStyle(el).opacity));
 
 async function checkSwitches(page, { live = true } = {}) {
@@ -200,6 +232,7 @@ async function checkSwitches(page, { live = true } = {}) {
     }, [stream, on]);
   };
   await advice('Late calls cost you 40 min of sleep.', { said: false });
+  await tomorrowFollows(page);
   await reaches(3, true);
   await reaches(1, true);
   await reaches(0, false);
@@ -213,16 +246,19 @@ async function checkSwitches(page, { live = true } = {}) {
     'the switch shows keyboard focus');
   assert.deepEqual((await states())[1], row(false, 'Calls'));
   await advice('Lights out by 11 suits you.');
+  await tomorrowFollows(page);
   await reaches(1, false);
   // The name toggles its switch too.
   await page.locator('#share-3-label').click();
   assert(!(await page.getByRole('switch', { name: 'Sleep' }).isChecked()));
   await advice('Nothing shared. Nothing seen.');
+  await tomorrowFollows(page);
   await reaches(3, false);
   await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('#agent-lids')).opacity) === 1);
   assert.deepEqual(await states(), STREAMS.map(name => row(false, name)));
   await calls.press('Space');
   await advice('Your calls run long after four.');
+  await tomorrowFollows(page);
   // Put the defaults back.
   await page.locator('#share-3-label').click();
   await advice('Late calls cost you 40 min of sleep.');
@@ -243,10 +279,13 @@ async function checkFlips(page, label) {
     return parseFloat(tail.getAttribute('stroke-dashoffset')) <= 1.5 ? 1 : 0;
   }, stream);
   for (const stream of [1, 3]) assert.equal(await drawnTo(stream), 1, `${label}: strand ${stream} reaches the agent in view`);
-  const look = () => page.evaluate(() => ({
-    mood: document.querySelector('#agent').getAttribute('data-mood') || '',
-    said: [...document.querySelectorAll('#say > span')].find(el => el.checkVisibility())?.textContent,
-  }));
+  const look = async () => ({
+    ...await page.evaluate(() => ({
+      mood: document.querySelector('#agent').getAttribute('data-mood') || '',
+      said: [...document.querySelectorAll('#say > span')].find(el => el.checkVisibility())?.textContent,
+    })),
+    line: await lineLength(page),
+  });
   const inView = stream => page.evaluate(stream => ['#share-' + stream + '-switch', '#agent', '#say-bubble'].flatMap(selector => {
     const rect = document.querySelector(selector).getBoundingClientRect();
     return rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth ? [] : [selector];
@@ -268,6 +307,18 @@ async function checkFlips(page, label) {
         return on ? mood === 'happy' : mood === 'frown' ||
           (Number(getComputedStyle(document.querySelector('#agent-lids')).opacity) === 1);
       }, [stream, on], { polling: 'raf', timeout: 2500 });
+      // The change travels on into tomorrow: switched on, a spark leaves the
+      // agent for the stretch it changes; either way that stretch changes,
+      // and the line takes its new way.
+      if (on) {
+        await page.waitForFunction(stream => Number(getComputedStyle(document.querySelector(`#share-${stream}-spark`)).opacity) > 0.5,
+          stream, { polling: 'raf', timeout: 2500 });
+      }
+      await page.waitForFunction(([stream, on]) => {
+        const seen = way => Number(getComputedStyle(document.querySelector(`#tomorrow [data-${way}="${stream}"]`)).opacity);
+        return on ? seen('will') === 1 && seen('was') === 0 : seen('will') === 0 && seen('was') === 1;
+      }, [stream, on], { timeout: 4000 });
+      assert.notEqual(await lineLength(page), before.line, `${label}: flipping ${name} changes tomorrow's line`);
       const after = await look();
       assert.notEqual(after.said, before.said, `${label}: flipping ${name} changes the suggestion`);
       assert.equal(await page.evaluate(() => scrollY), scroll, `${label}: flipping ${name} needs no scrolling`);
@@ -275,6 +326,48 @@ async function checkFlips(page, label) {
     }
   }
   await page.waitForFunction(() => !document.querySelector('#agent').getAttribute('data-mood'), null, { timeout: 4000 });
+}
+
+// The whole line's length, as drawn for the switches as they are.
+const lineLength = page => page.evaluate(() => Math.round([...document.querySelectorAll('#spine .spine-line')]
+  .reduce((sum, path) => sum + parseFloat(path.getAttribute('stroke-dasharray')) - 1, 0)));
+
+// At 1440x900 one view holds every switch, the agent, the suggestion and all
+// of tomorrow's changes, so a flip needs no scrolling to be seen; on a phone
+// the heading and the whole of tomorrow fit one screen.
+async function checkTomorrowInView(page, label) {
+  const wide = await page.evaluate(() => innerWidth >= 900);
+  const parts = wide
+    ? ['#share-0-switch', '#share-3-switch', '#agent', '#say-bubble', '#tomorrow [data-was] > [data-prop]', '#tomorrow [data-will] > [data-prop]']
+    : ['#tomorrow-sheet', '#payoff-title'];
+  const span = () => page.evaluate(parts => {
+    const rects = parts.flatMap(selector => [...document.querySelectorAll(selector)])
+      .filter(el => el.getBoundingClientRect().width > 0).map(el => el.getBoundingClientRect());
+    const nav = document.querySelector('#nav')?.getBoundingClientRect().bottom ?? 0;
+    return { top: Math.min(...rects.map(r => r.top)), bottom: Math.max(...rects.map(r => r.bottom)), nav, height: innerHeight };
+  }, parts);
+  const first = await span();
+  const top = await page.evaluate(() => scrollY) + first.top - first.nav - 4;
+  await scrollTo(page, Math.round(top));
+  await settle(page);
+  const seen = await span();
+  assert(seen.top >= seen.nav - 1 && seen.bottom <= seen.height,
+    `${label}: ${wide ? 'the switches, the agent, the suggestion and tomorrow' : 'the heading and tomorrow'} fit one view: ${Math.round(seen.top)}-${Math.round(seen.bottom)} of ${seen.height}`);
+  return top;
+}
+
+// The dot stays in view through tomorrow, from its first stretch to the end.
+async function checkThroughTomorrow(page, label) {
+  const [from, to] = await page.evaluate(() => {
+    const sheet = document.querySelector('#tomorrow-sheet').getBoundingClientRect();
+    return [sheet.top + scrollY - innerHeight, sheet.bottom + scrollY];
+  });
+  for (let step = 0; step <= 10; step++) {
+    await scrollTo(page, Math.round(from + (to - from) * step / 10));
+    const at = await settle(page);
+    assert(at.x >= 0 && at.x <= at.width && at.y >= 0 && at.y <= at.height,
+      `${label}: the dot is in view through tomorrow at ${at.scroll}px: ${Math.round(at.x)},${Math.round(at.y)}`);
+  }
 }
 
 // How much of the line is drawn, and where the dot is in the window.
@@ -361,9 +454,12 @@ async function checkJourney(type, baseURL, viewport, theme = 'light') {
     assert(await page.locator('#start-mark[data-lit]').count(), `${label}: the mark lights at the end`);
 
     // Each flip, with the switches in view, sends a drawing to the agent or
-    // takes it back, and the agent and its suggestion answer.
+    // takes it back, and the agent and its suggestion answer, and tomorrow.
+    await checkThroughTomorrow(page, label);
+    await checkTomorrowInView(page, label);
     await checkFlips(page, label);
     await checkSwitches(page);
+    await checkTomorrow(page, label);
 
     // A new width measures the page again: the line follows the new layout.
     const narrow = viewport.width < 900;
@@ -440,6 +536,16 @@ async function checkStill(page, label) {
   assert.equal(await page.locator('#home [data-pop]:not([data-on])').count(), 0, `${label}: every drawing is complete`);
   assert(await page.locator('#start-mark[data-lit]').count(), `${label}: the mark is lit`);
   assert.equal(await page.locator('#vault-lock').evaluate(el => getComputedStyle(el).opacity), '1', `${label}: the notebook is locked`);
+  // Tomorrow is finished at once: a flip shows its change on the next frame,
+  // with nothing moving.
+  await page.locator('#share-0-switch input').click();
+  assert.deepEqual(await page.evaluate(() => new Promise(done => requestAnimationFrame(() => done(['was', 'will'].map(way =>
+    Number(getComputedStyle(document.querySelector(`#tomorrow [data-${way}="0"]`)).opacity)))))), [0, 1],
+    `${label}: the walk is there at once`);
+  assert.equal(await page.evaluate(() => document.getAnimations().filter(animation => animation.effect?.target?.closest('#tomorrow')).length), 0,
+    `${label}: and nothing in tomorrow moves`);
+  await page.locator('#share-0-switch input').click();
+  await tomorrowFollows(page);
   const before = await tip(page);
   await scrollTo(page, 2000);
   await page.waitForTimeout(300);
@@ -749,6 +855,7 @@ async function checkFilmFails(browser, baseURL, media, frame) {
     for (const moment of [0, 1, 2, 3]) assert(await staticPage.locator(`#moment-${moment}-answer`).isVisible());
     assert.equal(await staticPage.locator('#spine').count(), 0, 'without script there is no drawn spine');
     await checkSwitches(staticPage, { live: false });
+    await checkTomorrow(staticPage, 'without script');
     await staticPage.goto(baseURL + '/not-a-page');
     await checkType(staticPage);
     await staticPage.close();

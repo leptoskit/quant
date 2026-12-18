@@ -902,13 +902,12 @@ impl Journey {
 			.skip(1)
 			.map(|((night, _), (wake, _))| (at[night], at[wake]))
 			.collect::<Vec<_>>();
-		let mut cuts = stretches
+		let cuts = stretches
 			.iter()
 			.flatten()
 			.chain(&darks)
 			.flat_map(|&(a, b)| [a, b])
 			.collect::<Vec<_>>();
-		cuts.sort_unstable();
 
 		let mut pending = Vec::new();
 		// the line, in short pieces, up to where the dot hops alone, cut
@@ -918,8 +917,10 @@ impl Journey {
 		let mut from = 0;
 		while from < end {
 			let mut to = (from + CHUNK).min(end);
-			if let Some(&cut) = cuts.iter().find(|&&cut| cut > from && cut < to) {
-				to = cut;
+			for &cut in &cuts {
+				if cut > from && cut < to {
+					to = cut;
+				}
 			}
 			let (low, high) = bounds(&line.points[from..=to]);
 			let middle = usize::midpoint(from, to);

@@ -111,33 +111,32 @@ pub fn Suggestion() -> Element {
 		.child(Text("").id("say-live").aria_live(Live::Polite))
 }
 
-/// The section: the heading, written in tomorrow's open sky on wide
-/// screens and above it on phones, then tomorrow.
+/// The section: tomorrow, right under the suggestion, so a flip is seen
+/// to change it; then what it comes to, in one line.
 #[component]
 pub fn Payoff() -> Element {
 	View()
 		.id("payoff")
 		.role(Role::Region)
 		.aria_label("Better decisions, from your own life.")
+		.child(Tomorrow())
 		.child(
 			View()
 				.id("payoff-head")
-				// On wide screens the line runs down tomorrow's own edge.
+				// On wide screens the line runs on down the right-hand edge.
 				.data("spine", "")
 				.data(
 					"spine-narrow",
 					spine::write(&[Way::at(0, 0).by(-26, 0), Way::at(0, 1000).by(-26, 0)]),
 				)
-				.child(Text("tomorrow, illustrated").id("payoff-note"))
 				.child(Heading(2, "Better decisions, from your own life.").id("payoff-title")),
 		)
-		.child(Tomorrow())
 }
 
 /// Tomorrow's strip: as wide as the first day's landscape on wide screens,
 /// three rows down a phone.
 const PANEL: Panel = Panel {
-	desk: (1200.0, 360.0),
+	desk: (1200.0, 260.0),
 	phone: (390.0, 600.0),
 };
 
@@ -245,46 +244,46 @@ fn writing(from: f64, to: f64, y: f64) -> Vec<Step> {
 
 /// The route on wide screens: one row, morning to night, left to right.
 fn desk() -> Vec<(Option<u8>, Stretch)> {
-	let mut call_late = vec![go(440.0, 290.0), go(520.0, 291.0), go(566.0, 290.0)];
-	call_late.extend(voice(576.0, 736.0, 290.0, 30.0));
-	call_late.extend([go(748.0, 290.0), go(760.0, 290.0)]);
-	let mut call_early = vec![go(440.0, 290.0), go(452.0, 290.0)];
-	call_early.extend(voice(460.0, 540.0, 290.0, 20.0));
-	call_early.extend([go(600.0, 291.0), go(680.0, 290.0), go(760.0, 290.0)]);
-	let mut screen_late = vec![go(760.0, 290.0), go(776.0, 262.0), go(794.0, 232.0)];
-	screen_late.extend(writing(802.0, 896.0, 224.0));
-	screen_late.push(go(904.0, 236.0));
-	screen_late.extend(writing(896.0, 808.0, 248.0));
+	let mut call_late = vec![go(440.0, 190.0), go(520.0, 191.0), go(566.0, 190.0)];
+	call_late.extend(voice(576.0, 736.0, 190.0, 30.0));
+	call_late.extend([go(748.0, 190.0), go(760.0, 190.0)]);
+	let mut call_early = vec![go(440.0, 190.0), go(452.0, 190.0)];
+	call_early.extend(voice(460.0, 540.0, 190.0, 20.0));
+	call_early.extend([go(600.0, 191.0), go(680.0, 190.0), go(760.0, 190.0)]);
+	let mut screen_late = vec![go(760.0, 190.0), go(776.0, 162.0), go(794.0, 132.0)];
+	screen_late.extend(writing(802.0, 896.0, 124.0));
+	screen_late.push(go(904.0, 136.0));
+	screen_late.extend(writing(896.0, 808.0, 148.0));
 	screen_late.extend([
-		go(800.0, 274.0),
-		go(850.0, 292.0),
-		marked(930.0, 290.0, Mark::Night),
+		go(800.0, 174.0),
+		go(850.0, 192.0),
+		marked(930.0, 190.0, Mark::Night),
 	]);
 	vec![
 		(
 			None,
 			same(vec![
 				go(24.0, 0.0),
-				go(24.0, 196.0),
-				go(40.0, 258.0),
-				go(84.0, 286.0),
-				go(150.0, 290.0),
+				go(24.0, 110.0),
+				go(40.0, 158.0),
+				go(84.0, 186.0),
+				go(150.0, 190.0),
 			]),
 		),
 		(
 			Some(0),
 			changes(
-				vec![go(150.0, 290.0), go(300.0, 292.0), go(440.0, 290.0)],
+				vec![go(150.0, 190.0), go(300.0, 192.0), go(440.0, 190.0)],
 				vec![
-					go(150.0, 290.0),
-					go(250.0, 292.0),
-					go(300.0, 282.0),
-					go(330.0, 238.0),
-					go(356.0, 190.0),
-					go(394.0, 174.0),
-					go(430.0, 190.0),
-					go(448.0, 236.0),
-					go(440.0, 290.0),
+					go(150.0, 190.0),
+					go(250.0, 192.0),
+					go(300.0, 182.0),
+					go(330.0, 138.0),
+					go(356.0, 90.0),
+					go(394.0, 74.0),
+					go(430.0, 90.0),
+					go(448.0, 136.0),
+					go(440.0, 190.0),
 				],
 			),
 		),
@@ -294,9 +293,9 @@ fn desk() -> Vec<(Option<u8>, Stretch)> {
 			changes(
 				screen_late,
 				vec![
-					go(760.0, 290.0),
-					go(845.0, 292.0),
-					marked(930.0, 290.0, Mark::Night),
+					go(760.0, 190.0),
+					go(845.0, 192.0),
+					marked(930.0, 190.0, Mark::Night),
 				],
 			),
 		),
@@ -304,39 +303,39 @@ fn desk() -> Vec<(Option<u8>, Stretch)> {
 			Some(3),
 			changes(
 				vec![
-					marked(930.0, 290.0, Mark::Night),
-					go(990.0, 288.0),
-					go(1010.0, 292.0),
-					turn(1024.0, 306.0),
-					turn(1038.0, 318.0),
-					turn(1050.0, 300.0),
-					turn(1060.0, 246.0),
-					turn(1068.0, 304.0),
-					turn(1082.0, 320.0),
-					turn(1098.0, 306.0),
-					turn(1112.0, 318.0),
-					go(1130.0, 300.0),
-					go(1150.0, 290.0),
-					marked(1170.0, 282.0, Mark::Wake),
+					marked(930.0, 190.0, Mark::Night),
+					go(990.0, 188.0),
+					go(1010.0, 192.0),
+					turn(1024.0, 206.0),
+					turn(1038.0, 218.0),
+					turn(1050.0, 200.0),
+					turn(1060.0, 146.0),
+					turn(1068.0, 204.0),
+					turn(1082.0, 220.0),
+					turn(1098.0, 206.0),
+					turn(1112.0, 218.0),
+					go(1130.0, 200.0),
+					go(1150.0, 190.0),
+					marked(1170.0, 182.0, Mark::Wake),
 				],
 				vec![
-					marked(930.0, 290.0, Mark::Night),
-					go(950.0, 306.0),
-					go(985.0, 328.0),
-					go(1030.0, 338.0),
-					go(1075.0, 332.0),
-					go(1115.0, 338.0),
-					go(1146.0, 320.0),
-					marked(1170.0, 282.0, Mark::Wake),
+					marked(930.0, 190.0, Mark::Night),
+					go(950.0, 206.0),
+					go(985.0, 228.0),
+					go(1030.0, 238.0),
+					go(1075.0, 232.0),
+					go(1115.0, 238.0),
+					go(1146.0, 220.0),
+					marked(1170.0, 182.0, Mark::Wake),
 				],
 			),
 		),
 		(
 			None,
 			same(vec![
-				marked(1170.0, 282.0, Mark::Wake),
-				go(1184.0, 318.0),
-				go(1186.0, 360.0),
+				marked(1170.0, 182.0, Mark::Wake),
+				go(1184.0, 218.0),
+				go(1186.0, 260.0),
 			]),
 		),
 	]
@@ -891,16 +890,16 @@ fn Tomorrow() -> Element {
 	// and the night.
 	let sky = vec![
 		View().id("tomorrow-dawn").class(area(
-			(-40.0, 120.0, 300.0, 240.0),
+			(-40.0, 20.0, 300.0, 240.0),
 			(-40.0, 40.0, 220.0, 200.0),
 		)),
 		View().id("tomorrow-dusk").class(area(
-			(520.0, 120.0, 300.0, 240.0),
+			(500.0, 40.0, 320.0, 220.0),
 			(0.0, 190.0, 260.0, 170.0),
 		)),
 		View().id("tomorrow-night").class(area(
-			(860.0, -30.0, 400.0, 420.0),
-			(170.0, 320.0, 260.0, 280.0),
+			(800.0, -40.0, 430.0, 340.0),
+			(150.0, 310.0, 290.0, 310.0),
 		)),
 	];
 
@@ -909,26 +908,26 @@ fn Tomorrow() -> Element {
 	let scenery = vec![
 		PANEL.pencil(
 			sun(705),
-			Some(at(0.0, 196.0, 0.42)),
+			Some(at(140.0, 36.0, 0.3)),
 			Some(at(4.0, 64.0, 0.26)),
 			(500, 1000),
 		),
 		PANEL.pencil(
 			house(),
-			Some(at(52.0, 164.0, 0.62)),
+			Some(at(52.0, 64.0, 0.62)),
 			Some(at(28.0, 92.0, 0.38)),
 			(500, 1000),
 		),
 		PANEL.pencil(
 			office(),
-			Some(at(196.0, 150.0, 0.42)),
+			Some(at(214.0, 50.0, 0.42)),
 			Some(at(122.0, 96.0, 0.24)),
 			(500, 1000),
 		),
 		PANEL
 			.prop(
 				moon(),
-				Some(at(1050.0, 26.0, 0.5)),
+				Some(at(1060.0, 8.0, 0.42)),
 				Some(at(300.0, 336.0, 0.36)),
 			)
 			.data("sky", ""),
@@ -936,12 +935,12 @@ fn Tomorrow() -> Element {
 			.prop(
 				stars(
 					1200.0,
-					360.0,
+					260.0,
 					&[
-						(940.0, 60.0),
-						(1000.0, 140.0),
-						(1150.0, 40.0),
-						(1160.0, 170.0),
+						(940.0, 30.0),
+						(1010.0, 110.0),
+						(1150.0, 24.0),
+						(1168.0, 120.0),
 					],
 					791,
 				),
@@ -963,7 +962,7 @@ fn Tomorrow() -> Element {
 			.data("sky", ""),
 		PANEL.pop(
 			sun(708),
-			Some(at(1086.0, 318.0, 0.3)),
+			Some(at(1086.0, 222.0, 0.3)),
 			Some(at(306.0, 526.0, 0.2)),
 			(500, 1000),
 		),
@@ -1011,25 +1010,29 @@ fn Tomorrow() -> Element {
 			.collect::<Vec<_>>()
 	};
 
-	View().id("tomorrow").child(
-		View()
-			.id("tomorrow-sheet")
-			.class(PANEL.class())
-			.role(Role::Img)
-			.aria_label(
-				"Illustrated example: tomorrow, drawn like the day before, from home in the \
-				 morning past the office, a call and the laptop into the night. What you share \
-				 changes it: places add a walk at lunch, calls move the late call earlier, screen \
-				 shuts the laptop at eleven, and sleep makes the night longer and calmer.",
-			)
-			.data("spine", route(PANEL.desk, &desk))
-			.data("spine-narrow", route(PANEL.phone, &phone))
-			.children(sky)
-			.children(scenery)
-			.children(fixed(&desk, false, 860))
-			.children(fixed(&phone, true, 870))
-			.children(ways),
-	)
+	View()
+		.id("tomorrow")
+		.child(Text("tomorrow, illustrated").id("payoff-note"))
+		.child(
+			View()
+				.id("tomorrow-sheet")
+				.class(PANEL.class())
+				.role(Role::Img)
+				.aria_label(
+					"Illustrated example: tomorrow, drawn like the day before, from home in the \
+					 morning past the office, a call and the laptop into the night. What you \
+					 share changes it: places add a walk at lunch, calls move the late call \
+					 earlier, screen shuts the laptop at eleven, and sleep makes the night longer \
+					 and calmer.",
+				)
+				.data("spine", route(PANEL.desk, &desk))
+				.data("spine-narrow", route(PANEL.phone, &phone))
+				.children(sky)
+				.children(scenery)
+				.children(fixed(&desk, false, 860))
+				.children(fixed(&phone, true, 870))
+				.children(ways),
+		)
 }
 
 /// The scenery stream `index` changes: tomorrow as today, and changed.
@@ -1042,12 +1045,12 @@ fn changed(index: usize) -> (Vec<Element>, Vec<Element>) {
 				vec![
 					PANEL.prop(
 						park(),
-						Some(at(318.0, 178.0, 0.5)),
+						Some(at(318.0, 78.0, 0.5)),
 						Some(at(232.0, 82.0, 0.44)),
 					),
 					PANEL.prop(
 						footsteps(),
-						Some(at(232.0, 300.0, 0.42)),
+						Some(at(232.0, 200.0, 0.42)),
 						Some(at(150.0, 180.0, 0.34)),
 					),
 				],
@@ -1061,7 +1064,7 @@ fn changed(index: usize) -> (Vec<Element>, Vec<Element>) {
 						ink.skribble.ink(),
 						810,
 					),
-					Some(at(606.0, 188.0, 0.44)),
+					Some(at(606.0, 84.0, 0.44)),
 					Some(at(58.0, 206.0, 0.38)),
 					(500, 1000),
 				)],
@@ -1071,7 +1074,7 @@ fn changed(index: usize) -> (Vec<Element>, Vec<Element>) {
 						ink.violet,
 						814,
 					),
-					Some(at(470.0, 196.0, 0.4)),
+					Some(at(466.0, 92.0, 0.4)),
 					Some(at(246.0, 212.0, 0.34)),
 				)],
 			)
@@ -1080,19 +1083,19 @@ fn changed(index: usize) -> (Vec<Element>, Vec<Element>) {
 			(
 				vec![PANEL.pencil(
 					laptop_open(),
-					Some(at(778.0, 192.0, 0.3)),
+					Some(at(778.0, 92.0, 0.3)),
 					Some(at(64.0, 346.0, 0.27)),
 					(500, 450),
 				)],
 				vec![
 					PANEL.prop(
 						laptop_shut(),
-						Some(at(778.0, 256.0, 0.3)),
+						Some(at(778.0, 156.0, 0.3)),
 						Some(at(64.0, 392.0, 0.27)),
 					),
 					PANEL.prop(
 						clock(),
-						Some(at(826.0, 186.0, 0.6)),
+						Some(at(826.0, 88.0, 0.6)),
 						Some(at(104.0, 338.0, 0.5)),
 					),
 				],
@@ -1102,26 +1105,21 @@ fn changed(index: usize) -> (Vec<Element>, Vec<Element>) {
 			(
 				vec![PANEL.prop(
 					jolt(),
-					Some(at(1042.0, 214.0, 0.6)),
+					Some(at(1042.0, 114.0, 0.6)),
 					Some(at(268.0, 364.0, 0.5)),
 				)],
 				vec![
 					PANEL.prop(
 						sleeping(),
-						Some(at(1020.0, 230.0, 0.7)),
+						Some(at(1040.0, 140.0, 0.7)),
 						Some(at(256.0, 380.0, 0.5)),
 					),
 					PANEL
 						.prop(
 							stars(
 								1200.0,
-								360.0,
-								&[
-									(900.0, 110.0),
-									(980.0, 40.0),
-									(1060.0, 170.0),
-									(1120.0, 110.0),
-								],
+								260.0,
+								&[(905.0, 70.0), (985.0, 24.0), (1080.0, 88.0), (1125.0, 60.0)],
 								793,
 							),
 							Some(at(0.0, 0.0, 1.0)),

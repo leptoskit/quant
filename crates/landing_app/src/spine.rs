@@ -236,7 +236,7 @@ pub fn read_tails(text: &str) -> Vec<(u8, Vec<Way>)> {
 
 #[cfg(target_arch = "wasm32")]
 fn read_one(text: &str) -> Option<Way> {
-	let (text, when) = match text.find(['?', '!']) {
+	let (text, when) = match text.bytes().position(|byte| byte == b'?' || byte == b'!') {
 		Some(at) => {
 			let stream = text.get(at + 1..)?.parse().ok()?;
 			let when = if text.as_bytes()[at] == b'?' {
