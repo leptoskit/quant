@@ -1,7 +1,7 @@
 [package]
 name = "quant_app"
 description = "The whelmo screens: the desktop window (status, saved moments, agents, audit) and the phone collector."
-version.workspace = true
+version = { workspace = true }
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

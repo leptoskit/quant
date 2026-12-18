@@ -4,7 +4,7 @@ schema_version = 0
 
 [app]
 name = "quant"
-version = "0.1.0"
+version = "1.0.0"
 default_target = "desktop"
 default_platform = "macos"
 platforms = ["web", "server", "macos", "linux", "windows", "android", "ios", "wearos", "watchos", "harmonyos"]

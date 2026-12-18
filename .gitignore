@@ -16,6 +16,8 @@ node_modules/
 /apps/
 
 __pycache__/
+# Local monochange cache only; release records stay tracked.
+/.monochange/local/
 # Local SDK overrides are machine-specific.
 /.cargo/config.toml
 

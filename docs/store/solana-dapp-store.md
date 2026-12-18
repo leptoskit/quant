@@ -29,7 +29,11 @@ build at the base revision.
 - Package/application id: `dev.leptoskit.quant`
 - Android min SDK 26, target/compile SDK 36; packaged ABI scope is currently
   `arm64-v8a` only (`docs/deployment-plan.md:707-709`)
-- Current app version: `0.1.0` (set from `leptoskit.toml` during build)
+- Current app version: `1.0.0` (set from `leptoskit.toml` during build; the
+  checked-in `build.json` counter supplies the phone Android versionCode, the
+  separate Wear OS AAB uses its own reserved code, and the Play code history
+  stays shared with the phone and Wear OS tracks; never retag an existing
+  release)
 - Support URL: proposed `https://whelmo.com/support`; privacy policy URL:
   proposed `https://whelmo.com/privacy`. The custom domain `whelmo.com` is
   purchased, but these links are proposed store fields, not claims that either

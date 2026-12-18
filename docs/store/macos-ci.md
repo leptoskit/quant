@@ -33,7 +33,8 @@ complete by a green workflow run.
   ref name must match that tag. The tag must resolve to an immutable peeled
   40-character commit SHA equal to the exact release event commit; that commit
   must be on `main` (main ancestry) and `app.version` (`[app].version` in
-  `leptoskit.toml`) at that commit must equal the tag version.
+  `leptoskit.toml`) at that commit must equal the tag version and the root
+  `Cargo.toml` `workspace.package.version`.
 - **Manual only, unsigned only:** `workflow_dispatch` has no signed mode and no
   release-tag input. It must run on `refs/heads/main`; the default manual run is
   the unsigned credential-free dry run. It has no GitHub environment, no
@@ -49,12 +50,13 @@ complete by a green workflow run.
   workflow, not candidate scripts. All event values are rejected if they
   contain newline or multiline `CR`/`LF` characters before validation or any
   `GITHUB_OUTPUT` write. The guard resolves the stable release tag to its exact
-  commit, checks main ancestry, verifies the release event fields and
-  `app.version` match, and writes the verified commit, signing flag and release
-  tag as single-line outputs. Both macOS build jobs check out that resolved
+  commit, checks main ancestry, verifies the release event fields,
+  `app.version`, `workspace.package.version` and the checked-in `build.json`
+  counter, and writes the verified commit, signing flag, release tag and build
+  number as single-line outputs. Both macOS build jobs check out that resolved
   commit, never a moving branch or tag name. Draft, prerelease, mismatched-ref,
-  missing-tag, non-main or version-mismatched releases fail before repository
-  scripts run.
+  missing-tag, non-main, version-mismatched or build-mismatched releases fail
+  before repository scripts or protected secrets run.
 - **Protected signing:** only the `signed` job uses
   `environment: macos-store` and receives `OP_SERVICE_ACCOUNT_TOKEN`. Configure
   that environment with required reviewers, a deployment branch policy
@@ -103,11 +105,14 @@ The signed job builds both artifacts in a dedicated, credential-free step
 before the protected secret is exposed:
 
 1. `scripts/store/macos/build.sh --mode prepare --repo ... --commit ...
-   --release-tag ...` verifies the clean checked-out commit, `app.version` and
-   tag match, then runs the supported desktop build
+   --release-tag ...` verifies the clean checked-out commit, `app.version`,
+   `Cargo.toml` `workspace.package.version`, `build.json` checked-in counter
+   and tag match, then runs the supported desktop build
    (`scripts/build-macos.sh desktop --release`, which invokes
    `leptoskit --app-target desktop build --release`) and the CLI/daemon build
-   (`cargo build --locked --release -p quant_cli --bin quant`). It calls
+   (`cargo build --locked --release -p quant_cli --bin quant`). The macOS
+   generation hook reads `build.json` and writes its counter to the app
+   `Info.plist` `CFBundleVersion`. It calls
    `scripts/store/macos/verify.sh --mode unsigned` on the built `Quant.app` and
    `quant`, refuses any signing or notarization credential variable, and leaves
    the prepared artifacts in `.leptoskit/macos/App.app` and
@@ -121,10 +126,14 @@ before the protected secret is exposed:
 The signed flow never rebuilds with credentials. The desktop build, CLI build,
 tool checks and offline tests all run before the protected secret is present.
 `build.sh` also fails closed if `OP_SERVICE_ACCOUNT_TOKEN` or any MonoSecret
-signing/notarization field is present in the environment. Raw build, signing,
-package, notarization and verification command output is suppressed instead of
-being echoed; the signed flow prints only the notarization submission ID and
-final ZIP SHA-256 as safe evidence.
+signing/notarization field is present in the environment, and both `build.sh`
+and `sign.sh` reject a `BUILD_NUMBER` that differs from `build.json` or a
+prepared app whose `CFBundleVersion` differs from the checked-in counter before
+touching the keychain. `scripts/package-macos.sh` likewise verifies the app
+version against `workspace.package.version` and its `CFBundleVersion` against
+`build.json`. Raw build, signing, package, notarization and verification command
+output is suppressed instead of being echoed; the signed flow prints only the
+notarization submission ID and final ZIP SHA-256 as safe evidence.
 
 ## MonoSecret isolated manifest and credentials
 
@@ -170,7 +179,11 @@ environments.
 
 `scripts/store/macos/build.sh`, `scripts/store/macos/sign.sh` and
 `scripts/store/macos/verify.sh` reject newline or multiline input values before
-validation or output.
+validation or output. `scripts/store/macos/verify.sh` reads `build.json` via
+its checked repository argument and requires the app `CFBundleVersion` to match
+the checked-in counter. `scripts/check-macos-bundles.sh` and
+`platforms/macos/quant-macos-info` use the same counter instead of a hardcoded
+build number.
 
 No App Store Connect issuer ID, key ID, API private key or other
 upload/submission credential is defined or read. Notarization uses
@@ -287,8 +300,13 @@ no artifact):
 gh workflow run macos-store.yml --ref main
 ```
 
-Signed verification runs automatically when a stable GitHub release is
-published. There is no manual signed dispatch path and no public upload.
+Both manual and signed builds use the checked-in `build.json` counter; there
+is no independent workflow build-number input or hardcoded Mac build. Follow
+[the release runbook](../release.md) for changesets, preparation, tags, manual
+replacement increments and the Apple 1.0 build 1 exception. Never retag an
+existing release. Signed verification runs automatically when a stable GitHub
+release is published.
+There is no manual signed dispatch path and no public upload.
 
 The offline test suite uses Bash fixtures and mock tools; it needs no signing
 secrets and runs without MonoSecret or the 1Password CLI installed. It performs

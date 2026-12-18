@@ -9,10 +9,9 @@ host=$app/Contents/MacOS/App
 guest=$app/Contents/Resources/app.wasm
 rust=$generated/registrant.rs
 swift=$generated/Sources/GeneratedPlugins.swift
-version=$(awk -F '"' '
-  /^\[workspace.package\]$/ { workspace = 1; next }
-  workspace && /^version = / { print $2; exit }
-' Cargo.toml)
+. scripts/release-common.sh
+version=$(read_workspace_version Cargo.toml || true)
+build=$(read_build_number build.json || true)
 
 fail() { echo "check-macos-bundles: $*" >&2; exit 1; }
 
@@ -34,6 +33,7 @@ expect_absent() {
 symbols=$(mktemp)
 trap 'rm -f "$symbols"' EXIT
 [[ -n $version ]] || fail "workspace version is missing"
+[[ -n $build ]] || fail "build.json must contain a single positive integer build"
 for target in desktop-preview desktop; do
   scripts/build-macos.sh "$target" "$@"
   if [[ $target == desktop ]]; then
@@ -51,7 +51,7 @@ for target in desktop-preview desktop; do
   expect_key CFBundleExecutable string App
   expect_key CFBundlePackageType string APPL
   expect_key CFBundleShortVersionString string "$version"
-  expect_key CFBundleVersion string 1
+  expect_key CFBundleVersion string "$build"
   expect_key LSMinimumSystemVersion string 14.0
   expect_key NSPrincipalClass string NSApplication
   expect_key NSHighResolutionCapable bool true

@@ -7,6 +7,9 @@ name: android-store
 #   - on workflow_dispatch, run only from main as a credential-free unsigned
 #     dry run that validates the package/version/build contract.
 #
+# The signed store build uses the checked-in build.json counter as versionCode;
+# no workflow input or repository variable overrides it.
+#
 # This workflow never calls the Google Play or Solana store APIs, never uploads
 # drafts, never submits for review and never rolls out a store release. Verified
 # signed artifacts are uploaded as short-lived GitHub Actions artifacts for an
@@ -26,11 +29,6 @@ on:
         required: true
         type: boolean
         default: true
-      phone_version_code:
-        description: "Reserved phone versionCode (overrides vars.ANDROID_PHONE_VERSION_CODE)"
-        required: false
-        type: string
-        default: ""
       upload_cert_sha256:
         description: "Expected Play upload certificate SHA-256 (overrides vars.ANDROID_UPLOAD_CERT_SHA256)"
         required: false
@@ -51,7 +49,6 @@ concurrency:
 
 env:
   RELEASE_TAG: ${{ github.event.release.tag_name }}
-  PHONE_VERSION_CODE: ${{ inputs.phone_version_code || vars.ANDROID_PHONE_VERSION_CODE }}
   UPLOAD_CERT_SHA256: ${{ inputs.upload_cert_sha256 || vars.ANDROID_UPLOAD_CERT_SHA256 }}
   SOLANA_UPLOAD_CERT_SHA256: ${{ inputs.solana_upload_cert_sha256 || vars.ANDROID_SOLANA_UPLOAD_CERT_SHA256 }}
   EXPECTED_COMMIT: ${{ github.sha }}
@@ -155,7 +152,7 @@ jobs:
             ;;
           esac
 
-      - name: Validate package, version, signer and input contract
+      - name: Validate package, checked-in build.json counter, version, signer and input contract
         id: validate
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}

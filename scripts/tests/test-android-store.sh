@@ -373,6 +373,7 @@ for required in \
 	"$bundletool_sha256" \
 	"$bundletool_metadata_url" \
 	'scripts/store/android/install-monosecret.sh' \
+	'build.json' \
 	'monosecret --file scripts/store/android/monosecret.toml' \
 	'run --profile play_build' \
 	'run --profile solana_build' \
@@ -404,6 +405,9 @@ for forbidden in \
 	'pull-requests:' \
 	'packages:' \
 	'id-token:' \
+	'PHONE_VERSION_CODE' \
+	'ANDROID_PHONE_VERSION_CODE' \
+	'phone_version_code' \
 	'secrets.LEPTOSKIT' \
 	'--include OP_SERVICE_ACCOUNT_TOKEN' \
 	'--include=OP_SERVICE_ACCOUNT_TOKEN' \
@@ -721,7 +725,9 @@ for required in \
 	'android-play-review' \
 	'android-solana' \
 	'OP_SERVICE_ACCOUNT_TOKEN' \
-	'ANDROID_PHONE_VERSION_CODE' \
+	'build.json' \
+	'checked-in' \
+	'Play code history' \
 	'ANDROID_UPLOAD_CERT_SHA256' \
 	'ANDROID_SOLANA_UPLOAD_CERT_SHA256' \
 	'LEPTOSKIT_ANDROID_KEYSTORE_BASE64' \
@@ -987,7 +993,10 @@ fi
 # ---------------------------------------------------------------------------
 BUILD_TEMPLATE="$WORK/build-template"
 mkdir -p "$BUILD_TEMPLATE/platforms/android/app" "$BUILD_TEMPLATE/scripts"
-cp "$ROOT/leptoskit.toml" "$BUILD_TEMPLATE/leptoskit.toml"
+sed 's/^version = "1\.0\.0"$/version = "0.1.0"/' "$ROOT/leptoskit.toml" >"$BUILD_TEMPLATE/leptoskit.toml"
+printf '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "0.1.0"\n' >"$BUILD_TEMPLATE/Cargo.toml"
+printf '{"build": 123}\n' >"$BUILD_TEMPLATE/build.json"
+cp "$ROOT/scripts/release-common.sh" "$BUILD_TEMPLATE/scripts/release-common.sh"
 cp "$ROOT/platforms/android/app/build.gradle.kts" "$BUILD_TEMPLATE/platforms/android/app/build.gradle.kts"
 cp "$ROOT/scripts/VerifyAndroidBundle.java" "$BUILD_TEMPLATE/scripts/VerifyAndroidBundle.java"
 cp "$ROOT/.gitignore" "$BUILD_TEMPLATE/.gitignore"
@@ -1015,7 +1024,6 @@ V_TAG=v0.1.0
 V_DRAFT=false
 V_PRERELEASE=false
 V_DRY_RUN=""
-V_CODE=123
 V_PLAY_CERT=$cert_a
 V_SOLANA_CERT=$cert_b
 
@@ -1029,7 +1037,6 @@ reset_validate_vars() {
 	V_DRAFT=false
 	V_PRERELEASE=false
 	V_DRY_RUN=""
-	V_CODE=123
 	V_PLAY_CERT=$cert_a
 	V_SOLANA_CERT=$cert_b
 }
@@ -1049,11 +1056,27 @@ run_validate() {
 		RELEASE_PRERELEASE="$V_PRERELEASE" \
 		DEFAULT_BRANCH=main \
 		INPUT_DRY_RUN="$V_DRY_RUN" \
-		PHONE_VERSION_CODE="$V_CODE" \
 		UPLOAD_CERT_SHA256="$V_PLAY_CERT" \
 		SOLANA_UPLOAD_CERT_SHA256="$V_SOLANA_CERT" \
 		GITHUB_OUTPUT="$gh_output" \
 		bash "$VALIDATE" --root "$repo"
+}
+
+make_validate_variant() {
+	local repo=$1 file=$2 content=$3
+	make_validate_repo "$repo"
+	if [ "$content" = DELETE ]; then
+		rm -f "$repo/$file"
+	else
+		printf '%s' "$content" >"$repo/$file"
+	fi
+	git -C "$repo" add -A
+	git -C "$repo" commit -q -m variant
+	local sha
+	sha=$(git -C "$repo" rev-parse HEAD)
+	git -C "$repo" tag -f v0.1.0 "$sha" >/dev/null
+	git -C "$repo" update-ref refs/remotes/origin/main "$sha"
+	printf '%s\n' "$sha"
 }
 
 validate_repo="$WORK/validate-repo"
@@ -1095,21 +1118,35 @@ run_validate "$validate_repo"
 [ "$STATUS" -ne 0 ] || fail "prerelease tag was accepted"
 assert_contains "$OUTPUT" "stable vMAJOR.MINOR.PATCH" "prerelease tag rejection"
 
+for variant in \
+	'missing-build|build.json|DELETE|build.json' \
+	'zero-build|build.json|{"build": 0}|build.json' \
+	'extra-build-field|build.json|{"build": 123, "extra": 1}|build.json' \
+	'leading-zero-build|build.json|{"build": 0123}|build.json' \
+	'over-limit-build|build.json|{"build": 2100000001}|between 1 and 2100000000'; do
+	IFS='|' read -r label file content expected <<<"$variant"
+	variant_repo="$WORK/validate-$label"
+	variant_sha=$(make_validate_variant "$variant_repo" "$file" "$content")
+	reset_validate_vars
+	V_SHA=$variant_sha
+	run_validate "$variant_repo"
+	[ "$STATUS" -ne 0 ] || fail "invalid checked-in $label was accepted"
+	assert_contains "$OUTPUT" "$expected" "$label rejection"
+done
+variant_repo="$WORK/validate-workspace-version-mismatch"
+variant_sha=$(make_validate_variant "$variant_repo" Cargo.toml $'[workspace]\nmembers = []\n\n[workspace.package]\nversion = "0.2.0"\n')
 reset_validate_vars
-V_CODE=""
-run_validate "$validate_repo"
-[ "$STATUS" -ne 0 ] || fail "missing version code was accepted"
-assert_contains "$OUTPUT" "PHONE_VERSION_CODE" "missing version code rejection"
-
+V_SHA=$variant_sha
+run_validate "$variant_repo"
+[ "$STATUS" -ne 0 ] || fail "workspace version mismatch was accepted"
+assert_contains "$OUTPUT" 'does not match leptoskit.toml' "workspace version mismatch rejection"
+variant_repo="$WORK/validate-multiline-build"
+variant_sha=$(make_validate_variant "$variant_repo" build.json $'{"build": 123}\nextra')
 reset_validate_vars
-V_CODE=0
-run_validate "$validate_repo"
-[ "$STATUS" -ne 0 ] || fail "zero version code was accepted"
-
-reset_validate_vars
-V_CODE=0210000001
-run_validate "$validate_repo"
-[ "$STATUS" -ne 0 ] || fail "over-limit/leading-zero version code was accepted"
+V_SHA=$variant_sha
+run_validate "$variant_repo"
+[ "$STATUS" -ne 0 ] || fail "multiline build.json was accepted"
+assert_contains "$OUTPUT" "build.json" "multiline build rejection"
 
 reset_validate_vars
 V_PLAY_CERT=""
@@ -1220,7 +1257,7 @@ run_validate "$dirty_repo"
 [ "$STATUS" -ne 0 ] || fail "dirty checkout was accepted"
 assert_contains "$OUTPUT" "clean" "dirty checkout rejection"
 
-pass "release guard enforces stable published main release, main-only unsigned dry run and fail-closed inputs"
+pass "release guard enforces stable published main release, checked-in build.json/workspace version, main-only unsigned dry run and fail-closed inputs"
 
 # ---------------------------------------------------------------------------
 # Archive checker tests using JDK-generated ZIP fixtures.
@@ -1446,7 +1483,6 @@ build_env_common=(
 	GIT_CONFIG_GLOBAL=/dev/null
 	QUANT_ROOT="$build_repo"
 	EXPECTED_COMMIT="$BUILD_COMMIT"
-	PHONE_VERSION_CODE=123
 	UPLOAD_CERT_SHA256="$cert_a"
 	SOLANA_UPLOAD_CERT_SHA256="$cert_b"
 	LEPTOSKIT_BIN=leptoskit
@@ -1516,6 +1552,24 @@ run_build_dry solana "$fresh" OP_SERVICE_ACCOUNT_TOKEN=fixture-token
 [ "$STATUS" -ne 0 ] || fail "unsigned dry run accepted a service account token"
 assert_contains "$OUTPUT" "OP_SERVICE_ACCOUNT_TOKEN" "unsigned dry run service account token rejection"
 [ ! -s "$leptoskit_log" ] || fail "failed dry run invoked leptoskit"
+fresh="$WORK/dry-old-var"
+run_build_dry play "$fresh" PHONE_VERSION_CODE=999 ANDROID_PHONE_VERSION_CODE=888
+assert_status 0 "unsigned dry run ignores retired version code variables"
+assert_contains "$OUTPUT" "versionCode=123" "unsigned dry run uses checked-in build.json"
+assert_not_contains "$OUTPUT" "versionCode=999" "unsigned dry run ignores PHONE_VERSION_CODE"
+fresh="$WORK/dry-invalid-build"
+cp -a "$build_repo" "$fresh"
+printf '{"build": 0}\n' >"$fresh/build.json"
+git -C "$fresh" add build.json
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+	git -C "$fresh" -c user.name='Quant Test' -c user.email='quant-test@example.invalid' \
+	-c commit.gpgsign=false -c tag.gpgsign=false commit -q -m 'invalid build'
+bad_build_sha=$(git -C "$fresh" rev-parse HEAD)
+run_env "${build_env_common[@]}" QUANT_ROOT="$fresh" EXPECTED_COMMIT="$bad_build_sha" \
+	bash "$BUILD" --dry-run play "$WORK/dry-invalid-build-stage"
+[ "$STATUS" -ne 0 ] || fail "unsigned dry run accepted invalid build.json"
+assert_contains "$OUTPUT" "build.json" "unsigned dry run build.json mismatch rejection"
+[ ! -s "$leptoskit_log" ] || fail "invalid build.json dry run invoked leptoskit"
 
 # The build script must reject a leaked token at entry, before it sources
 # common.sh or any other script. The copy has no common.sh beside it so a

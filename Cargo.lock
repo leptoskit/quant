@@ -2941,7 +2941,7 @@ dependencies = [
 
 [[package]]
 name = "landing"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "flate2",
@@ -2953,7 +2953,7 @@ dependencies = [
 
 [[package]]
 name = "landing_app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "js-sys",
  "leptoskit",
@@ -2966,7 +2966,7 @@ dependencies = [
 
 [[package]]
 name = "landing_backend"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "landing_shared",
  "leptoskit",
@@ -2975,7 +2975,7 @@ dependencies = [
 
 [[package]]
 name = "landing_shared"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "schemars",
  "serde",
@@ -5595,7 +5595,7 @@ checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quant_access"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -5611,7 +5611,7 @@ dependencies = [
 
 [[package]]
 name = "quant_android"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "leptoskit_bridge_ffi",
  "leptoskit_plugin_app_usage",
@@ -5631,7 +5631,7 @@ dependencies = [
 
 [[package]]
 name = "quant_api"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "jiff",
  "quant_access",
@@ -5642,7 +5642,7 @@ dependencies = [
 
 [[package]]
 name = "quant_app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "js-sys",
@@ -5674,7 +5674,7 @@ dependencies = [
 
 [[package]]
 name = "quant_capture_macos"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "block2",
  "cpal",
@@ -5707,7 +5707,7 @@ dependencies = [
 
 [[package]]
 name = "quant_cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5737,7 +5737,7 @@ dependencies = [
 
 [[package]]
 name = "quant_client"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -5763,7 +5763,7 @@ dependencies = [
 
 [[package]]
 name = "quant_collector"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -5792,7 +5792,7 @@ dependencies = [
 
 [[package]]
 name = "quant_core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "jiff",
@@ -5806,7 +5806,7 @@ dependencies = [
 
 [[package]]
 name = "quant_crypto"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -5822,7 +5822,7 @@ dependencies = [
 
 [[package]]
 name = "quant_daemon"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -5858,7 +5858,7 @@ dependencies = [
 
 [[package]]
 name = "quant_derive"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "jiff",
@@ -5872,7 +5872,7 @@ dependencies = [
 
 [[package]]
 name = "quant_harmonyos"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "leptoskit_bridge_ffi",
  "leptoskit_plugin_battery",
@@ -5888,11 +5888,11 @@ dependencies = [
 
 [[package]]
 name = "quant_harmonyos_secure_store"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "quant_import"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "blake3",
@@ -5921,7 +5921,7 @@ dependencies = [
 
 [[package]]
 name = "quant_ios"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "leptoskit_bridge_ffi",
  "leptoskit_plugin_app_usage",
@@ -5940,7 +5940,7 @@ dependencies = [
 
 [[package]]
 name = "quant_learn"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -5958,7 +5958,7 @@ dependencies = [
 
 [[package]]
 name = "quant_linux"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "leptoskit",
  "leptoskit_bridge_ffi",
@@ -5967,7 +5967,7 @@ dependencies = [
 
 [[package]]
 name = "quant_macos"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "leptoskit_bridge_ffi",
  "leptoskit_plugin_device_keys",
@@ -5976,7 +5976,7 @@ dependencies = [
 
 [[package]]
 name = "quant_mcp"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "jiff",
@@ -5995,7 +5995,7 @@ dependencies = [
 
 [[package]]
 name = "quant_model"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6003,7 +6003,7 @@ dependencies = [
 
 [[package]]
 name = "quant_phone"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -6039,7 +6039,7 @@ dependencies = [
 
 [[package]]
 name = "quant_relay"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -6066,7 +6066,7 @@ dependencies = [
 
 [[package]]
 name = "quant_service"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "dispatch2",
@@ -6102,7 +6102,7 @@ dependencies = [
 
 [[package]]
 name = "quant_store"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "jiff",
@@ -6119,7 +6119,7 @@ dependencies = [
 
 [[package]]
 name = "quant_watchos"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "leptoskit_bridge_ffi",
  "leptoskit_plugin_battery",
@@ -6137,7 +6137,7 @@ dependencies = [
 
 [[package]]
 name = "quant_wearos"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "leptoskit_bridge_ffi",
  "leptoskit_plugin_background",
@@ -6157,7 +6157,7 @@ dependencies = [
 
 [[package]]
 name = "quant_web_server"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "blake3",
@@ -6187,7 +6187,7 @@ dependencies = [
 
 [[package]]
 name = "quant_windows"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "leptoskit",
  "leptoskit_bridge_ffi",
@@ -6480,7 +6480,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "relay"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "clap",
@@ -6499,7 +6499,7 @@ dependencies = [
 
 [[package]]
 name = "relay_db"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "leptoskit_db",
  "quant_relay",

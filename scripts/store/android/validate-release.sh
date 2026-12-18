@@ -33,7 +33,8 @@ default_branch=${DEFAULT_BRANCH:-main}
 if ! app_version=$(android_store_app_version "$root"); then
 	android_store_die "leptoskit.toml does not describe the stable whelmo Android package"
 fi
-version_code=$(android_store_version_code "${PHONE_VERSION_CODE:-}")
+build_number=$(android_store_build_number "$root")
+version_code=$(android_store_version_code "$build_number")
 
 android_store_assert_clean_commit "$root" "$sha"
 

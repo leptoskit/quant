@@ -46,7 +46,8 @@ signed_job=$(extract_job_block signed)
 [ -n "$signed_job" ] || fail "could not extract signed job"
 
 for required in \
-	'release:' 'types: [published]' 'workflow_dispatch:' 'build_number:' \
+	'release:' 'types: [published]' 'workflow_dispatch:' \
+	'build.json' 'workspace.package.version' \
 	'runs-on: macos-26' 'environment: ios-store' 'contents: read' \
 	'persist-credentials: false' 'cancel-in-progress: false' \
 	'actions/checkout@11d5960a326750d5838078e36cf38b85af677262' \
@@ -75,7 +76,8 @@ for forbidden in \
 	'actions/upload-artifact' 'altool' 'notarytool' 'appstoreconnect' \
 	'APP_STORE_CONNECT' '--scope publish' 'publish.py' 'set -x' \
 	'inputs.signed' 'INPUT_SIGNED' 'inputs.release_tag' 'INPUT_RELEASE_TAG' \
-	'type: boolean'; do
+	'run_number' 'RUN_NUMBER' 'INPUT_BUILD_NUMBER' 'inputs.build_number' \
+	'--build-number' 'type: boolean'; do
 	assert_not_contains "$workflow" "$forbidden" "workflow"
 done
 for forbidden in 'environment:' 'secrets.' 'monosecret' 'OP_SERVICE_ACCOUNT_TOKEN' \
@@ -254,6 +256,7 @@ for required in \
 	'release: types: [published]' 'workflow_dispatch' 'refs/heads/main' \
 	'unsigned' 'credential-free' 'signed' 'release tag' 'vMAJOR.MINOR.PATCH' \
 	'Trusted inline guard' 'immutable' 'main ancestry' 'app.version' \
+	'workspace.package.version' 'build.json' 'checked-in counter' \
 	'exact release event commit' 'draft == false' 'prerelease == false' \
 	'newline' 'multiline' 'ios-store' '1Password CLI' 'command -v op' 'op --version' \
 	'env-only' 'ephemeral' 'excluded from the `build` scope' \
@@ -267,6 +270,9 @@ for required in \
 	assert_contains "$doc_text" "$required" "documentation"
 done
 assert_not_contains "$doc_text" 'signed=true' "documentation has no manual signed dispatch"
+for forbidden in 'run_number' 'workflow run number' 'build_number` input'; do
+	assert_not_contains "$doc_text" "$forbidden" "documentation has no independent build counter"
+done
 pass "workflow, manifest, docs and allowed files satisfy structural invariants"
 
 # Mocks: every command boundary is local and deterministic.
@@ -606,11 +612,14 @@ EOF
 }
 
 make_fixture_repo() {
-	local repo=$1 version=${2:-0.1.0}
+	local repo=$1 version=${2:-0.1.0} build=${3:-7}
 	rm -rf "$repo"
 	mkdir -p "$repo/scripts"
 	printf '[app]\nname = "quant"\nversion = "%s"\n\n[targets.ios.native]\npackage_id = "dev.leptoskit.quant"\n' \
 		"$version" >"$repo/leptoskit.toml"
+	printf '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "%s"\n' "$version" >"$repo/Cargo.toml"
+	printf '{"build": %s}\n' "$build" >"$repo/build.json"
+	cp "$ROOT/scripts/release-common.sh" "$repo/scripts/release-common.sh"
 	cp "$ROOT/scripts/check-ios-minimum.sh" "$repo/scripts/check-ios-minimum.sh"
 	chmod +x "$repo/scripts/check-ios-minimum.sh"
 	printf '.leptoskit/\n' >"$repo/.gitignore"
@@ -644,6 +653,11 @@ assert_contains "$GUARD_SCRIPT" 'RELEASE_DRAFT' "inline guard release draft chec
 assert_contains "$GUARD_SCRIPT" 'RELEASE_PRERELEASE' "inline guard release prerelease check"
 assert_contains "$GUARD_SCRIPT" 'EVENT_ACTION' "inline guard release action check"
 assert_contains "$GUARD_SCRIPT" 'app.version at the resolved commit' "inline guard app version check"
+assert_contains "$GUARD_SCRIPT" 'workspace.package.version' "inline guard workspace app version sync check"
+assert_contains "$GUARD_SCRIPT" 'build.json' "inline guard checked-in build counter"
+for forbidden in 'INPUT_BUILD_NUMBER' 'RUN_NUMBER' 'run_number'; do
+	assert_not_contains "$GUARD_SCRIPT" "$forbidden" "inline guard has no independent build counter"
+done
 first_reject_line=$(printf '%s\n' "$GUARD_SCRIPT" | grep -nF 'reject_multiline EVENT_NAME' | head -n 1 | cut -d: -f1)
 first_output_line=$(printf '%s\n' "$GUARD_SCRIPT" | grep -nF 'write_output commit' | head -n 1 | cut -d: -f1)
 [ -n "$first_reject_line" ] && [ -n "$first_output_line" ] &&
@@ -651,12 +665,14 @@ first_output_line=$(printf '%s\n' "$GUARD_SCRIPT" | grep -nF 'write_output commi
 	fail "inline guard must reject multiline inputs before writing outputs"
 
 guard_repo="$WORK/guard-repo"
-guard_main_sha=$(make_fixture_repo "$guard_repo")
+guard_main_sha=$(make_fixture_repo "$guard_repo" 0.1.0 17)
 git -C "$guard_repo" tag -a v0.1.0 -m 'release 0.1.0' "$guard_main_sha"
 git -C "$guard_repo" checkout -q -b feature
 printf 'feature\n' >"$guard_repo/feature.txt"
 sed 's/version = "0.1.0"/version = "0.2.0"/' "$guard_repo/leptoskit.toml" >"$guard_repo/leptoskit.toml.tmp"
 mv "$guard_repo/leptoskit.toml.tmp" "$guard_repo/leptoskit.toml"
+sed 's/version = "0.1.0"/version = "0.2.0"/' "$guard_repo/Cargo.toml" >"$guard_repo/Cargo.toml.tmp"
+mv "$guard_repo/Cargo.toml.tmp" "$guard_repo/Cargo.toml"
 git -C "$guard_repo" add -A
 git -C "$guard_repo" commit -q -m feature
 guard_feature_sha=$(git -C "$guard_repo" rev-parse HEAD)
@@ -666,8 +682,8 @@ git -C "$guard_repo" tag v0.9.0 "$guard_main_sha"
 
 guard_out="$WORK/guard.out"
 run_guard() {
-	local repo=$1 event=$2 ref=$3 ref_type=$4 sha=$5 build=$6 runn=$7
-	shift 7
+	local repo=$1 event=$2 ref=$3 ref_type=$4 sha=$5
+	shift 5
 	local action="" tag="" ref_name=""
 	case "$ref" in
 	refs/heads/*) ref_name=${ref#refs/heads/} ;;
@@ -684,7 +700,7 @@ run_guard() {
 		REF="$ref" REF_TYPE="$ref_type" REF_NAME="$ref_name" \
 		RELEASE_TAG="$tag" RELEASE_DRAFT=false RELEASE_PRERELEASE=false \
 		RELEASE_TARGET_COMMITISH=main \
-		INPUT_BUILD_NUMBER="$build" RUN_NUMBER="$runn" GITHUB_OUTPUT="$guard_out" \
+		GITHUB_OUTPUT="$guard_out" \
 		"$@" \
 		bash -c "$GUARD_SCRIPT" 2>&1)
 	STATUS=$?
@@ -692,78 +708,103 @@ run_guard() {
 }
 guard_value() { sed -n "s/^$1=//p" "$guard_out" | tail -n 1; }
 
-run_guard "$guard_repo" workflow_dispatch refs/heads/main branch "$guard_main_sha" '' 17
+run_guard "$guard_repo" workflow_dispatch refs/heads/main branch "$guard_main_sha" RUN_NUMBER=99 INPUT_BUILD_NUMBER=42
 assert_status 0 "manual unsigned main guard"
 [ "$(guard_value commit)" = "$guard_main_sha" ] || fail "manual unsigned guard did not keep main commit"
 [ "$(guard_value signed)" = false ] || fail "manual unsigned guard signed flag"
 [ "$(guard_value release_tag)" = '' ] || fail "manual unsigned guard release tag"
-[ "$(guard_value build_number)" = 17 ] || fail "manual unsigned guard default build number"
+[ "$(guard_value build_number)" = 17 ] || fail "manual unsigned guard checked-in build number"
 [ "$(wc -l <"$guard_out")" -eq 4 ] || fail "manual guard output must contain four single-line values"
 
-run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" 42 17
+run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" RUN_NUMBER=99 INPUT_BUILD_NUMBER=42
 assert_status 0 "published stable release tag guard"
 [ "$(guard_value commit)" = "$guard_main_sha" ] || fail "annotated release tag did not resolve to exact immutable commit SHA"
 [ "$(guard_value signed)" = true ] || fail "release guard signed flag"
 [ "$(guard_value release_tag)" = v0.1.0 ] || fail "release guard release tag"
-[ "$(guard_value build_number)" = 42 ] || fail "release guard build number"
-
-run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" '' 23
-assert_status 0 "published stable release default build number"
-[ "$(guard_value build_number)" = 23 ] || fail "release guard default build number"
+[ "$(guard_value build_number)" = 17 ] || fail "release guard checked-in build number"
 
 for bad in \
-	'workflow_dispatch|refs/heads/feature|branch||feature=manual-off-main' \
-	'push|refs/heads/main|branch||push=unsupported-event' \
-	'workflow_dispatch|refs/heads/main|branch|0|manual-zero-build' \
-	'release|refs/tags/v0.1.0|tag|0|release-zero-build'; do
-	IFS='|' read -r event ref ref_type build label <<<"$bad"
-	run_guard "$guard_repo" "$event" "$ref" "$ref_type" "$guard_main_sha" "$build" 17
+	'workflow_dispatch|refs/heads/feature|branch|feature=manual-off-main' \
+	'push|refs/heads/main|branch|push=unsupported-event'; do
+	IFS='|' read -r event ref ref_type label <<<"$bad"
+	run_guard "$guard_repo" "$event" "$ref" "$ref_type" "$guard_main_sha"
 	expect_guard_rejected "$label"
 done
 
-run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" 42 17 RELEASE_DRAFT=true
+run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" RELEASE_DRAFT=true
 expect_guard_rejected "draft release"
-run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" 42 17 RELEASE_PRERELEASE=true
+run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" RELEASE_PRERELEASE=true
 expect_guard_rejected "prerelease release"
-run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" 42 17 EVENT_ACTION=edited
+run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" EVENT_ACTION=edited
 expect_guard_rejected "non-published release action"
-run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" 42 17 REF=refs/tags/v0.9.0
+run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" REF=refs/tags/v0.9.0
 expect_guard_rejected "release event ref mismatch"
-run_guard "$guard_repo" release refs/tags/v0.1.0 branch "$guard_main_sha" 42 17
+run_guard "$guard_repo" release refs/tags/v0.1.0 branch "$guard_main_sha"
 expect_guard_rejected "release event ref type mismatch"
-run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" 42 17 REF_NAME=v0.9.0
+run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" REF_NAME=v0.9.0
 expect_guard_rejected "release event ref name mismatch"
-run_guard "$guard_repo" release refs/tags/v0.1.0-rc1 tag "$guard_main_sha" 42 17
+run_guard "$guard_repo" release refs/tags/v0.1.0-rc1 tag "$guard_main_sha"
 expect_guard_rejected "prerelease tag format"
-run_guard "$guard_repo" release refs/tags/0.1.0 tag "$guard_main_sha" 42 17
+run_guard "$guard_repo" release refs/tags/0.1.0 tag "$guard_main_sha"
 expect_guard_rejected "tag without v"
-run_guard "$guard_repo" release refs/tags/v0.3.0 tag "$guard_main_sha" 42 17
+run_guard "$guard_repo" release refs/tags/v0.3.0 tag "$guard_main_sha"
 expect_guard_rejected "missing release tag"
-run_guard "$guard_repo" release refs/tags/v0.9.0 tag "$guard_main_sha" 42 17
+run_guard "$guard_repo" release refs/tags/v0.9.0 tag "$guard_main_sha"
 expect_guard_rejected "app version mismatch"
-run_guard "$guard_repo" release refs/tags/v0.2.0 tag "$guard_main_sha" 42 17
+run_guard "$guard_repo" release refs/tags/v0.2.0 tag "$guard_main_sha"
 expect_guard_rejected "tag resolves to a different commit"
-run_guard "$guard_repo" workflow_dispatch refs/heads/main branch "$guard_main_sha" '' 17 RELEASE_TAG=v0.1.0
+run_guard "$guard_repo" workflow_dispatch refs/heads/main branch "$guard_main_sha" RELEASE_TAG=v0.1.0
 expect_guard_rejected "manual dispatch with release tag"
 
 git -C "$guard_repo" checkout -q feature
-run_guard "$guard_repo" release refs/tags/v0.2.0 tag "$guard_feature_sha" 42 17
+run_guard "$guard_repo" release refs/tags/v0.2.0 tag "$guard_feature_sha"
 expect_guard_rejected "off-main release tag"
 git -C "$guard_repo" checkout -q main
 
-run_guard "$guard_repo" workflow_dispatch refs/heads/main branch "$guard_main_sha" $'17\nextra=1' 17
-expect_guard_rejected "multiline build number input"
-run_guard "$guard_repo" workflow_dispatch refs/heads/main branch "$guard_main_sha" $'17\r' 17
-expect_guard_rejected "CR build number input"
-run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" 42 17 RELEASE_TAG=$'v0.1.0\nrefs/heads/main'
+run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" RELEASE_TAG=$'v0.1.0\nrefs/heads/main'
 expect_guard_rejected "multiline release tag input"
-run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" 42 17 EVENT_SHA=$'0123456789012345678901234567890123456789\nextra'
+run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" EVENT_SHA=$'0123456789012345678901234567890123456789\nextra'
 expect_guard_rejected "multiline event SHA input"
-run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" 42 17 REF=$'refs/tags/v0.1.0\nrefs/heads/main'
+run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" REF=$'refs/tags/v0.1.0\nrefs/heads/main'
 expect_guard_rejected "multiline ref input"
-run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" 42 17 RELEASE_PRERELEASE=$'false\nextra'
+run_guard "$guard_repo" release refs/tags/v0.1.0 tag "$guard_main_sha" RELEASE_PRERELEASE=$'false\nextra'
 expect_guard_rejected "multiline prerelease flag input"
-pass "trusted inline guard verifies published stable release events, exact tag SHA, main ancestry, app version and single-line inputs"
+
+make_guard_variant() {
+	local repo=$1 file=$2 content=$3
+	cp -a "$guard_repo" "$repo"
+	if [ "$content" = DELETE ]; then
+		rm -f "$repo/$file"
+	else
+		printf '%s' "$content" >"$repo/$file"
+	fi
+	git -C "$repo" add -A
+	git -C "$repo" commit -q -m variant
+	local sha
+	sha=$(git -C "$repo" rev-parse HEAD)
+	git -C "$repo" tag -f v0.1.0 "$sha" >/dev/null
+	git -C "$repo" update-ref refs/remotes/origin/main "$sha"
+	printf '%s\n' "$sha"
+}
+for severity_case in \
+	'build-missing|build.json|DELETE' \
+	'build-zero|build.json|{"build": 0}' \
+	'build-extra-field|build.json|{"build": 17, "extra": 1}'; do
+	IFS='|' read -r label file content <<<"$severity_case"
+	bad_repo="$WORK/guard-$label"
+	bad_sha=$(make_guard_variant "$bad_repo" "$file" "$content")
+	run_guard "$bad_repo" release refs/tags/v0.1.0 tag "$bad_sha"
+	expect_guard_rejected "$label"
+done
+bad_repo="$WORK/guard-build-multiline"
+bad_sha=$(make_guard_variant "$bad_repo" build.json $'{"build": 17}\nextra')
+run_guard "$bad_repo" release refs/tags/v0.1.0 tag "$bad_sha"
+expect_guard_rejected "build-multiline"
+bad_repo="$WORK/guard-workspace-version-mismatch"
+bad_sha=$(make_guard_variant "$bad_repo" Cargo.toml $'[workspace]\nmembers = []\n\n[workspace.package]\nversion = "0.2.0"\n')
+run_guard "$bad_repo" release refs/tags/v0.1.0 tag "$bad_sha"
+expect_guard_rejected "workspace-version-mismatch"
+pass "trusted inline guard verifies published stable release events, exact tag SHA, main ancestry, app/workspace version, checked-in build.json and single-line inputs"
 
 # check-tools.sh version floor and pin tests.
 run_check_tools() {
@@ -1006,7 +1047,7 @@ OUTPUT=$(env PATH="$MOCK_BIN:$PATH" HOME="$WORK/home" TMPDIR="$WORK/tmp" \
 	MOCK_SECRET_LEAK_FILE="$WORK/secret-leak.log" \
 	OP_SERVICE_ACCOUNT_TOKEN="$token_canary" \
 	bash "$ROOT/scripts/store/ios/build.sh" \
-	--mode unsigned --repo "$unsigned_repo" --commit "$unsigned_sha" --build-number 7 2>&1)
+	--mode unsigned --repo "$unsigned_repo" --commit "$unsigned_sha" 2>&1)
 STATUS=$?
 set -e
 assert_status 0 "unsigned manual dry run"
@@ -1039,12 +1080,40 @@ run_newline_build_rejection() {
 	[ ! -e "$WORK/leptoskit.log" ] || fail "multiline input reached build subprocess: $label"
 }
 run_newline_build_rejection "commit" \
-	--mode unsigned --repo "$unsigned_repo" --commit "${unsigned_sha}"$'\nextra' --build-number 7
-run_newline_build_rejection "build number" \
-	--mode unsigned --repo "$unsigned_repo" --commit "$unsigned_sha" --build-number $'7\nextra'
+	--mode unsigned --repo "$unsigned_repo" --commit "${unsigned_sha}"$'\nextra'
 run_newline_build_rejection "release tag" \
-	--mode unsigned --repo "$unsigned_repo" --commit "$unsigned_sha" --build-number 7 --release-tag $'v0.1.0\nextra'
-pass "build.sh rejects newline/multiline inputs before validation or output"
+	--mode unsigned --repo "$unsigned_repo" --commit "$unsigned_sha" --release-tag $'v0.1.0\nextra'
+run_build_rejection() {
+	local label=$1 expected=$2
+	shift 2
+	set +e
+	OUTPUT=$(env PATH="$MOCK_BIN:$PATH" HOME="$WORK/home" TMPDIR="$WORK/tmp" \
+		MOCK_SDK_PATH="$WORK/sdk" MOCK_LEPTOSKIT_LOG="$WORK/leptoskit.log" \
+		bash "$ROOT/scripts/store/ios/build.sh" "$@" 2>&1)
+	STATUS=$?
+	set -e
+	assert_status 1 "$label"
+	assert_contains "$OUTPUT" "$expected" "$label message"
+	[ ! -e "$WORK/leptoskit.log" ] || fail "$label reached build subprocess"
+}
+
+reset_mock_state
+cp "$unsigned_repo/build.json" "$WORK/build.json.saved"
+printf '{"build": 7}\nextra\n' >"$unsigned_repo/build.json"
+run_build_rejection "build.sh rejects multiline build.json" 'build.json' \
+	--mode unsigned --repo "$unsigned_repo" --commit "$unsigned_sha"
+printf '{"build": 0}\n' >"$unsigned_repo/build.json"
+run_build_rejection "build.sh rejects zero build.json" 'build.json' \
+	--mode unsigned --repo "$unsigned_repo" --commit "$unsigned_sha"
+cp "$WORK/build.json.saved" "$unsigned_repo/build.json"
+cp "$unsigned_repo/Cargo.toml" "$WORK/Cargo.toml.saved"
+sed 's/version = "0.1.0"/version = "0.2.0"/' "$unsigned_repo/Cargo.toml" >"$unsigned_repo/Cargo.toml.tmp"
+mv "$unsigned_repo/Cargo.toml.tmp" "$unsigned_repo/Cargo.toml"
+run_build_rejection "build.sh rejects workspace version mismatch" \
+	'app.version must match Cargo.toml workspace.package.version' \
+	--mode unsigned --repo "$unsigned_repo" --commit "$unsigned_sha"
+cp "$WORK/Cargo.toml.saved" "$unsigned_repo/Cargo.toml"
+pass "build.sh rejects newline/multiline inputs, bad build.json and workspace mismatch before build"
 
 # Signed build verification happy path and cleanup.
 profile_file="$WORK/profile.mobileprovision"
@@ -1054,7 +1123,7 @@ profile_b64=$(openssl base64 -A -in "$profile_file")
 p12_b64=$(printf 'mock-p12-bytes' | openssl base64 -A)
 p12_password='P12-PASSWORD-CANARY-6f1f'
 signed_repo="$WORK/signed-repo"
-signed_sha=$(make_fixture_repo "$signed_repo")
+signed_sha=$(make_fixture_repo "$signed_repo" 0.1.0 42)
 reset_mock_state
 
 run_signed_build() {
@@ -1073,7 +1142,7 @@ run_signed_build() {
 		IOS_APP_STORE_PROVISIONING_PROFILE_BASE64="$profile_b64" "$@" \
 		bash "$ROOT/scripts/store/ios/build.sh" \
 		--mode signed --repo "$repo" --commit "$sha" \
-		--release-tag v0.1.0 --build-number 42 2>&1)
+		--release-tag v0.1.0 2>&1)
 	STATUS=$?
 	set -e
 }
@@ -1139,16 +1208,34 @@ OUTPUT=$(env PATH="$MOCK_BIN:$PATH" HOME="$WORK/home" TMPDIR="$WORK/tmp" \
 	IOS_APP_STORE_PROVISIONING_PROFILE_BASE64="$profile_b64" \
 	bash "$ROOT/scripts/store/ios/build.sh" \
 	--mode signed --repo "$signed_repo" --commit "$signed_sha" \
-	--release-tag v0.1.0 --build-number 42 2>&1)
+	--release-tag v0.1.0 2>&1)
 STATUS=$?
 set -e
 assert_status 1 "signed build rejects missing MonoSecret field"
 [ ! -e "$WORK/security.log" ] || fail "missing credential failed after touching keychain"
-pass "signed cleanup restores pre-existing profiles and handles failures"
+
+# Workspace/build mismatches fail before any secret-backed workflow step or keychain.
+reset_mock_state
+cp "$signed_repo/Cargo.toml" "$WORK/signed-Cargo.toml.saved"
+sed 's/version = "0.1.0"/version = "0.2.0"/' "$signed_repo/Cargo.toml" >"$signed_repo/Cargo.toml.tmp"
+mv "$signed_repo/Cargo.toml.tmp" "$signed_repo/Cargo.toml"
+run_signed_build "$signed_repo" "$signed_sha"
+assert_status 1 "signed build rejects workspace version mismatch"
+assert_contains "$OUTPUT" 'app.version must match Cargo.toml workspace.package.version' "signed workspace mismatch message"
+[ ! -e "$WORK/security.log" ] || fail "workspace mismatch touched keychain"
+[ ! -e "$WORK/leptoskit.log" ] || fail "workspace mismatch reached signed build"
+cp "$WORK/signed-Cargo.toml.saved" "$signed_repo/Cargo.toml"
+reset_mock_state
+run_signed_build "$signed_repo" "$signed_sha" BUILD_NUMBER=41
+assert_status 1 "signed build rejects mismatched checked-in build env"
+assert_contains "$OUTPUT" 'does not match build.json build 42' "signed build env mismatch message"
+[ ! -e "$WORK/security.log" ] || fail "build mismatch touched keychain"
+[ ! -e "$WORK/leptoskit.log" ] || fail "build mismatch reached signed build"
+pass "signed cleanup restores pre-existing profiles and handles mismatches before secrets"
 
 # verify.sh negative checks on signed archive/IPA fixtures.
 verify_repo="$WORK/verify-repo"
-verify_sha=$(make_fixture_repo "$verify_repo")
+verify_sha=$(make_fixture_repo "$verify_repo" 0.1.0 42)
 reset_mock_state
 populate_signed_fixture() {
 	local repo=$1 profile=$2
@@ -1172,13 +1259,21 @@ run_verify_signed() {
 		--archive "$repo/.leptoskit/release/ios/App.xcarchive" \
 		--ipa "$repo/.leptoskit/release/ios/quant-0.1.0.ipa" \
 		--profile "$profile" --team-id ABCDE12345 --commit "$verify_sha" \
-		--version 0.1.0 --build-number 42 2>&1)
+		--version 0.1.0 2>&1)
 	STATUS=$?
 	set -e
 }
 populate_signed_fixture "$verify_repo" "$profile_file"
 run_verify_signed "$verify_repo" "$profile_file"
 assert_status 0 "verify.sh accepts valid signed archive and IPA"
+
+populate_signed_fixture "$verify_repo" "$profile_file"
+cp "$verify_repo/build.json" "$WORK/verify-build.json.saved"
+printf '{"build": 43}\n' >"$verify_repo/build.json"
+run_verify_signed "$verify_repo" "$profile_file"
+assert_status 1 "verify.sh rejects build number mismatch"
+assert_contains "$OUTPUT" 'CFBundleVersion is unexpected' "verify.sh build mismatch message"
+cp "$WORK/verify-build.json.saved" "$verify_repo/build.json"
 
 populate_signed_fixture "$verify_repo" "$profile_file"
 sed 's/IPHONEOS_DEPLOYMENT_TARGET = 17.0/IPHONEOS_DEPLOYMENT_TARGET = 16.4/' \

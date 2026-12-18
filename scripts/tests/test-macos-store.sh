@@ -63,6 +63,7 @@ signed_job=$(extract_job_block signed)
 
 for required in \
 	'release:' 'types: [published]' 'workflow_dispatch:' \
+	'build.json' 'workspace.package.version' \
 	'runs-on: macos-26' 'environment: macos-store' 'contents: read' \
 	'persist-credentials: false' 'cancel-in-progress: false' \
 	'actions/checkout@11d5960a326750d5838078e36cf38b85af677262' \
@@ -97,6 +98,7 @@ for forbidden in \
 	'name: quant-macos-arm64' 'Upload private macOS release candidate artifact' \
 	'altool' 'appstoreconnect' 'APP_STORE_CONNECT' '--scope publish' 'set -x' \
 	'inputs.signed' 'INPUT_SIGNED' 'inputs.release_tag' 'INPUT_RELEASE_TAG' \
+	'run_number' 'RUN_NUMBER' '--build-number' \
 	'type: boolean' 'gh release' 'notarytool' 'stapler' 'environment: ios-store'; do
 	assert_not_contains "$workflow" "$forbidden" "workflow"
 done
@@ -327,6 +329,7 @@ for required in \
 	'release: types: [published]' 'workflow_dispatch' 'refs/heads/main' \
 	'unsigned' 'credential-free' 'signed' 'release tag' 'vMAJOR.MINOR.PATCH' \
 	'Trusted inline guard' 'immutable' 'main ancestry' 'app.version' \
+	'workspace.package.version' 'build.json' 'checked-in counter' \
 	'exact release event commit' 'draft == false' 'prerelease == false' \
 	'newline' 'multiline' 'macos-store' '1Password CLI' 'command -v op' 'op --version' \
 	'env-only' 'ephemeral' 'excluded from the `build` scope' \
@@ -419,6 +422,72 @@ set -euo pipefail
 [ "${1:-}" = "-archs" ] || exit 1
 printf '%s\n' "${MOCK_LIPO_ARCHS:-arm64}"
 MOCK
+cat >"$MOCK_BIN/plutil" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "-extract" ]; then
+	key=${2:-}
+	if [ "${key#Entitlements.}" != "$key" ]; then
+		key=${key#Entitlements.}
+	fi
+	key=${key//\\./.}
+	file=""
+	for arg in "$@"; do
+		[ -f "$arg" ] && file=$arg
+	done
+	[ -n "$key" ] && [ -n "$file" ] || exit 1
+	if grep -Eq '^[[:space:]]*\{' "$file"; then
+		value=$(sed -nE 's/.*"'"$key"'"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' "$file" | head -n 1)
+		[ -n "$value" ] || exit 1
+		printf '%s\n' "$value"
+		exit 0
+	fi
+	value=$(tr '\n' ' ' <"$file" | sed 's/></>\n</g' | awk -v key="$key" '
+		$0 == "<key>" key "</key>" { looking = 1; next }
+		looking {
+			line = $0
+			if (line ~ /^<string>/) {
+				sub(/^<string>/, "", line)
+				sub(/<\/string>.*$/, "", line)
+				print line
+				exit
+			}
+			if (line ~ /^<integer>/) {
+				sub(/^<integer>/, "", line)
+				sub(/<\/integer>.*$/, "", line)
+				print line
+				exit
+			}
+			if (line == "<true/>") { print "true"; exit }
+			if (line == "<false/>") { print "false"; exit }
+		}
+	')
+	[ -n "$value" ] || exit 1
+	printf '%s\n' "$value"
+	exit 0
+fi
+if [ "${1:-}" = "-convert" ]; then
+	out=""
+	file=""
+	prev=""
+	for arg in "$@"; do
+		if [ "$prev" = "-o" ]; then
+			out=$arg
+		elif [ "$arg" != "-o" ] && [ -f "$arg" ]; then
+			file=$arg
+		fi
+		prev=$arg
+	done
+	[ -n "$file" ] || exit 1
+	if [ -n "$out" ] && [ "$out" != "-" ]; then
+		cp "$file" "$out"
+	else
+		cat "$file"
+	fi
+	exit 0
+fi
+exit 1
+MOCK
 cat >"$MOCK_BIN/cargo" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -504,12 +573,26 @@ case " $* " in
 	;;
 esac
 version=$(awk -F '"' '/^\[app\]$/{s=1;next} /^\[/{s=0} s && $0 ~ /^[[:space:]]*version[[:space:]]*=/ {print $2; exit}' leptoskit.toml)
+build=$(awk '
+	BEGIN { found = 0; bad = 0 }
+	{
+		line = $0
+		sub(/\r$/, "", line)
+		if (line ~ /^[[:space:]]*$/) next
+		if (found || line !~ /^[[:space:]]*\{[[:space:]]*"build"[[:space:]]*:[[:space:]]*[1-9][0-9]*[[:space:]]*\}[[:space:]]*$/) { bad = 1; exit }
+		sub(/^.*"build"[[:space:]]*:[[:space:]]*/, "", line)
+		sub(/[[:space:]]*\}[[:space:]]*$/, "", line)
+		build = line
+		found = 1
+	}
+	END { if (bad || !found) exit 1; print build }
+' build.json)
 app=.leptoskit/macos/App.app
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cat >"$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.leptoskit.quant</string><key>CFBundleName</key><string>whelmo</string><key>CFBundleDisplayName</key><string>whelmo</string><key>CFBundleExecutable</key><string>App</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>${version}</string><key>CFBundleVersion</key><string>1</string><key>LSUIElement</key><true/><key>NSPrincipalClass</key><string>NSApplication</string><key>LSMinimumSystemVersion</key><string>14.0</string></dict></plist>
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.leptoskit.quant</string><key>CFBundleName</key><string>whelmo</string><key>CFBundleDisplayName</key><string>whelmo</string><key>CFBundleExecutable</key><string>App</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>${version}</string><key>CFBundleVersion</key><string>${build}</string><key>LSUIElement</key><true/><key>NSPrincipalClass</key><string>NSApplication</string><key>LSMinimumSystemVersion</key><string>14.0</string></dict></plist>
 EOF
 cat >"$app/Contents/MacOS/App" <<'EOF'
 #!/usr/bin/env bash
@@ -1030,6 +1113,7 @@ make_fixture_repo() {
 	local repo=$1
 	rm -rf "$repo"
 	mkdir -p "$repo/scripts/store" "$repo/platforms/macos"
+	cp "$ROOT/scripts/release-common.sh" "$repo/scripts/"
 	cp "$ROOT/scripts/package-macos.sh" "$repo/scripts/"
 	cp "$ROOT/scripts/build-macos.sh" "$repo/scripts/"
 	cp -R "$MACOS_DIR" "$repo/scripts/store/macos"
@@ -1053,6 +1137,14 @@ frontend = "desktop"
 mode = "menu-bar"
 package_id = "dev.leptoskit.quant"
 TOML
+	cat >"$repo/Cargo.toml" <<'TOML'
+[workspace]
+members = []
+
+[workspace.package]
+version = "0.1.0"
+TOML
+	printf '{"build": 7}\n' >"$repo/build.json"
 	printf '.leptoskit/\ntarget/\n' >"$repo/.gitignore"
 	git -C "$repo" init -q
 	git -C "$repo" add -A
@@ -1397,6 +1489,40 @@ assert_contains "$OUTPUT" 'checked-out HEAD does not match --commit' "build.sh H
 run_with_mocks bash "$BUILD" --mode prepare --repo "$failure_repo" --commit "$failure_sha" --release-tag v0.2.0
 assert_status 1 "build.sh prepare rejects tag/version mismatch"
 assert_contains "$OUTPUT" '--release-tag must be the stable tag v0.1.0' "build.sh tag mismatch message"
+bad_build_repo="$WORK/bad-build-repo"
+make_fixture_repo "$bad_build_repo" >/dev/null
+printf '{"build": 0}\n' >"$bad_build_repo/build.json"
+git -C "$bad_build_repo" add build.json
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+	git -C "$bad_build_repo" -c user.name='Quant Test' -c user.email='quant-test@example.invalid' \
+	-c commit.gpgsign=false -c tag.gpgsign=false commit -q -m 'invalid build'
+bad_build_sha=$(git -C "$bad_build_repo" rev-parse HEAD)
+reset_mock_state
+run_with_mocks bash "$BUILD" --mode unsigned --repo "$bad_build_repo" --commit "$bad_build_sha"
+assert_status 1 "build.sh rejects invalid build.json"
+assert_contains "$OUTPUT" 'build.json' "build.sh invalid build.json message"
+[ ! -e "$WORK/logs/leptoskit.log" ] || fail "invalid build.json reached desktop build"
+workspace_mismatch_repo="$WORK/workspace-mismatch-repo"
+make_fixture_repo "$workspace_mismatch_repo" >/dev/null
+sed 's/version = "0.1.0"/version = "0.2.0"/' "$workspace_mismatch_repo/Cargo.toml" >"$workspace_mismatch_repo/Cargo.toml.tmp"
+mv "$workspace_mismatch_repo/Cargo.toml.tmp" "$workspace_mismatch_repo/Cargo.toml"
+git -C "$workspace_mismatch_repo" add Cargo.toml
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+	git -C "$workspace_mismatch_repo" -c user.name='Quant Test' -c user.email='quant-test@example.invalid' \
+	-c commit.gpgsign=false -c tag.gpgsign=false commit -q -m 'workspace mismatch'
+workspace_mismatch_sha=$(git -C "$workspace_mismatch_repo" rev-parse HEAD)
+reset_mock_state
+run_with_mocks bash "$BUILD" --mode unsigned --repo "$workspace_mismatch_repo" --commit "$workspace_mismatch_sha"
+assert_status 1 "build.sh rejects workspace version mismatch"
+assert_contains "$OUTPUT" 'app.version must match Cargo.toml workspace.package.version' "build.sh workspace mismatch message"
+[ ! -e "$WORK/logs/leptoskit.log" ] || fail "workspace mismatch reached desktop build"
+reset_mock_state
+ENV_OVERRIDES=(BUILD_NUMBER=8)
+run_with_mocks bash "$BUILD" --mode unsigned --repo "$failure_repo" --commit "$failure_sha"
+assert_status 1 "build.sh rejects mismatched checked-in build env"
+assert_contains "$OUTPUT" 'BUILD_NUMBER 8 does not match build.json build 7' "build.sh build env mismatch message"
+[ ! -e "$WORK/logs/leptoskit.log" ] || fail "build env mismatch reached desktop build"
+ENV_OVERRIDES=()
 printf '\n# dirty\n' >>"$failure_repo/leptoskit.toml"
 run_with_mocks bash "$BUILD" --mode unsigned --repo "$failure_repo" --commit "$failure_sha"
 assert_status 1 "build.sh rejects dirty working tree"
@@ -1466,6 +1592,18 @@ assert_no_log_line() {
 		fail "$label ($file contains '$pattern')"
 	fi
 }
+
+reset_mock_state
+cp "$sign_repo/.leptoskit/macos/App.app/Contents/Info.plist" "$WORK/macos-app-plist.saved"
+sed 's#<key>CFBundleVersion</key><string>7</string>#<key>CFBundleVersion</key><string>8</string>#' \
+	"$sign_repo/.leptoskit/macos/App.app/Contents/Info.plist" >"$WORK/macos-app-plist.tmp"
+cp "$WORK/macos-app-plist.tmp" "$sign_repo/.leptoskit/macos/App.app/Contents/Info.plist"
+run_sign "$sign_repo" "$sign_sha" "$WORK/artifacts/build-mismatch" v0.1.0
+assert_status 1 "sign.sh rejects prepared app build mismatch"
+assert_contains "$OUTPUT" 'does not match build.json build 7' "sign.sh prepared build mismatch message"
+[ ! -e "$WORK/logs/security.log" ] || fail "prepared build mismatch touched security"
+[ ! -e "$WORK/artifacts/build-mismatch" ] || fail "prepared build mismatch left output directory"
+cp "$WORK/macos-app-plist.saved" "$sign_repo/.leptoskit/macos/App.app/Contents/Info.plist"
 
 reset_mock_state
 success_out="$WORK/artifacts/success"
@@ -1650,14 +1788,30 @@ pass "signed flow rejects identity, package, notarization, staple and Gatekeeper
 reset_mock_state
 ENV_OVERRIDES=()
 run_with_mocks bash "$VERIFY" --mode unsigned \
+	--repo "$sign_repo" \
 	--app "$sign_repo/.leptoskit/macos/App.app" \
 	--cli "$sign_repo/target/release/quant" \
 	--version 0.1.0 --commit "$sign_sha"
 assert_status 0 "verify.sh accepts prepared unsigned app and CLI"
 assert_contains "$OUTPUT" 'Verified unsigned macOS bundle dev.leptoskit.quant 0.1.0 at '"$sign_sha"' (arm64)' "verify.sh unsigned output"
 
+ENV_OVERRIDES=()
+cp "$sign_repo/.leptoskit/macos/App.app/Contents/Info.plist" "$WORK/verify-app-plist.saved"
+sed 's#<key>CFBundleVersion</key><string>7</string>#<key>CFBundleVersion</key><string>8</string>#' \
+	"$sign_repo/.leptoskit/macos/App.app/Contents/Info.plist" >"$WORK/verify-app-plist.tmp"
+cp "$WORK/verify-app-plist.tmp" "$sign_repo/.leptoskit/macos/App.app/Contents/Info.plist"
+run_with_mocks bash "$VERIFY" --mode unsigned \
+	--repo "$sign_repo" \
+	--app "$sign_repo/.leptoskit/macos/App.app" \
+	--cli "$sign_repo/target/release/quant" \
+	--version 0.1.0 --commit "$sign_sha"
+assert_status 1 "verify.sh unsigned rejects wrong build number"
+assert_contains "$OUTPUT" 'CFBundleVersion' "verify.sh unsigned build mismatch message"
+cp "$WORK/verify-app-plist.saved" "$sign_repo/.leptoskit/macos/App.app/Contents/Info.plist"
+
 ENV_OVERRIDES=(MOCK_LIPO_ARCHS=x86_64)
 run_with_mocks bash "$VERIFY" --mode unsigned \
+	--repo "$sign_repo" \
 	--app "$sign_repo/.leptoskit/macos/App.app" \
 	--cli "$sign_repo/target/release/quant" \
 	--version 0.1.0 --commit "$sign_sha"
@@ -1665,12 +1819,26 @@ assert_status 1 "verify.sh unsigned rejects non-arm64 app"
 assert_contains "$OUTPUT" 'App must be Apple silicon arm64 only' "verify.sh unsigned arch message"
 ENV_OVERRIDES=()
 run_with_mocks bash "$VERIFY" --mode unsigned \
+	--repo "$sign_repo" \
 	--app "$sign_repo/.leptoskit/macos/App.app" \
 	--cli "$sign_repo/target/release/quant" \
 	--version 9.9.9 --commit "$sign_sha"
 assert_status 1 "verify.sh unsigned rejects wrong version"
-assert_contains "$OUTPUT" 'CFBundleShortVersionString' "verify.sh unsigned version message"
+assert_contains "$OUTPUT" 'workspace.package.version' "verify.sh unsigned version message"
+cp "$sign_repo/.leptoskit/macos/App.app/Contents/Info.plist" "$WORK/verify-version-plist.saved"
+sed 's#<key>CFBundleShortVersionString</key><string>0.1.0</string>#<key>CFBundleShortVersionString</key><string>9.9.9</string>#' \
+	"$sign_repo/.leptoskit/macos/App.app/Contents/Info.plist" >"$WORK/verify-version-plist.tmp"
+cp "$WORK/verify-version-plist.tmp" "$sign_repo/.leptoskit/macos/App.app/Contents/Info.plist"
 run_with_mocks bash "$VERIFY" --mode unsigned \
+	--repo "$sign_repo" \
+	--app "$sign_repo/.leptoskit/macos/App.app" \
+	--cli "$sign_repo/target/release/quant" \
+	--version 0.1.0 --commit "$sign_sha"
+assert_status 1 "verify.sh unsigned rejects wrong bundle version"
+assert_contains "$OUTPUT" 'CFBundleShortVersionString' "verify.sh unsigned bundle version message"
+cp "$WORK/verify-version-plist.saved" "$sign_repo/.leptoskit/macos/App.app/Contents/Info.plist"
+run_with_mocks bash "$VERIFY" --mode unsigned \
+	--repo "$sign_repo" \
 	--app "$sign_repo/.leptoskit/macos/App.app" \
 	--cli "$sign_repo/target/release/quant" \
 	--version $'0.1.0\nextra' --commit "$sign_sha"
@@ -1686,7 +1854,7 @@ run_sign "$sign_repo" "$sign_sha" "$verify_out" v0.1.0
 assert_status 0 "signed run for verify.sh release checks"
 ENV_OVERRIDES=()
 run_with_mocks bash "$VERIFY" --mode release \
-	--artifact "$verify_out" --version 0.1.0 --commit "$sign_sha" --release-tag v0.1.0
+	--repo "$sign_repo" --artifact "$verify_out" --version 0.1.0 --commit "$sign_sha" --release-tag v0.1.0
 assert_status 0 "verify.sh accepts final accepted artifact"
 verify_sha=$(shasum -a 256 "$verify_out/Quant-macos-arm64.zip" | awk '{print $1}')
 [ "$OUTPUT" = "Verified accepted macOS release ZIP SHA-256: $verify_sha" ] ||
@@ -1695,19 +1863,19 @@ assert_not_contains "$OUTPUT" "$sign_sha" "verify.sh release output does not pri
 
 ENV_OVERRIDES=(MOCK_STAPLER_VALIDATE_FAIL=1)
 run_with_mocks bash "$VERIFY" --mode release \
-	--artifact "$verify_out" --version 0.1.0 --commit "$sign_sha" --release-tag v0.1.0
+	--repo "$sign_repo" --artifact "$verify_out" --version 0.1.0 --commit "$sign_sha" --release-tag v0.1.0
 assert_status 1 "verify.sh release rejects unvalidated staple"
 assert_contains "$OUTPUT" 'does not carry a valid stapled notarization ticket' "verify.sh release staple message"
 assert_not_contains "$OUTPUT" 'RAW-' "verify.sh staple failure hides raw output"
 ENV_OVERRIDES=(MOCK_SPCTL_FAIL=1)
 run_with_mocks bash "$VERIFY" --mode release \
-	--artifact "$verify_out" --version 0.1.0 --commit "$sign_sha" --release-tag v0.1.0
+	--repo "$sign_repo" --artifact "$verify_out" --version 0.1.0 --commit "$sign_sha" --release-tag v0.1.0
 assert_status 1 "verify.sh release rejects Gatekeeper failure"
 assert_contains "$OUTPUT" 'Gatekeeper assessment rejected expanded Quant.app' "verify.sh release Gatekeeper message"
 assert_not_contains "$OUTPUT" 'RAW-' "verify.sh Gatekeeper failure hides raw output"
 ENV_OVERRIDES=(MOCK_CODESIGN_VERIFY_FAIL=1)
 run_with_mocks bash "$VERIFY" --mode release \
-	--artifact "$verify_out" --version 0.1.0 --commit "$sign_sha" --release-tag v0.1.0
+	--repo "$sign_repo" --artifact "$verify_out" --version 0.1.0 --commit "$sign_sha" --release-tag v0.1.0
 assert_status 1 "verify.sh release rejects nested signature failure"
 assert_contains "$OUTPUT" 'failed nested code signature verification' "verify.sh release codesign message"
 assert_not_contains "$OUTPUT" 'RAW-' "verify.sh codesign failure hides raw output"
@@ -1719,7 +1887,7 @@ mkdir -p "$bad_sha_dir"
 cp "$verify_out/Quant-macos-arm64.zip" "$bad_sha_dir/Quant-macos-arm64.zip"
 printf '%064d  Quant-macos-arm64.zip\n' 0 >"$bad_sha_dir/Quant-macos-arm64.zip.sha256"
 run_with_mocks bash "$VERIFY" --mode release \
-	--artifact "$bad_sha_dir" --version 0.1.0 --commit "$sign_sha" --release-tag v0.1.0
+	--repo "$sign_repo" --artifact "$bad_sha_dir" --version 0.1.0 --commit "$sign_sha" --release-tag v0.1.0
 assert_status 1 "verify.sh release rejects SHA256 mismatch"
 assert_contains "$OUTPUT" 'does not match' "verify.sh release SHA mismatch message"
 rm -rf "$bad_sha_dir"

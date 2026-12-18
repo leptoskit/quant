@@ -49,6 +49,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Validate the single application structure
         run: python3 scripts/check-project.py
+      - name: Test release version and build counter synchronization
+        run: bash scripts/tests/test-release-sync.sh
       - name: Test the SDK release scripts
         run: python3 -m unittest discover -s scripts/tests
       - name: Test production deployment tooling
