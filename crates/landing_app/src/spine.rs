@@ -37,8 +37,6 @@ pub enum Mark {
 	Peel(u8),
 	/// A tail's switch: the strand stops here unless the stream is shared.
 	Gate,
-	/// A tail's strands leave the agent and braid from here.
-	Braid,
 	/// The shared strands reach the suggestion when the line reaches here.
 	Arrive,
 	/// The strands reach the agent and the suggestion by the time the dot
@@ -64,7 +62,6 @@ impl Mark {
 			Self::Emerge => "e".into(),
 			Self::Peel(stream) => format!("p{stream}"),
 			Self::Gate => "g".into(),
-			Self::Braid => "b".into(),
 			Self::Arrive => "a".into(),
 			Self::Ready => "k".into(),
 			Self::Night => "n".into(),
@@ -84,7 +81,6 @@ impl Mark {
 			Some(b'e') => Self::Emerge,
 			Some(b'p') => Self::Peel(stream()),
 			Some(b'g') => Self::Gate,
-			Some(b'b') => Self::Braid,
 			Some(b'a') => Self::Arrive,
 			Some(b'k') => Self::Ready,
 			Some(b'n') => Self::Night,

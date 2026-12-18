@@ -518,6 +518,76 @@ async function settle(page) {
 
 const scrollTo = (page, top) => page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), top);
 
+// No empty screens: every half screen from the top to the bottom, the view
+// below the sticky header must hold some ink of its own.
+//
+// The measure: the view is cut into 40px cells, and a cell is inked when its
+// darkest and lightest pixels differ by more than 72 of 255 in luminance. A
+// word, a stroke or a drawing clears that; paper, a flat wash and a faint
+// pencil ghost (20% ink, about 40 of 255) do not, so a screen of ghosts reads
+// as empty. The line and its dot are hidden while measuring: they cross every
+// gap, so on their own they never make a view full.
+//
+// The threshold: at least 12% of the cells. On main the screen and the night
+// came down to 6% at 1440x900, a ghost laptop alone on the page; a screen
+// with a drawing and its words in it clears 15% at either size.
+const INKED = 0.12;
+async function inked(page) {
+  await page.evaluate(() => Promise.all(document.getAnimations()
+    .filter(animation => animation.effect?.getComputedTiming().endTime !== Infinity)
+    .map(animation => animation.finished.catch(() => {}))));
+  const top = await page.evaluate(() => Math.ceil(document.querySelector('#nav').getBoundingClientRect().bottom));
+  const { width, height } = page.viewportSize();
+  const hide = await page.addStyleTag({ content: '#spine, #spine-ride { visibility: hidden !important; }' });
+  const shot = await page.screenshot({ clip: { x: 0, y: top, width, height: height - top } });
+  await hide.evaluate(node => node.remove());
+  return page.evaluate(async data => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = Object.assign(document.createElement('canvas'), { width: image.naturalWidth, height: image.naturalHeight });
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const { data: px } = context.getImageData(0, 0, canvas.width, canvas.height);
+    const CELL = 40;
+    let cells = 0;
+    let full = 0;
+    for (let y0 = 0; y0 + CELL <= canvas.height; y0 += CELL) {
+      for (let x0 = 0; x0 + CELL <= canvas.width; x0 += CELL) {
+        let low = 255;
+        let high = 0;
+        for (let y = y0; y < y0 + CELL; y += 2) {
+          for (let x = x0; x < x0 + CELL; x += 2) {
+            const i = (y * canvas.width + x) * 4;
+            const l = 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+            low = Math.min(low, l);
+            high = Math.max(high, l);
+          }
+        }
+        cells++;
+        if (high - low > 72) full++;
+      }
+    }
+    return full / cells;
+  }, shot.toString('base64'));
+}
+
+async function checkNoEmptyScreens(page, label) {
+  const { end, half } = await page.evaluate(() => ({
+    end: document.documentElement.scrollHeight - innerHeight, half: Math.round(innerHeight / 2),
+  }));
+  const shares = [];
+  for (let top = 0; ; top = Math.min(top + half, end)) {
+    await scrollTo(page, top);
+    await settle(page);
+    const share = await inked(page);
+    shares.push(share);
+    assert(share >= INKED, `${label}: the view at ${top}px holds ink, ${share.toFixed(3)} of it under ${INKED}`);
+    if (top === end) break;
+  }
+  console.log(`Inked ${label}: least ${Math.min(...shares).toFixed(3)} over ${shares.length} half-screen steps`);
+}
+
 // With motion allowed, scrolling draws the line and scrolling back rewinds it,
 // the dot stays in view the whole way, each switch flip visibly reaches the
 // agent without scrolling, and a resize measures the page again.
@@ -562,6 +632,7 @@ async function checkJourney(type, baseURL, viewport, theme = 'light') {
     assert(back.drawn < seen.at(-1).drawn * 0.8 && Math.abs(back.drawn - middle.drawn) < middle.total * 0.02,
       `${label}: scrolling back rewinds the line: ${Math.round(back.drawn)} vs ${Math.round(middle.drawn)}`);
     assert(back.y >= 0 && back.y <= back.height, `${label}: the dot is in view after rewinding`);
+    if (theme === 'light') await checkNoEmptyScreens(page, label);
 
     // The stretch past the hop: the dot becomes the mark's sun.
     await scrollTo(page, end);

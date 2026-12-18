@@ -73,11 +73,6 @@ const STRETCH: f64 = 1100.0;
 /// How far each strand runs beside the line, by stream.
 const BESIDE: [f64; 4] = [9.0, -9.0, 18.0, -18.0];
 
-/// The same in a phone's narrow margin: a tight bundle on one side, in
-/// order, so on the rail the strands are places, calls, screen, sleep out
-/// from the line and step off to their switches without crossing.
-const BESIDE_NARROW: [f64; 4] = [-3.5, -7.0, -10.5, -14.0];
-
 /// How much line before `Ready` the strands take to reach the agent.
 const LEAD: f64 = 520.0;
 
@@ -1086,18 +1081,21 @@ impl Journey {
 				&flow,
 				first,
 				last,
+				// In a phone's narrow margin, a tight bundle on one side, in
+				// order: on the rail the strands are places, calls, screen,
+				// sleep out from the line, and step off to their switches
+				// without crossing.
 				if self.narrow() {
-					BESIDE_NARROW[usize::from(stream)]
+					-3.5 * f64::from(stream + 1)
 				} else {
 					BESIDE[usize::from(stream)]
 				},
 				(merge, emerge),
 				&tails[usize::from(stream)],
 				(ready, arrive),
-				stream,
 			);
 			let stream = usize::from(stream);
-			for (part, (points, clock)) in ["a", "b", "c"].into_iter().zip(parts) {
+			for (part, (points, clock)) in ["a", "b"].into_iter().zip(parts) {
 				if points.len() < 2 {
 					continue;
 				}
@@ -2028,8 +2026,8 @@ fn keys(line: &Line, height: f64) -> Vec<f64> {
 	keys
 }
 
-/// One strand's three parts (beside the line and on to its switch, through
-/// to the agent, braided into the suggestion), each with its clock.
+/// One strand's two parts (beside the line and on to its switch, then
+/// through it to the agent), each with its clock.
 ///
 /// Beside the line, a strand keeps pace with the dot. Its own way, from
 /// where it leaves the notebook to the suggestion, is drawn in the stretch
@@ -2045,8 +2043,7 @@ fn strand(
 	(merge, emerge): (Option<f64>, Option<f64>),
 	tail: &[Placed],
 	(ready, arrive): (Option<f64>, Option<f64>),
-	stream: u8,
-) -> [(Vec<Pt>, Vec<f64>); 3] {
+) -> [(Vec<Pt>, Vec<f64>); 2] {
 	let start = line.along[first];
 	let from = line.along[last];
 	// When its own way starts and ends.
@@ -2080,16 +2077,10 @@ fn strand(
 		clock.push(line.along[index].min(begin));
 	}
 
-	// Its own way: to the switch, through it to where it fans out, then,
-	// if it has one, braided.
+	// Its own way: to the switch, then through it to where it fans out.
 	let gate = tail.iter().position(|way| way.mark == Mark::Gate);
-	let braid = tail.iter().position(|way| way.mark == Mark::Braid);
 	let Some(gate) = gate else {
-		return [
-			(beside_line, clock),
-			(Vec::new(), Vec::new()),
-			(Vec::new(), Vec::new()),
-		];
+		return [(beside_line, clock), (Vec::new(), Vec::new())];
 	};
 	let smooth = |points: Vec<Pt>| -> Vec<Pt> {
 		let list = points
@@ -2110,31 +2101,9 @@ fn strand(
 	}
 	bend.extend(places(&tail[..=gate]));
 	let to_switch = smooth(bend);
-	let (through, mut braided) = match braid {
-		Some(braid) => {
-			(
-				smooth(places(&tail[gate..braid])),
-				smooth(places(&tail[braid..])),
-			)
-		}
-		None => (smooth(places(&tail[gate..])), Vec::new()),
-	};
+	let through = smooth(places(&tail[gate..]));
 
-	// the braid: each strand swings across the others, a quarter turn apart
-	let braid_line = Line::from_points(braided.clone());
-	let reach = braid_line.total().max(1.0);
-	let phase = f64::from(stream) * std::f64::consts::FRAC_PI_2;
-	for (index, point) in braided.iter_mut().enumerate() {
-		let distance = braid_line.along[index];
-		let before = braid_line.points[index.saturating_sub(2)];
-		let after = braid_line.points[(index + 2).min(braid_line.points.len() - 1)];
-		let side = after.minus(before).unit().normal();
-		let swell = js_sys::Math::sin(std::f64::consts::PI * distance / reach);
-		let swing = js_sys::Math::sin(distance / 9.0 + phase);
-		*point = point.plus(side.times(7.0 * swell * swing));
-	}
-
-	let lengths = [&to_switch, &through, &braided].map(|points| Line::from_points(points.clone()));
+	let lengths = [to_switch, through].map(Line::from_points);
 	let whole: f64 = lengths.iter().map(Line::total).sum::<f64>().max(1.0);
 	let mut gone = 0.0;
 	let mut timed = lengths.map(|part| {
@@ -2148,12 +2117,8 @@ fn strand(
 	});
 
 	// the first part runs on from beside the line to the switch
-	let [first_part, second, third] = &mut timed;
+	let [first_part, second] = &mut timed;
 	beside_line.extend(first_part.0.iter().skip(1).copied());
 	clock.extend(first_part.1.iter().skip(1).copied());
-	[
-		(beside_line, clock),
-		std::mem::take(second),
-		std::mem::take(third),
-	]
+	[(beside_line, clock), std::mem::take(second)]
 }

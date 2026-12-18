@@ -669,6 +669,11 @@ html[data-spine="moving"] #home [data-pencil]:not([data-on]) {
 	}
 }
 
+/* The long call's words, taken down to the big bubble: a dashed arrow. */
+[data-replay] path {
+	stroke-dasharray: 12 8;
+}
+
 /* "Could I say it better?": the scribbled sentence with its fillers in
  * real letters; they are circled and struck in coral, and the sentence
  * tightens. Held still, the page shows the fillers caught. */
@@ -738,7 +743,7 @@ html:not([data-spine="moving"]) #day-night-wrap [data-note],
 #day-night-wrap [data-sky] {
 	transition: opacity 0.9s;
 }
-html[data-spine="moving"] #day-night-wrap:not([data-night]) [data-sky] {
+html[data-spine="moving"] #day-night-wrap:not([data-night]) [data-sky]:not([data-moon]) {
 	opacity: 0;
 }
 /* At night the line glows a lighter violet. */

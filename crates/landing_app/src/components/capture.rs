@@ -546,60 +546,23 @@ fn sky() -> Prop {
 	)
 }
 
-/// A dashed line along `points`, `dash` long with `gap` between.
-fn dashed(points: &[(f64, f64)], dash: f64, gap: f64) -> Vec<Shape> {
-	let mut shapes = Vec::new();
-	let mut run = Vec::new();
-	let mut drawing = true;
-	let mut left = dash;
-	for pair in points.windows(2) {
-		let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
-		let span = (x1 - x0).hypot(y1 - y0);
-		let mut gone = 0.0;
-		if drawing && run.is_empty() {
-			run.push((x0, y0));
-		}
-		while span - gone > left {
-			gone += left;
-			let point = (x0 + (x1 - x0) * gone / span, y0 + (y1 - y0) * gone / span);
-			if drawing {
-				run.push(point);
-				shapes.push(Shape::linear_path(std::mem::take(&mut run)));
-				left = gap;
-			} else {
-				run.push(point);
-				left = dash;
-			}
-			drawing = !drawing;
-		}
-		left -= span - gone;
-		if drawing {
-			run.push((x1, y1));
-		}
-	}
-	if run.len() > 1 {
-		shapes.push(Shape::linear_path(run));
-	}
-	shapes
-}
-
-/// A dashed violet arrow from the long call's bubble down to the big one:
-/// what was said, taken down for a closer look.
+/// A violet arrow from the long call's bubble down to the big one: what
+/// was said, taken down for a closer look. The stylesheet dashes it.
 fn replay() -> Prop {
 	let ink = theme::ink();
-	let mut way = vec![(174.0, 6.0)];
-	way.extend((1..=24).map(|step| {
-		let t = f64::from(step) / 24.0;
-		let ease = 1.0 - (1.0 - t) * (1.0 - t);
-		(174.0 - 164.0 * ease, 6.0 + 310.0 * t * t.sqrt())
-	}));
-	let mut shapes = dashed(&way, 14.0, 9.0);
-	shapes.push(Shape::linear_path([
-		(-2.0, 300.0),
-		(10.0, 318.0),
-		(24.0, 302.0),
-	]));
-	drawn(200.0, 330.0, 404, vec![(ink.violet, false, shapes)])
+	let way = (0..=6).map(|step| {
+		let t = f64::from(step) / 6.0;
+		(
+			174.0 - 164.0 * (1.0 - (1.0 - t) * (1.0 - t)),
+			6.0 + 310.0 * t * t.sqrt(),
+		)
+	});
+	drawn(
+		200.0,
+		330.0,
+		404,
+		vec![(ink.violet, false, vec![Shape::curve(way).with_arrowhead()])],
+	)
 }
 
 /// The laptop's screen gone dark: the night, a moon and stars on it.
@@ -932,7 +895,9 @@ fn calls() -> Element {
 			(780, 950),
 		),
 		// What was said on the long call, taken down for a closer look.
-		panel.pop(replay(), Some(at(220.0, 96.0, 1.0)), None, (100, 480)),
+		panel
+			.pop(replay(), Some(at(220.0, 96.0, 1.0)), None, (100, 480))
+			.data("replay", ""),
 	];
 	moment(
 		"day-calls",
@@ -1085,10 +1050,15 @@ fn better() -> Element {
 		panel
 			.pop(said(760.0, &tight, 524), card_desk, card_phone, (0, 1000))
 			.data("said", "tight"),
+		// What was said is there as soon as the bubble is in view, waiting
+		// for the line to catch its fillers.
 		panel
-			.pop(said(760.0, &long, 522), card_desk, card_phone, (60, 0))
+			.pencil(said(760.0, &long, 522), card_desk, card_phone, (60, 0))
 			.data("said", "long"),
-		fillers.data("pop", "100,0").data("said", "long"),
+		fillers
+			.data("pop", "100,0")
+			.data("pencil", "")
+			.data("said", "long"),
 		panel
 			.pop(caught, card_desk, card_phone, (900, 1000))
 			.data("said", "caught"),
@@ -1261,7 +1231,7 @@ fn stars(w: f64, h: f64, points: &[(f64, f64)], size: f64, seed: i64) -> Prop {
 fn night() -> Element {
 	let ink = theme::ink();
 	let panel = Panel {
-		desk: (1200.0, 560.0),
+		desk: (1200.0, 510.0),
 		phone: (390.0, 500.0),
 	};
 	let sleep = |points: &[(f64, f64)]| points.iter().map(|&(x, y)| go(x, y)).collect::<Vec<_>>();
@@ -1272,29 +1242,29 @@ fn night() -> Element {
 		go(100.0, 170.0),
 	];
 	desk.extend(sleep(&[
-		(140.0, 270.0),
-		(200.0, 340.0),
-		(250.0, 410.0),
-		(300.0, 424.0),
-		(350.0, 374.0),
-		(400.0, 356.0),
-		(450.0, 400.0),
-		(500.0, 418.0),
-		(540.0, 314.0),
-		(580.0, 410.0),
-		(660.0, 420.0),
-		(720.0, 424.0),
-		(780.0, 376.0),
-		(840.0, 356.0),
-		(900.0, 384.0),
-		(960.0, 346.0),
-		(1020.0, 326.0),
+		(140.0, 220.0),
+		(200.0, 290.0),
+		(250.0, 360.0),
+		(300.0, 374.0),
+		(350.0, 324.0),
+		(400.0, 306.0),
+		(450.0, 350.0),
+		(500.0, 368.0),
+		(540.0, 264.0),
+		(580.0, 360.0),
+		(660.0, 370.0),
+		(720.0, 374.0),
+		(780.0, 326.0),
+		(840.0, 306.0),
+		(900.0, 334.0),
+		(960.0, 296.0),
+		(1020.0, 276.0),
 	]));
 	desk.extend([
-		marked(1080.0, 310.0, Mark::Wake),
-		go(1150.0, 270.0),
-		strand(1176.0, 450.0, 3),
-		go(1176.0, 560.0),
+		marked(1080.0, 260.0, Mark::Wake),
+		go(1150.0, 220.0),
+		strand(1176.0, 400.0, 3),
+		go(1176.0, 510.0),
 	]);
 	let mut phone = vec![
 		go(14.0, 0.0),
@@ -1331,9 +1301,9 @@ fn night() -> Element {
 		(860.0, 100.0),
 		(900.0, 250.0),
 		(1120.0, 180.0),
-		(60.0, 470.0),
-		(400.0, 500.0),
-		(760.0, 520.0),
+		(60.0, 420.0),
+		(400.0, 450.0),
+		(760.0, 470.0),
 	];
 	let phone_stars = [
 		(60.0, 24.0),
@@ -1399,7 +1369,7 @@ fn night() -> Element {
 	let scenery = vec![
 		panel
 			.prop(
-				stars(1200.0, 560.0, &desk_stars, 12.0, 614),
+				stars(1200.0, 510.0, &desk_stars, 12.0, 614),
 				Some(at(0.0, 0.0, 1.0)),
 				None,
 			)
@@ -1412,10 +1382,17 @@ fn night() -> Element {
 			)
 			.data("sky", ""),
 		panel
-			.prop(moon, Some(at(980.0, 24.0, 1.0)), Some(at(290.0, 4.0, 0.62)))
-			.data("sky", ""),
+			.pencil(
+				moon,
+				Some(at(980.0, 24.0, 1.0)),
+				Some(at(290.0, 4.0, 0.62)),
+				(500, 1000),
+			)
+			// Up in the evening sky before night falls.
+			.data("sky", "")
+			.data("moon", ""),
 		panel.pencil(
-			horizon(1200.0, 560.0, 500.0, 616),
+			horizon(1200.0, 510.0, 450.0, 616),
 			Some(at(0.0, 0.0, 1.0)),
 			None,
 			(500, 880),
@@ -1423,13 +1400,13 @@ fn night() -> Element {
 		panel
 			.pop(
 				dawn,
-				Some(at(960.0, 390.0, 1.0)),
+				Some(at(960.0, 340.0, 1.0)),
 				Some(at(250.0, 330.0, 0.5)),
 				(500, 0),
 			)
 			.data("dawn", ""),
-		panel.note("23:40", Some((150.0, 490.0)), Some((56.0, 378.0))),
-		panel.note("7:05", Some((1050.0, 490.0)), Some((300.0, 378.0))),
+		panel.note("23:40", Some((150.0, 440.0)), Some((56.0, 378.0))),
+		panel.note("7:05", Some((1050.0, 440.0)), Some((300.0, 378.0))),
 	];
 	View()
 		.id("day-night-wrap")
