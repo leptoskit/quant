@@ -50,6 +50,10 @@ const NARROW: f64 = 900.0;
 /// Where the dot rides, as a share of the window's height from the top.
 const RIDE: f64 = 0.62;
 
+/// Scenery inks in once its top is this share of the window's height up
+/// from the bottom, so nothing waits faint in view for the dot.
+const ENTER: f64 = 0.08;
+
 /// Scroll spent per pixel of line where it runs sideways or up: the dot
 /// never moves faster than `1 / PACE` times the scroll.
 const PACE: f64 = 0.32;
@@ -68,6 +72,11 @@ const STRETCH: f64 = 1100.0;
 
 /// How far each strand runs beside the line, by stream.
 const BESIDE: [f64; 4] = [9.0, -9.0, 18.0, -18.0];
+
+/// The same in a phone's narrow margin: a tight bundle on one side, in
+/// order, so on the rail the strands are places, calls, screen, sleep out
+/// from the line and step off to their switches without crossing.
+const BESIDE_NARROW: [f64; 4] = [-3.5, -7.0, -10.5, -14.0];
 
 /// How much line before `Ready` the strands take to reach the agent.
 const LEAD: f64 = 520.0;
@@ -1077,8 +1086,11 @@ impl Journey {
 				&flow,
 				first,
 				last,
-				// a tighter bundle in a phone's narrow margin
-				BESIDE[usize::from(stream)] * if self.narrow() { 0.55 } else { 1.0 },
+				if self.narrow() {
+					BESIDE_NARROW[usize::from(stream)]
+				} else {
+					BESIDE[usize::from(stream)]
+				},
 				(merge, emerge),
 				&tails[usize::from(stream)],
 				(ready, arrive),
@@ -1129,7 +1141,9 @@ impl Journey {
 		let dot = self.dot();
 
 		// what appears as the dot passes
-		let pops = self.pops(&line);
+		let height = self.height();
+		let keys = keys(&line, height);
+		let pops = self.pops(&line, &keys);
 
 		let book = merge.and_then(|merge| {
 			let part = |id: &str| {
@@ -1285,8 +1299,6 @@ impl Journey {
 			(centre, (size.x * 62.0 / 512.0 / DOT).max(1.0))
 		});
 
-		let height = self.height();
-		let keys = keys(&line, height);
 		let home = self.home.get_bounding_client_rect();
 		let scrolled = self.window.scroll_y().unwrap_or(0.0);
 		self.drawing = Drawing {
@@ -1414,8 +1426,10 @@ impl Journey {
 	}
 
 	/// Everything marked to appear as the dot passes, and where along the
-	/// line it does.
-	fn pops(&self, line: &Line) -> Vec<Pop> {
+	/// line it does. Scenery (`data-pencil`) never waits for the dot in
+	/// view: it inks in as it comes up into the window, whichever is first.
+	fn pops(&self, line: &Line, keys: &[f64]) -> Vec<Pop> {
+		let height = self.height();
 		let mut pops = Vec::new();
 		let Ok(found) = self.home.query_selector_all("[data-pop]") else {
 			return pops;
@@ -1462,9 +1476,22 @@ impl Journey {
 					nearest = index;
 				}
 			}
+			let mut at = line.along.get(nearest).copied().unwrap_or(0.0);
+			if element.has_attribute("data-pencil") {
+				// The scroll key at which its top is `ENTER` of the window up
+				// from the bottom (see `aim`), as a distance along the line.
+				let riding = origin.y - height * (1.0 - ENTER - RIDE);
+				let index = keys.partition_point(|&key| key < riding);
+				if let Some(&entered) = line
+					.along
+					.get(index.min(line.along.len().saturating_sub(1)))
+				{
+					at = at.min(entered);
+				}
+			}
 			pops.push(Pop {
 				element,
-				at: line.along.get(nearest).copied().unwrap_or(0.0),
+				at,
 				on: None,
 			});
 		}
