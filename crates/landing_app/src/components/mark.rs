@@ -21,6 +21,9 @@ pub fn Mark(
 	let palette = theme::ink();
 	View()
 		.aria_hidden(true)
+		// Named so the stylesheet can find the mark without matching every
+		// `div` (see the boil in `app.css`).
+		.data("mark", "")
 		.class(format!("relative w-[{size}px] h-[{size}px]"))
 		.child(
 			Vector(geometry::mark_box())
