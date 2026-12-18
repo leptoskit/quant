@@ -9,8 +9,9 @@
 //! races nor stalls. The day's strands follow in a bundle, wind into the
 //! notebook, come out of it again for their switches, and braid into the
 //! suggestion. Past the suggestion it draws tomorrow, whose stretches go
-//! the way the switches pick: when one flips, a spark leaves the agent for
-//! the stretch it changes, and the line there draws itself again.
+//! the way the switches pick: when one flips, a spark leaves the agent's
+//! suggestion and runs along the line to the stretch it changes, and the
+//! line there draws itself again.
 //!
 //! The line is drawn into one small drawing per stretch of the page rather
 //! than one page-tall one, so a frame repaints only the stretch at the tip.

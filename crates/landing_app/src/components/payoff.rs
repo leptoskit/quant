@@ -848,7 +848,12 @@ fn night_sky(w: f64, h: f64, seed: i64) -> Prop {
 	for t in edge(10) {
 		outline.push((w - 4.0 - (w - 10.0) * t, h - 2.0 - next() * 0.45));
 	}
-	art(w, h, seed, vec![(NIGHT, true, vec![Shape::polygon(outline)])])
+	art(
+		w,
+		h,
+		seed,
+		vec![(NIGHT, true, vec![Shape::polygon(outline)])],
+	)
 }
 
 /// Stars: small crosses at `points` on a sheet `w` by `h`.
@@ -883,7 +888,12 @@ fn glints(w: f64, h: f64, points: &[(f64, f64)], seed: i64) -> Prop {
 			])
 		})
 		.collect();
-	art(w, h, seed, vec![(theme::ink().skribble.marker(), true, shapes)])
+	art(
+		w,
+		h,
+		seed,
+		vec![(theme::ink().skribble.marker(), true, shapes)],
+	)
 }
 
 /// Sleep, drawn as three Zs, each smaller and higher.
@@ -966,9 +976,9 @@ pub fn spark(index: usize) -> Element {
 
 /// A box on the panel on each layout, `(x, y, w, h)` in its units, as
 /// percentage classes.
-fn area(desk: (f64, f64, f64, f64), phone: (f64, f64, f64, f64)) -> String {
+fn area(desk: Area, phone: Area) -> String {
 	let pct = |value: f64| (value * 10000.0).round() / 100.0;
-	let place = |prefix: &str, (pw, ph): (f64, f64), (x, y, w, h): (f64, f64, f64, f64)| {
+	let place = |prefix: &str, (pw, ph): (f64, f64), (x, y, w, h): Area| {
 		format!(
 			"{prefix}left-[{}%] {prefix}top-[{}%] {prefix}w-[{}%] {prefix}h-[{}%]",
 			pct(x / pw),
@@ -984,8 +994,11 @@ fn area(desk: (f64, f64, f64, f64), phone: (f64, f64, f64, f64)) -> String {
 	)
 }
 
+/// A box on the panel, `(x, y, w, h)` in its units.
+type Area = (f64, f64, f64, f64);
+
 /// Where the highlighter marks a changed stretch, on each layout.
-const MARKED: [((f64, f64, f64, f64), (f64, f64, f64, f64)); 3] = [
+const MARKED: [(Area, Area); 3] = [
 	((296.0, 230.0, 226.0, 32.0), (146.0, 170.0, 222.0, 26.0)),
 	((518.0, 230.0, 124.0, 32.0), (238.0, 288.0, 92.0, 26.0)),
 	((800.0, 230.0, 156.0, 32.0), (50.0, 424.0, 142.0, 26.0)),
@@ -1129,9 +1142,9 @@ fn Tomorrow() -> Element {
 				.aria_label(
 					"Illustrated example: tomorrow, drawn like the day before, from home in the \
 					 morning past the office, a call and the laptop into the night. What you \
-					 share changes it, and each change is marked: places add a walk round a \
-					 park, calls move the late call earlier, screen shuts the laptop at eleven, \
-					 and sleep makes the night longer and calmer.",
+					 share changes it, and each change is marked: places add a walk round a park, \
+					 calls move the late call earlier, screen shuts the laptop at eleven, and \
+					 sleep makes the night longer and calmer.",
 				)
 				.data("spine", route(PANEL.desk, &desk))
 				.data("spine-narrow", route(PANEL.phone, &phone))
@@ -1258,7 +1271,12 @@ fn changed(index: usize) -> (Vec<Element>, Vec<Element>) {
 							stars(
 								390.0,
 								600.0,
-								&[(214.0, 404.0), (250.0, 504.0), (350.0, 500.0), (232.0, 360.0)],
+								&[
+									(214.0, 404.0),
+									(250.0, 504.0),
+									(350.0, 500.0),
+									(232.0, 360.0),
+								],
 								802,
 							),
 							None,
