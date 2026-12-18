@@ -78,7 +78,10 @@ const MOOD: f64 = 1100.0;
 
 /// The spark from the agent takes this long to reach tomorrow, in ms,
 /// once the drawing has reached the agent.
-const HAND: f64 = 450.0;
+const HAND: f64 = 600.0;
+
+/// Where it lands, the spark bursts over this long, in ms.
+const BURST: f64 = 260.0;
 
 /// A changed stretch of tomorrow draws itself again over this long, in ms.
 const REDRAW: f64 = 550.0;
@@ -471,7 +474,8 @@ struct Drawing {
 	/// ends, the sparks the agent sends there, and where they leave it.
 	fixes: [Option<(f64, f64)>; 4],
 	sparks: [Option<HtmlElement>; 4],
-	sender: Pt,
+	/// Where along the line the agent's suggestion sends its sparks from.
+	sent: f64,
 	night: Option<Night>,
 	/// The sun's centre and the dot's scale once it is the sun.
 	sun: Option<(Pt, f64)>,
@@ -1122,7 +1126,7 @@ impl Journey {
 			board,
 			fixes,
 			sparks,
-			sender: self.centre("agent").unwrap_or_default(),
+			sent: arrive.unwrap_or(0.0),
 			night,
 			sun,
 			dot,
@@ -1485,10 +1489,11 @@ impl Journey {
 		flip.live.then_some((self.now - start, flip.on))
 	}
 
-	/// How far the agent's spark is on its way into tomorrow, if it is.
+	/// How long since the agent sent the stream's spark into tomorrow, in
+	/// ms, while it flies or bursts.
 	fn hand(&self, stream: usize) -> Option<f64> {
 		let (since, on) = self.since(stream)?;
-		(on && (TRAVEL..TRAVEL + HAND).contains(&since)).then_some((since - TRAVEL) / HAND)
+		(on && (TRAVEL..TRAVEL + HAND + BURST).contains(&since)).then_some(since - TRAVEL)
 	}
 
 	/// How much of the stream's stretch of tomorrow is drawn again after a
@@ -1662,31 +1667,33 @@ impl Journey {
 			}
 		}
 
-		// The agent's sparks, on their way into tomorrow: up out of the
-		// agent and down in an arc onto the stretch that changes.
-		let sender = drawing.sender;
+		// The agent's sparks, on their way into tomorrow: from where the
+		// suggestion meets the line, along the line through tomorrow to the
+		// middle of the stretch that changes, where each bursts as it lands.
 		for stream in 0..4 {
 			let (Some(spark), Some((from, to))) = (&drawing.sparks[stream], drawing.fixes[stream])
 			else {
 				continue;
 			};
 			match hands[stream] {
-				Some(progress) => {
-					let eased = ease(progress);
-					let landing = drawing.line.at(f64::midpoint(from, to));
-					let lift = (landing.minus(sender).length() * 0.35).min(260.0);
-					let spot = sender
-						.lerp(landing, eased)
-						.minus(board)
-						.minus(Pt::new(0.0, lift * 4.0 * eased * (1.0 - eased)));
-					let mut motion = translate(spot.x - 20.0, spot.y - 20.0);
+				Some(since) => {
+					let progress = within(since / HAND, 0.0, 1.0);
+					let burst = within((since - HAND) / BURST, 0.0, 1.0);
+					let sent = drawing.sent;
+					let spot = drawing
+						.line
+						.at(sent + (f64::midpoint(from, to) - sent) * ease(progress))
+						.minus(board);
+					let mut motion = translate(spot.x - 32.0, spot.y - 32.0);
 					motion.push_str(" rotate(");
-					number(&mut motion, progress * 300.0);
-					motion.push_str("deg)");
+					number(&mut motion, progress * 240.0);
+					motion.push_str("deg) scale(");
+					number_fine(&mut motion, 1.0 + 1.1 * burst);
+					motion.push(')');
 					let style = spark.style();
 					let _ = style.set_property("transform", &motion);
 					let mut seen = String::new();
-					number_fine(&mut seen, within(progress / 0.12, 0.0, 1.0));
+					number_fine(&mut seen, within(progress / 0.1, 0.0, 1.0) * (1.0 - burst));
 					let _ = style.set_property("opacity", &seen);
 					self.sparks_shown[stream] = true;
 				}

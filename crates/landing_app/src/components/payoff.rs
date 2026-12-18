@@ -9,10 +9,12 @@
 //! nothing shared, the agent has nothing to go on and says so.
 //!
 //! Tomorrow is a strip of one day: morning at home, the office, a call, the
-//! laptop, and night. Each stream changes one stretch of it, the way the
-//! advice says: places add a walk at lunch, calls bring the late call
-//! earlier, screen puts the laptop down at eleven, and sleep makes the
-//! night longer and calmer. Each stretch is drawn both ways, and the line's
+//! laptop, and a torn-out piece of night sky. It is finished from the
+//! start: what goes as today went is drawn in plain ink, and each stream
+//! changes one stretch of it, in colour under a stroke of the highlighter,
+//! the way the advice says: places add a walk round a park, calls bring the
+//! late call earlier, screen shuts the laptop at eleven, and sleep turns a
+//! restless night calm. Each stretch is drawn both ways, and the line's
 //! waypoints for each way hold only while its stream is, or is not, shared
 //! (see [`When`]), so the stylesheet picks the drawing and the hydrator the
 //! line. With nothing shared, tomorrow goes the way today went.
@@ -136,12 +138,25 @@ pub fn Payoff() -> Element {
 /// Tomorrow's strip: as wide as the first day's landscape on wide screens,
 /// three rows down a phone.
 const PANEL: Panel = Panel {
-	desk: (1200.0, 260.0),
+	desk: (1200.0, 300.0),
 	phone: (390.0, 600.0),
 };
 
 /// The violet the line takes at night, light enough for the dark sky.
 const NIGHT_VIOLET: Tone = Tone::fixed(Rgba::new(0xa7, 0x9e, 0xff, 0xff));
+
+/// Tomorrow's night sky: the first night's blue on paper, and a lighter
+/// indigo on charcoal, so it still reads as a piece of sky there.
+const NIGHT: Tone = Tone {
+	light: Rgba::new(0x15, 0x14, 0x3a, 0xff),
+	dark: Rgba::new(0x2b, 0x28, 0x6e, 0xff),
+};
+
+/// The cloud over a restless night.
+const CLOUD: Tone = Tone {
+	light: Rgba::new(0x44, 0x41, 0x7a, 0xff),
+	dark: Rgba::new(0x55, 0x51, 0x96, 0xff),
+};
 
 /// One stretch of tomorrow's route on one layout: the way it goes as today,
 /// and, for a stretch a stream changes, the way it goes once it is shared.
@@ -242,48 +257,83 @@ fn writing(from: f64, to: f64, y: f64) -> Vec<Step> {
 	steps
 }
 
-/// The route on wide screens: one row, morning to night, left to right.
+/// A restless night's sleep along `base`: a jagged wave, `spikes` where it
+/// wakes. Points are (x, dy) from the base.
+fn restless(base: f64, points: &[(f64, f64)]) -> Vec<Step> {
+	points.iter().map(|&(x, dy)| turn(x, base + dy)).collect()
+}
+
+/// The route on wide screens: one row, morning to night, left to right,
+/// along the ground at 246.
 fn desk() -> Vec<(Option<u8>, Stretch)> {
-	let mut call_late = vec![go(440.0, 190.0), go(520.0, 191.0), go(566.0, 190.0)];
-	call_late.extend(voice(576.0, 736.0, 190.0, 30.0));
-	call_late.extend([go(748.0, 190.0), go(760.0, 190.0)]);
-	let mut call_early = vec![go(440.0, 190.0), go(452.0, 190.0)];
-	call_early.extend(voice(460.0, 540.0, 190.0, 20.0));
-	call_early.extend([go(600.0, 191.0), go(680.0, 190.0), go(760.0, 190.0)]);
-	let mut screen_late = vec![go(760.0, 190.0), go(776.0, 162.0), go(794.0, 132.0)];
-	screen_late.extend(writing(802.0, 896.0, 124.0));
-	screen_late.push(go(904.0, 136.0));
-	screen_late.extend(writing(896.0, 808.0, 148.0));
+	let mut call_late = vec![go(520.0, 246.0), go(576.0, 247.0), go(624.0, 246.0)];
+	call_late.extend(voice(636.0, 776.0, 246.0, 42.0));
+	call_late.extend([go(788.0, 246.0), go(800.0, 246.0)]);
+	let mut call_early = vec![go(520.0, 246.0), go(530.0, 246.0)];
+	call_early.extend(voice(538.0, 626.0, 246.0, 28.0));
+	call_early.extend([go(680.0, 247.0), go(740.0, 246.0), go(800.0, 246.0)]);
+	let mut screen_late = vec![go(800.0, 246.0), go(812.0, 224.0), go(822.0, 194.0)];
+	screen_late.extend(writing(828.0, 926.0, 186.0));
+	screen_late.push(go(932.0, 198.0));
+	screen_late.extend(writing(924.0, 832.0, 210.0));
 	screen_late.extend([
-		go(800.0, 174.0),
-		go(850.0, 192.0),
-		marked(930.0, 190.0, Mark::Night),
+		go(836.0, 228.0),
+		go(874.0, 247.0),
+		go(930.0, 248.0),
+		marked(968.0, 246.0, Mark::Night),
+	]);
+	let mut sleep_restless = vec![
+		marked(968.0, 246.0, Mark::Night),
+		go(990.0, 244.0),
+		go(1004.0, 248.0),
+	];
+	sleep_restless.extend(restless(
+		246.0,
+		&[
+			(1016.0, 16.0),
+			(1028.0, 26.0),
+			(1040.0, 8.0),
+			(1050.0, -58.0),
+			(1060.0, 16.0),
+			(1074.0, 30.0),
+			(1088.0, 10.0),
+			(1098.0, -34.0),
+			(1108.0, 20.0),
+			(1122.0, 28.0),
+		],
+	));
+	sleep_restless.extend([
+		go(1138.0, 254.0),
+		go(1154.0, 246.0),
+		marked(1172.0, 232.0, Mark::Wake),
 	]);
 	vec![
 		(
 			None,
 			same(vec![
 				go(24.0, 0.0),
-				go(24.0, 110.0),
-				go(40.0, 158.0),
-				go(84.0, 186.0),
-				go(150.0, 190.0),
+				go(24.0, 120.0),
+				go(34.0, 196.0),
+				go(78.0, 238.0),
+				go(150.0, 246.0),
 			]),
 		),
 		(
 			Some(0),
 			changes(
-				vec![go(150.0, 190.0), go(300.0, 192.0), go(440.0, 190.0)],
+				vec![go(150.0, 246.0), go(336.0, 248.0), go(520.0, 246.0)],
 				vec![
-					go(150.0, 190.0),
-					go(250.0, 192.0),
-					go(300.0, 182.0),
-					go(330.0, 138.0),
-					go(356.0, 90.0),
-					go(394.0, 74.0),
-					go(430.0, 90.0),
-					go(448.0, 136.0),
-					go(440.0, 190.0),
+					go(150.0, 246.0),
+					go(296.0, 248.0),
+					go(338.0, 234.0),
+					go(356.0, 190.0),
+					go(376.0, 136.0),
+					go(410.0, 102.0),
+					go(456.0, 98.0),
+					go(494.0, 126.0),
+					go(512.0, 180.0),
+					go(510.0, 226.0),
+					go(520.0, 246.0),
 				],
 			),
 		),
@@ -293,49 +343,34 @@ fn desk() -> Vec<(Option<u8>, Stretch)> {
 			changes(
 				screen_late,
 				vec![
-					go(760.0, 190.0),
-					go(845.0, 192.0),
-					marked(930.0, 190.0, Mark::Night),
+					go(800.0, 246.0),
+					go(886.0, 248.0),
+					marked(968.0, 246.0, Mark::Night),
 				],
 			),
 		),
 		(
 			Some(3),
 			changes(
+				sleep_restless,
 				vec![
-					marked(930.0, 190.0, Mark::Night),
-					go(990.0, 188.0),
-					go(1010.0, 192.0),
-					turn(1024.0, 206.0),
-					turn(1038.0, 218.0),
-					turn(1050.0, 200.0),
-					turn(1060.0, 146.0),
-					turn(1068.0, 204.0),
-					turn(1082.0, 220.0),
-					turn(1098.0, 206.0),
-					turn(1112.0, 218.0),
-					go(1130.0, 200.0),
-					go(1150.0, 190.0),
-					marked(1170.0, 182.0, Mark::Wake),
-				],
-				vec![
-					marked(930.0, 190.0, Mark::Night),
-					go(950.0, 206.0),
-					go(985.0, 228.0),
-					go(1030.0, 238.0),
-					go(1075.0, 232.0),
-					go(1115.0, 238.0),
-					go(1146.0, 220.0),
-					marked(1170.0, 182.0, Mark::Wake),
+					marked(968.0, 246.0, Mark::Night),
+					go(986.0, 262.0),
+					go(1016.0, 278.0),
+					go(1056.0, 284.0),
+					go(1098.0, 280.0),
+					go(1134.0, 284.0),
+					go(1160.0, 266.0),
+					marked(1172.0, 232.0, Mark::Wake),
 				],
 			),
 		),
 		(
 			None,
 			same(vec![
-				marked(1170.0, 182.0, Mark::Wake),
-				go(1184.0, 218.0),
-				go(1186.0, 260.0),
+				marked(1172.0, 232.0, Mark::Wake),
+				go(1186.0, 262.0),
+				go(1190.0, 300.0),
 			]),
 		),
 	]
@@ -344,62 +379,87 @@ fn desk() -> Vec<(Option<u8>, Stretch)> {
 /// The route on phones: along the top row, back along the middle, and out
 /// along the bottom into the night, then home along the foot.
 fn phone() -> Vec<(Option<u8>, Stretch)> {
-	let mut call_late = vec![go(330.0, 286.0), go(250.0, 287.0), go(176.0, 286.0)];
-	call_late.extend(voice(166.0, 56.0, 286.0, 22.0));
-	call_late.push(go(44.0, 286.0));
-	let mut call_early = vec![go(330.0, 286.0)];
-	call_early.extend(voice(318.0, 248.0, 286.0, 16.0));
-	call_early.extend([go(190.0, 287.0), go(110.0, 286.0), go(44.0, 286.0)]);
-	let mut screen_late = vec![go(56.0, 420.0), go(66.0, 396.0)];
-	screen_late.extend(writing(76.0, 176.0, 380.0));
-	screen_late.extend([go(186.0, 400.0), marked(196.0, 420.0, Mark::Night)]);
+	let mut call_late = vec![go(330.0, 300.0), go(260.0, 301.0), go(190.0, 300.0)];
+	call_late.extend(voice(178.0, 56.0, 300.0, 26.0));
+	call_late.push(go(44.0, 300.0));
+	let mut call_early = vec![go(330.0, 300.0)];
+	call_early.extend(voice(318.0, 246.0, 300.0, 18.0));
+	call_early.extend([go(190.0, 301.0), go(110.0, 300.0), go(44.0, 300.0)]);
+	let mut screen_late = vec![go(56.0, 436.0), go(66.0, 412.0)];
+	screen_late.extend(writing(76.0, 168.0, 390.0));
+	screen_late.extend([go(178.0, 410.0), marked(198.0, 436.0, Mark::Night)]);
+	let mut sleep_restless = vec![
+		marked(198.0, 436.0, Mark::Night),
+		go(222.0, 434.0),
+		go(236.0, 440.0),
+	];
+	sleep_restless.extend(restless(
+		436.0,
+		&[
+			(246.0, 14.0),
+			(256.0, 24.0),
+			(266.0, 8.0),
+			(274.0, -40.0),
+			(282.0, 16.0),
+			(294.0, 26.0),
+			(304.0, 8.0),
+			(312.0, -24.0),
+			(320.0, 18.0),
+			(332.0, 24.0),
+		],
+	));
+	sleep_restless.extend([
+		go(346.0, 444.0),
+		go(358.0, 436.0),
+		marked(372.0, 426.0, Mark::Wake),
+	]);
 	vec![
 		(
 			None,
 			same(vec![
 				go(14.0, 0.0),
-				go(14.0, 104.0),
-				go(26.0, 146.0),
-				go(60.0, 168.0),
-				go(108.0, 172.0),
+				go(14.0, 110.0),
+				go(24.0, 152.0),
+				go(56.0, 176.0),
+				go(104.0, 182.0),
 			]),
 		),
 		(
 			Some(0),
 			changes(
-				vec![go(108.0, 172.0), go(240.0, 174.0), go(366.0, 172.0)],
+				vec![go(104.0, 182.0), go(236.0, 184.0), go(366.0, 182.0)],
 				vec![
-					go(108.0, 172.0),
-					go(176.0, 174.0),
-					go(214.0, 162.0),
-					go(236.0, 120.0),
-					go(264.0, 84.0),
-					go(302.0, 72.0),
-					go(340.0, 86.0),
-					go(362.0, 126.0),
-					go(366.0, 172.0),
+					go(104.0, 182.0),
+					go(176.0, 184.0),
+					go(212.0, 168.0),
+					go(230.0, 126.0),
+					go(258.0, 88.0),
+					go(300.0, 76.0),
+					go(340.0, 90.0),
+					go(362.0, 132.0),
+					go(366.0, 182.0),
 				],
 			),
 		),
 		(
 			None,
 			same(vec![
-				go(366.0, 172.0),
-				go(380.0, 204.0),
-				go(378.0, 252.0),
-				go(352.0, 282.0),
-				go(330.0, 286.0),
+				go(366.0, 182.0),
+				go(380.0, 214.0),
+				go(378.0, 262.0),
+				go(354.0, 294.0),
+				go(330.0, 300.0),
 			]),
 		),
 		(Some(1), changes(call_late, call_early)),
 		(
 			None,
 			same(vec![
-				go(44.0, 286.0),
-				go(18.0, 312.0),
-				go(16.0, 362.0),
-				go(30.0, 400.0),
-				go(56.0, 420.0),
+				go(44.0, 300.0),
+				go(18.0, 326.0),
+				go(16.0, 376.0),
+				go(30.0, 414.0),
+				go(56.0, 436.0),
 			]),
 		),
 		(
@@ -407,52 +467,44 @@ fn phone() -> Vec<(Option<u8>, Stretch)> {
 			changes(
 				screen_late,
 				vec![
-					go(56.0, 420.0),
-					go(126.0, 424.0),
-					marked(196.0, 420.0, Mark::Night),
+					go(56.0, 436.0),
+					go(126.0, 438.0),
+					marked(198.0, 436.0, Mark::Night),
 				],
 			),
 		),
 		(
 			Some(3),
 			changes(
+				sleep_restless,
 				vec![
-					marked(196.0, 420.0, Mark::Night),
-					go(232.0, 418.0),
-					go(244.0, 424.0),
-					turn(254.0, 436.0),
-					turn(264.0, 448.0),
-					turn(274.0, 432.0),
-					turn(282.0, 390.0),
-					turn(290.0, 438.0),
-					turn(302.0, 450.0),
-					turn(314.0, 438.0),
-					go(330.0, 428.0),
-					go(350.0, 418.0),
-					marked(372.0, 410.0, Mark::Wake),
-				],
-				vec![
-					marked(196.0, 420.0, Mark::Night),
-					go(212.0, 436.0),
-					go(238.0, 456.0),
-					go(270.0, 466.0),
-					go(304.0, 460.0),
-					go(336.0, 466.0),
-					go(358.0, 446.0),
-					marked(372.0, 410.0, Mark::Wake),
+					marked(198.0, 436.0, Mark::Night),
+					go(214.0, 452.0),
+					go(240.0, 470.0),
+					go(276.0, 478.0),
+					go(312.0, 472.0),
+					go(344.0, 478.0),
+					go(364.0, 458.0),
+					marked(372.0, 426.0, Mark::Wake),
 				],
 			),
 		),
 		(
 			None,
 			same(vec![
-				marked(372.0, 410.0, Mark::Wake),
-				go(384.0, 452.0),
-				go(378.0, 520.0),
-				go(348.0, 552.0),
-				go(300.0, 560.0),
-				go(60.0, 564.0),
-				go(22.0, 578.0),
+				marked(372.0, 426.0, Mark::Wake),
+				go(384.0, 466.0),
+				go(380.0, 522.0),
+			]),
+		),
+		(
+			None,
+			same(vec![
+				go(380.0, 522.0),
+				go(358.0, 548.0),
+				go(300.0, 556.0),
+				go(60.0, 560.0),
+				go(22.0, 574.0),
 				go(14.0, 600.0),
 			]),
 		),
@@ -484,9 +536,13 @@ fn paper() -> Tone {
 	theme::ink().skribble.paper()
 }
 
-/// Home, as the day before had it: a roof, a chimney, a door, two windows.
+/// The plain ink tomorrow is drawn in where it goes as today went.
+fn plain() -> Tone {
+	theme::ink().skribble.ink()
+}
+
+/// Home: a roof, a chimney, a door, two windows, in plain ink.
 fn house() -> Prop {
-	let ink = theme::ink();
 	art(
 		200.0,
 		200.0,
@@ -495,15 +551,13 @@ fn house() -> Prop {
 			(
 				paper(),
 				true,
-				vec![Shape::rectangle(30.0, 92.0, 140.0, 108.0)],
+				vec![
+					Shape::rectangle(30.0, 92.0, 140.0, 108.0),
+					Shape::polygon([(14.0, 98.0), (100.0, 24.0), (186.0, 98.0)]),
+				],
 			),
 			(
-				ink.wash,
-				true,
-				vec![Shape::polygon([(14.0, 98.0), (100.0, 24.0), (186.0, 98.0)])],
-			),
-			(
-				ink.skribble.ink(),
+				plain(),
 				false,
 				vec![
 					Shape::rectangle(30.0, 92.0, 140.0, 108.0),
@@ -558,23 +612,16 @@ fn sun(seed: i64) -> Prop {
 	)
 }
 
-/// The office: tall, with rows of windows.
+/// The office: tall, with rows of windows, in plain ink.
 fn office() -> Prop {
-	let ink = theme::ink();
 	let mut outline = vec![
 		Shape::rectangle(14.0, 32.0, 132.0, 268.0),
 		Shape::rectangle(52.0, 10.0, 56.0, 22.0),
 		Shape::rectangle(64.0, 256.0, 32.0, 44.0),
 	];
-	let mut lit = Vec::new();
-	for (row, y) in [56.0, 104.0, 152.0, 200.0].into_iter().enumerate() {
-		for (column, x) in [32.0, 68.0, 104.0].into_iter().enumerate() {
-			let pane = Shape::rectangle(x, y, 22.0, 28.0);
-			if (row + column) % 3 == 0 {
-				lit.push(pane);
-			} else {
-				outline.push(pane);
-			}
+	for y in [56.0, 104.0, 152.0, 200.0] {
+		for x in [32.0, 68.0, 104.0] {
+			outline.push(Shape::rectangle(x, y, 22.0, 28.0));
 		}
 	}
 	art(
@@ -587,14 +634,12 @@ fn office() -> Prop {
 				true,
 				vec![Shape::rectangle(14.0, 32.0, 132.0, 268.0)],
 			),
-			(ink.violet, true, lit.clone()),
-			(ink.skribble.ink(), false, outline),
-			(ink.skribble.ink(), false, lit),
+			(plain(), false, outline),
 		],
 	)
 }
 
-/// The park the walk goes round: two trees and a bench.
+/// The park the walk goes round: two trees in leaf and a bench.
 fn park() -> Prop {
 	let ink = theme::ink();
 	art(
@@ -611,7 +656,7 @@ fn park() -> Prop {
 				],
 			),
 			(
-				ink.skribble.ink(),
+				ink.violet,
 				false,
 				vec![
 					Shape::line((70.0, 198.0), (70.0, 140.0)),
@@ -640,8 +685,9 @@ fn footsteps() -> Prop {
 	art(120.0, 44.0, 730, vec![(ink.coral, true, steps)])
 }
 
-/// A speech bubble with scribbled words, its tail at `tail`.
-fn bubble(tail: [(f64, f64); 3], tone: Tone, seed: i64) -> Prop {
+/// A speech bubble with scribbled words, its tail at `tail`, in `tone`,
+/// filled with `fill`.
+fn bubble(tail: [(f64, f64); 3], tone: Tone, fill: Tone, seed: i64) -> Prop {
 	let (w, h) = (240.0, 150.0);
 	let mut words = scrawl(28.0, 24.0, w - 56.0, h - 70.0, 2);
 	words.truncate(2);
@@ -651,7 +697,7 @@ fn bubble(tail: [(f64, f64); 3], tone: Tone, seed: i64) -> Prop {
 		seed,
 		vec![
 			(
-				paper(),
+				fill,
 				true,
 				vec![Shape::rounded_rectangle(8.0, 8.0, w - 16.0, h - 48.0, 22.0)],
 			),
@@ -668,9 +714,8 @@ fn bubble(tail: [(f64, f64); 3], tone: Tone, seed: i64) -> Prop {
 	)
 }
 
-/// The laptop, open and lit late.
+/// The laptop, open late, in plain ink.
 fn laptop_open() -> Prop {
-	let ink = theme::ink();
 	art(
 		480.0,
 		280.0,
@@ -682,19 +727,11 @@ fn laptop_open() -> Prop {
 				vec![Shape::rounded_rectangle(40.0, 6.0, 400.0, 236.0, 10.0)],
 			),
 			(
-				ink.skribble.ink(),
+				plain(),
 				false,
 				vec![
 					Shape::rounded_rectangle(40.0, 6.0, 400.0, 236.0, 10.0),
 					Shape::polygon([(14.0, 244.0), (466.0, 244.0), (478.0, 272.0), (2.0, 272.0)]),
-				],
-			),
-			(
-				ink.coral,
-				true,
-				vec![
-					Shape::circle(70.0, 26.0, 12.0),
-					Shape::circle(92.0, 26.0, 12.0),
 				],
 			),
 		],
@@ -710,12 +747,12 @@ fn laptop_shut() -> Prop {
 		750,
 		vec![
 			(
-				paper(),
+				ink.wash,
 				true,
 				vec![Shape::rounded_rectangle(30.0, 24.0, 420.0, 22.0, 8.0)],
 			),
 			(
-				ink.skribble.ink(),
+				ink.violet,
 				false,
 				vec![
 					Shape::rounded_rectangle(30.0, 24.0, 420.0, 22.0, 8.0),
@@ -726,7 +763,7 @@ fn laptop_shut() -> Prop {
 	)
 }
 
-/// A clock at eleven.
+/// A clock at eleven, its face in the highlighter's yellow.
 fn clock() -> Prop {
 	let ink = theme::ink();
 	art(
@@ -734,9 +771,13 @@ fn clock() -> Prop {
 		80.0,
 		760,
 		vec![
-			(paper(), true, vec![Shape::circle(40.0, 40.0, 68.0)]),
 			(
-				ink.skribble.ink(),
+				ink.skribble.marker(),
+				true,
+				vec![Shape::circle(40.0, 40.0, 68.0)],
+			),
+			(
+				cast::paper_black(),
 				false,
 				vec![
 					Shape::circle(40.0, 40.0, 68.0),
@@ -787,6 +828,29 @@ fn moon() -> Prop {
 	)
 }
 
+/// A torn-out piece of night sky, `w` by `h`: ragged on every side, most
+/// on the side the evening comes in from.
+fn night_sky(w: f64, h: f64, seed: i64) -> Prop {
+	let jag = [0.0, 7.0, 2.0, 9.0, 3.0, 8.0, 1.0, 6.0, 4.0];
+	let mut rim = jag.iter().cycle();
+	let mut next = || rim.next().copied().unwrap_or(0.0);
+	let mut outline = Vec::new();
+	let edge = |count: u32| (0..count).map(move |n| f64::from(n) / f64::from(count));
+	for t in edge(14) {
+		outline.push((3.0 + next(), h - 4.0 - (h - 8.0) * t));
+	}
+	for t in edge(10) {
+		outline.push((6.0 + (w - 10.0) * t, 2.0 + next() * 0.45));
+	}
+	for t in edge(12) {
+		outline.push((w - 2.0 - next() * 0.45, 4.0 + (h - 8.0) * t));
+	}
+	for t in edge(10) {
+		outline.push((w - 4.0 - (w - 10.0) * t, h - 2.0 - next() * 0.45));
+	}
+	art(w, h, seed, vec![(NIGHT, true, vec![Shape::polygon(outline)])])
+}
+
 /// Stars: small crosses at `points` on a sheet `w` by `h`.
 fn stars(w: f64, h: f64, points: &[(f64, f64)], seed: i64) -> Prop {
 	let shapes = points
@@ -799,6 +863,27 @@ fn stars(w: f64, h: f64, points: &[(f64, f64)], seed: i64) -> Prop {
 		})
 		.collect();
 	art(w, h, seed, vec![(cast::white(), false, shapes)])
+}
+
+/// Bright stars: four-pointed glints in the highlighter's yellow at
+/// `points` on a sheet `w` by `h`.
+fn glints(w: f64, h: f64, points: &[(f64, f64)], seed: i64) -> Prop {
+	let shapes = points
+		.iter()
+		.map(|&(x, y)| {
+			Shape::polygon([
+				(x, y - 9.0),
+				(x + 2.5, y - 2.5),
+				(x + 9.0, y),
+				(x + 2.5, y + 2.5),
+				(x, y + 9.0),
+				(x - 2.5, y + 2.5),
+				(x - 9.0, y),
+				(x - 2.5, y - 2.5),
+			])
+		})
+		.collect();
+	art(w, h, seed, vec![(theme::ink().skribble.marker(), true, shapes)])
 }
 
 /// Sleep, drawn as three Zs, each smaller and higher.
@@ -819,11 +904,11 @@ fn sleeping() -> Prop {
 }
 
 /// A jolt, where a restless night wakes.
-fn jolt() -> Prop {
+fn jolt(seed: i64) -> Prop {
 	art(
 		60.0,
 		40.0,
-		790,
+		seed,
 		vec![(
 			theme::ink().coral,
 			false,
@@ -836,20 +921,39 @@ fn jolt() -> Prop {
 	)
 }
 
+/// A low cloud, drifting over a restless night's moon.
+fn cloud() -> Prop {
+	art(
+		120.0,
+		60.0,
+		796,
+		vec![(
+			CLOUD,
+			true,
+			vec![
+				Shape::circle(34.0, 36.0, 40.0),
+				Shape::circle(62.0, 26.0, 44.0),
+				Shape::circle(90.0, 36.0, 36.0),
+				Shape::rounded_rectangle(14.0, 34.0, 96.0, 20.0, 10.0),
+			],
+		)],
+	)
+}
+
 /// What the agent sends into tomorrow when a stream is shared: a spark in
 /// the highlighter's yellow.
 pub fn spark(index: usize) -> Element {
 	let ink = theme::ink();
-	let canvas = Canvas::new(40.0, 40.0);
+	let canvas = Canvas::new(64.0, 64.0);
 	let star = vec![Shape::polygon([
-		(20.0, 1.0),
-		(25.0, 15.0),
-		(39.0, 20.0),
-		(25.0, 25.0),
-		(20.0, 39.0),
-		(15.0, 25.0),
-		(1.0, 20.0),
-		(15.0, 15.0),
+		(32.0, 2.0),
+		(40.0, 24.0),
+		(62.0, 32.0),
+		(40.0, 40.0),
+		(32.0, 62.0),
+		(24.0, 40.0),
+		(2.0, 32.0),
+		(24.0, 24.0),
 	])];
 	View()
 		.id(format!("share-{index}-spark"))
@@ -880,69 +984,61 @@ fn area(desk: (f64, f64, f64, f64), phone: (f64, f64, f64, f64)) -> String {
 	)
 }
 
-/// Tomorrow: the strip, its sky, and every stretch drawn both ways.
+/// Where the highlighter marks a changed stretch, on each layout.
+const MARKED: [((f64, f64, f64, f64), (f64, f64, f64, f64)); 3] = [
+	((296.0, 230.0, 226.0, 32.0), (146.0, 170.0, 222.0, 26.0)),
+	((518.0, 230.0, 124.0, 32.0), (238.0, 288.0, 92.0, 26.0)),
+	((800.0, 230.0, 156.0, 32.0), (50.0, 424.0, 142.0, 26.0)),
+];
+
+/// Tomorrow: the strip, its night, and every stretch drawn both ways.
 #[component]
 fn Tomorrow() -> Element {
 	let ink = theme::ink();
 	let (desk, phone) = (desk(), phone());
 
-	// The sky: morning's glow round home, dusk where the late call falls,
-	// and the night.
-	let sky = vec![
-		View().id("tomorrow-dawn").class(area(
-			(-40.0, 20.0, 300.0, 240.0),
-			(-40.0, 40.0, 220.0, 200.0),
-		)),
-		View().id("tomorrow-dusk").class(area(
-			(500.0, 40.0, 320.0, 220.0),
-			(0.0, 190.0, 260.0, 170.0),
-		)),
-		View().id("tomorrow-night").class(area(
-			(800.0, -40.0, 430.0, 340.0),
-			(150.0, 310.0, 290.0, 310.0),
-		)),
-	];
-
-	// Scenery tomorrow keeps, whatever is shared: it waits in pencil and
-	// inks in as the dot passes, like the day before.
+	// What tomorrow keeps, whatever is shared: home, the office, and the
+	// night with its moon. It is inked from the start, so the strip is
+	// finished whenever it is in view; the line and the dot walk it.
 	let scenery = vec![
-		PANEL.pencil(
-			sun(705),
-			Some(at(140.0, 36.0, 0.3)),
-			Some(at(4.0, 64.0, 0.26)),
-			(500, 1000),
-		),
-		PANEL.pencil(
+		PANEL
+			.prop(
+				night_sky(240.0, 300.0, 790),
+				Some(at(960.0, 0.0, 1.0)),
+				None,
+			)
+			.data("sky", ""),
+		PANEL
+			.prop(
+				night_sky(200.0, 184.0, 791),
+				None,
+				Some(at(190.0, 340.0, 1.0)),
+			)
+			.data("sky", ""),
+		PANEL.prop(
 			house(),
-			Some(at(52.0, 64.0, 0.62)),
-			Some(at(28.0, 92.0, 0.38)),
-			(500, 1000),
+			Some(at(56.0, 88.0, 0.8)),
+			Some(at(24.0, 82.0, 0.5)),
 		),
-		PANEL.pencil(
+		PANEL.prop(
 			office(),
-			Some(at(214.0, 50.0, 0.42)),
-			Some(at(122.0, 96.0, 0.24)),
-			(500, 1000),
+			Some(at(222.0, 36.0, 0.7)),
+			Some(at(132.0, 60.0, 0.4)),
 		),
 		PANEL
 			.prop(
 				moon(),
-				Some(at(1060.0, 8.0, 0.42)),
-				Some(at(300.0, 336.0, 0.36)),
+				Some(at(1102.0, 22.0, 0.5)),
+				Some(at(326.0, 350.0, 0.34)),
 			)
 			.data("sky", ""),
 		PANEL
 			.prop(
 				stars(
 					1200.0,
-					260.0,
-					&[
-						(940.0, 30.0),
-						(1010.0, 110.0),
-						(1150.0, 24.0),
-						(1168.0, 120.0),
-					],
-					791,
+					300.0,
+					&[(1000.0, 44.0), (1062.0, 118.0), (1180.0, 150.0)],
+					792,
 				),
 				Some(at(0.0, 0.0, 1.0)),
 				None,
@@ -950,28 +1046,22 @@ fn Tomorrow() -> Element {
 			.data("sky", ""),
 		PANEL
 			.prop(
-				stars(
-					390.0,
-					600.0,
-					&[(220.0, 360.0), (370.0, 350.0), (250.0, 520.0)],
-					792,
-				),
+				stars(390.0, 600.0, &[(222.0, 372.0), (290.0, 362.0)], 793),
 				None,
 				Some(at(0.0, 0.0, 1.0)),
 			)
 			.data("sky", ""),
-		PANEL.pop(
-			sun(708),
-			Some(at(1086.0, 222.0, 0.3)),
-			Some(at(306.0, 526.0, 0.2)),
-			(500, 1000),
-		),
+		PANEL
+			.prop(
+				sun(708),
+				Some(at(1130.0, 222.0, 0.26)),
+				Some(at(300.0, 494.0, 0.22)),
+			)
+			.data("sky", ""),
 	];
 
-	// Each stream's stretch, both ways: as today (`was`), and changed
-	// (`will`). The changes are inked from the start, so a flip shows.
-	let violet = ink.violet;
-	let tone = |stream: usize| if stream == 3 { NIGHT_VIOLET } else { violet };
+	// Each stream's stretch, both ways: as today (`was`), plain, and
+	// changed (`will`), in colour, under a stroke of the highlighter.
 	let mut ways = Vec::new();
 	for stream in 0..4u8 {
 		let index = usize::from(stream);
@@ -984,29 +1074,47 @@ fn Tomorrow() -> Element {
 		};
 		let ((desk_was, desk_will), (phone_was, phone_will)) = (find(&desk), find(&phone));
 		let seed = 820 + 8 * i64::from(stream);
+		let night = index == 3;
+		let (was_tone, will_tone) = if night {
+			(cast::white(), NIGHT_VIOLET)
+		} else {
+			(plain(), ink.violet)
+		};
 		let (was_props, will_props) = changed(index);
+		let marked = MARKED
+			.get(index)
+			.map(|&(desk, phone)| View().data("hi", "").class(area(desk, phone)));
+		// The line runs over its props, so the late writing shows on the
+		// open laptop's screen.
 		ways.push(
 			View()
 				.data("was", index.to_string())
-				.child(PANEL.stretch(seed, &desk_was, false, tone(index)))
-				.child(PANEL.stretch(seed + 1, &phone_was, true, tone(index)))
-				.children(was_props),
+				.children(was_props)
+				.child(PANEL.stretch(seed, &desk_was, false, was_tone))
+				.child(PANEL.stretch(seed + 1, &phone_was, true, was_tone)),
 		);
 		ways.push(
 			View()
 				.data("will", index.to_string())
-				.child(PANEL.stretch(seed + 2, &desk_will, false, tone(index)))
-				.child(PANEL.stretch(seed + 3, &phone_will, true, tone(index)))
-				.children(will_props),
+				.children(marked.into_iter().collect::<Vec<_>>())
+				.children(will_props)
+				.child(PANEL.stretch(seed + 2, &desk_will, false, will_tone))
+				.child(PANEL.stretch(seed + 3, &phone_will, true, will_tone)),
 		);
 	}
-	// The stretches every way shares.
+	// The stretches every way shares, in plain ink.
 	let fixed = |route: &[(Option<u8>, Stretch)], phone: bool, seed: i64| {
 		route
 			.iter()
 			.filter(|(stream, _)| stream.is_none())
 			.zip(0..)
-			.map(|((_, stretch), n)| PANEL.stretch(seed + n, &stretch.plain, phone, violet))
+			.map(|((_, stretch), n)| {
+				let night = stretch.plain.first().is_some_and(|s| s.mark == Mark::Wake);
+				let tone = if night { cast::white() } else { plain() };
+				PANEL
+					.stretch(seed + n, &stretch.plain, phone, tone)
+					.data("fixed", "")
+			})
 			.collect::<Vec<_>>()
 	};
 
@@ -1021,13 +1129,12 @@ fn Tomorrow() -> Element {
 				.aria_label(
 					"Illustrated example: tomorrow, drawn like the day before, from home in the \
 					 morning past the office, a call and the laptop into the night. What you \
-					 share changes it: places add a walk at lunch, calls move the late call \
-					 earlier, screen shuts the laptop at eleven, and sleep makes the night longer \
-					 and calmer.",
+					 share changes it, and each change is marked: places add a walk round a \
+					 park, calls move the late call earlier, screen shuts the laptop at eleven, \
+					 and sleep makes the night longer and calmer.",
 				)
 				.data("spine", route(PANEL.desk, &desk))
 				.data("spine-narrow", route(PANEL.phone, &phone))
-				.children(sky)
 				.children(scenery)
 				.children(fixed(&desk, false, 860))
 				.children(fixed(&phone, true, 870))
@@ -1035,9 +1142,11 @@ fn Tomorrow() -> Element {
 		)
 }
 
-/// The scenery stream `index` changes: tomorrow as today, and changed.
+/// The scenery stream `index` changes: tomorrow as today, plain, and
+/// changed, in colour.
 fn changed(index: usize) -> (Vec<Element>, Vec<Element>) {
 	let ink = theme::ink();
+	let tail = [(60.0, 102.0), (40.0, 146.0), (96.0, 102.0)];
 	match index {
 		0 => {
 			(
@@ -1045,83 +1154,101 @@ fn changed(index: usize) -> (Vec<Element>, Vec<Element>) {
 				vec![
 					PANEL.prop(
 						park(),
-						Some(at(318.0, 78.0, 0.5)),
-						Some(at(232.0, 82.0, 0.44)),
+						Some(at(350.0, 108.0, 0.66)),
+						Some(at(214.0, 72.0, 0.56)),
 					),
 					PANEL.prop(
 						footsteps(),
-						Some(at(232.0, 200.0, 0.42)),
-						Some(at(150.0, 180.0, 0.34)),
+						Some(at(270.0, 254.0, 0.56)),
+						Some(at(142.0, 190.0, 0.36)),
 					),
 				],
 			)
 		}
 		1 => {
 			(
-				vec![PANEL.pencil(
-					bubble(
-						[(60.0, 102.0), (40.0, 146.0), (96.0, 102.0)],
-						ink.skribble.ink(),
-						810,
-					),
-					Some(at(606.0, 84.0, 0.44)),
-					Some(at(58.0, 206.0, 0.38)),
-					(500, 1000),
+				vec![PANEL.prop(
+					bubble(tail, plain(), paper(), 810),
+					Some(at(640.0, 116.0, 0.56)),
+					Some(at(70.0, 212.0, 0.4)),
 				)],
 				vec![PANEL.prop(
-					bubble(
-						[(60.0, 102.0), (40.0, 146.0), (96.0, 102.0)],
-						ink.violet,
-						814,
-					),
-					Some(at(466.0, 92.0, 0.4)),
-					Some(at(246.0, 212.0, 0.34)),
+					bubble(tail, ink.violet, ink.wash, 814),
+					Some(at(524.0, 140.0, 0.5)),
+					Some(at(236.0, 226.0, 0.34)),
 				)],
 			)
 		}
 		2 => {
 			(
-				vec![PANEL.pencil(
+				vec![PANEL.prop(
 					laptop_open(),
-					Some(at(778.0, 92.0, 0.3)),
-					Some(at(64.0, 346.0, 0.27)),
-					(500, 450),
+					Some(at(806.0, 160.0, 0.3)),
+					Some(at(52.0, 356.0, 0.27)),
 				)],
 				vec![
 					PANEL.prop(
 						laptop_shut(),
-						Some(at(778.0, 156.0, 0.3)),
-						Some(at(64.0, 392.0, 0.27)),
+						Some(at(806.0, 222.0, 0.3)),
+						Some(at(52.0, 412.0, 0.27)),
 					),
 					PANEL.prop(
 						clock(),
-						Some(at(826.0, 88.0, 0.6)),
-						Some(at(104.0, 338.0, 0.5)),
+						Some(at(850.0, 146.0, 0.66)),
+						Some(at(98.0, 348.0, 0.5)),
 					),
 				],
 			)
 		}
 		_ => {
 			(
-				vec![PANEL.prop(
-					jolt(),
-					Some(at(1042.0, 114.0, 0.6)),
-					Some(at(268.0, 364.0, 0.5)),
-				)],
+				vec![
+					PANEL
+						.prop(
+							cloud(),
+							Some(at(1074.0, 44.0, 0.9)),
+							Some(at(306.0, 366.0, 0.6)),
+						)
+						.data("sky", ""),
+					PANEL.prop(
+						jolt(797),
+						Some(at(1032.0, 156.0, 0.6)),
+						Some(at(260.0, 370.0, 0.5)),
+					),
+					PANEL.prop(
+						jolt(798),
+						Some(at(1080.0, 178.0, 0.5)),
+						Some(at(298.0, 388.0, 0.4)),
+					),
+				],
 				vec![
 					PANEL.prop(
 						sleeping(),
-						Some(at(1040.0, 140.0, 0.7)),
-						Some(at(256.0, 380.0, 0.5)),
+						Some(at(1030.0, 150.0, 0.8)),
+						Some(at(248.0, 386.0, 0.6)),
 					),
 					PANEL
 						.prop(
 							stars(
 								1200.0,
-								260.0,
-								&[(905.0, 70.0), (985.0, 24.0), (1080.0, 88.0), (1125.0, 60.0)],
-								793,
+								300.0,
+								&[
+									(992.0, 92.0),
+									(1036.0, 28.0),
+									(1084.0, 120.0),
+									(1150.0, 112.0),
+									(1186.0, 36.0),
+									(1012.0, 196.0),
+								],
+								799,
 							),
+							Some(at(0.0, 0.0, 1.0)),
+							None,
+						)
+						.data("sky", ""),
+					PANEL
+						.prop(
+							glints(1200.0, 300.0, &[(1060.0, 64.0), (1160.0, 186.0)], 801),
 							Some(at(0.0, 0.0, 1.0)),
 							None,
 						)
@@ -1131,9 +1258,16 @@ fn changed(index: usize) -> (Vec<Element>, Vec<Element>) {
 							stars(
 								390.0,
 								600.0,
-								&[(200.0, 400.0), (340.0, 420.0), (290.0, 340.0)],
-								794,
+								&[(214.0, 404.0), (250.0, 504.0), (350.0, 500.0), (232.0, 360.0)],
+								802,
 							),
+							None,
+							Some(at(0.0, 0.0, 1.0)),
+						)
+						.data("sky", ""),
+					PANEL
+						.prop(
+							glints(390.0, 600.0, &[(300.0, 398.0), (214.0, 490.0)], 803),
 							None,
 							Some(at(0.0, 0.0, 1.0)),
 						)

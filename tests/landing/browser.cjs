@@ -353,7 +353,44 @@ async function checkTomorrowInView(page, label) {
   const seen = await span();
   assert(seen.top >= seen.nav - 1 && seen.bottom <= seen.height,
     `${label}: ${wide ? 'the switches, the agent, the suggestion and tomorrow' : 'the heading and tomorrow'} fit one view: ${Math.round(seen.top)}-${Math.round(seen.bottom)} of ${seen.height}`);
+  if (wide) await checkTomorrowInked(page, label);
   return top;
+}
+
+// With the switches in view, tomorrow is finished: home, the office, the
+// night and every stretch that goes as today went are fully inked and in
+// the window, never faint pencil waiting for the dot, whatever is shared.
+async function checkTomorrowInked(page, label) {
+  for (const want of [DEFAULTS, [0, 0, 0, 0], [1, 1, 1, 1]]) {
+    await share(page, want);
+    await tomorrowFollows(page);
+    await page.waitForTimeout(700);
+    const faint = await page.evaluate(() => {
+      const sheet = document.querySelector('#tomorrow-sheet');
+      // How much of it shows: its own opacity and its groups' up to the sheet.
+      const strength = el => {
+        let seen = 1;
+        for (let node = el; node && node !== sheet; node = node.parentElement) seen *= Number(getComputedStyle(node).opacity);
+        return getComputedStyle(el).visibility === 'visible' ? seen : 0;
+      };
+      const plain = [...document.querySelectorAll('#tomorrow-sheet > [data-prop], #tomorrow [data-fixed]')];
+      for (const stream of [0, 1, 2, 3]) {
+        if (!document.querySelector(`#share-${stream}`).checked) {
+          plain.push(...document.querySelectorAll(`#tomorrow [data-was="${stream}"] > *`));
+        }
+      }
+      const nav = document.querySelector('#nav')?.getBoundingClientRect().bottom ?? 0;
+      return plain.filter(el => el.getBoundingClientRect().width > 0).flatMap(el => {
+        const rect = el.getBoundingClientRect();
+        const inView = rect.top >= nav - 1 && rect.bottom <= innerHeight + 1 && rect.left >= -1 && rect.right <= innerWidth + 1;
+        const seen = strength(el);
+        return seen > 0.99 && inView ? [] : [`${el.parentElement.dataset.was ? 'was ' + el.parentElement.dataset.was : el.dataset.fixed !== undefined ? 'fixed line' : 'scenery'} ${Math.round(rect.top)}-${Math.round(rect.bottom)} at ${seen.toFixed(2)}`];
+      });
+    });
+    assert.deepEqual(faint, [], `${label}: tomorrow's unchanged parts are fully inked and in view with the switches (${want.join('')})`);
+  }
+  await share(page, DEFAULTS);
+  await tomorrowFollows(page);
 }
 
 // The dot stays in view through tomorrow, from its first stretch to the end.
@@ -870,7 +907,7 @@ async function checkFilmFails(browser, baseURL, media, frame) {
     await checkSlowFrames(webkit, baseURL, { width: 1440, height: 900 });
     await checkSlowFrames(webkit, baseURL, { width: 390, height: 844 });
     await checkStillIn(webkit, baseURL);
-    console.log('PASS: hydration, themes/persistence, type, nav, word budget, targets, contrast, agent switches and suggestion, film autoplay/reduced motion/Save-Data/failure/no-script, FAQ on /support, routes, 404, menu, no overflow at every width; journey (draws, rewinds, dot in view, also with 160ms frames, flips reach the agent in view, resize, still under reduced motion; tomorrow follows the switches, before hydration too, and a flip redraws it) in Chromium and WebKit');
+    console.log('PASS: hydration, themes/persistence, type, nav, word budget, targets, contrast, agent switches and suggestion, film autoplay/reduced motion/Save-Data/failure/no-script, FAQ on /support, routes, 404, menu, no overflow at every width; journey (draws, rewinds, dot in view, also with 160ms frames, flips reach the agent in view, resize, still under reduced motion; tomorrow follows the switches, before hydration too, is finished in view of them, and a flip redraws it) in Chromium and WebKit');
     console.log(`Screenshots: ${output}`);
     await context.close();
   } finally {
