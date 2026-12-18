@@ -5,7 +5,9 @@
 //! Both are stacks of same-sized sketches. The agent's face is in layers the
 //! stylesheet and the hydrator choose between: open eyes with pupils that
 //! look about, happy eyes and a smile, and a shrug with heavy lids when it
-//! is given nothing.
+//! is given nothing. The page draws several agents from the one drawing, so
+//! its parts are named by `data-part`, never by id, and every copy is the
+//! same markup.
 
 use leptoskit::prelude::*;
 use leptoskit_skribble::Shape;
@@ -69,9 +71,9 @@ pub fn agent() -> Element {
 		.collect::<Vec<_>>();
 
 	View()
-		.id("agent-figure")
+		.data("part", "figure")
 		.aria_hidden(true)
-		.child(View().id("agent-legs").child(AGENT.ink(
+		.child(View().data("part", "legs").child(AGENT.ink(
 			601,
 			ink.skribble.ink(),
 			vec![
@@ -79,7 +81,7 @@ pub fn agent() -> Element {
 				Shape::linear_path([(128.0, 190.0), (131.0, 222.0), (150.0, 225.0)]),
 			],
 		)))
-		.child(View().id("agent-arms").child(AGENT.ink(
+		.child(View().data("part", "arms").child(AGENT.ink(
 			602,
 			ink.skribble.ink(),
 			vec![
@@ -89,7 +91,7 @@ pub fn agent() -> Element {
 		)))
 		.child(
 			View()
-				.id("agent-body")
+				.data("part", "body")
 				.child(AGENT.solid(603, AGENT_INK, body.clone()))
 				.child(AGENT.ink(604, ink.skribble.ink(), body))
 				.child(AGENT.solid(605, WHITE, fold.clone()))
@@ -97,26 +99,30 @@ pub fn agent() -> Element {
 		)
 		.child(
 			View()
-				.id("agent-eyes")
+				.data("part", "eyes")
 				.child(AGENT.solid(607, WHITE, whites))
 				.child(
 					View()
-						.id("agent-pupils")
+						.data("part", "pupils")
 						.child(AGENT.solid(608, AGENT_INK, pupils)),
 				),
 		)
 		.child(
 			View()
-				.id("agent-lids")
+				.data("part", "lids")
 				.child(AGENT.solid(609, AGENT_INK, lids)),
 		)
-		.child(View().id("agent-mouth").child(AGENT.ink(
+		.child(View().data("part", "mouth").child(AGENT.ink(
 			610,
 			WHITE,
 			vec![Shape::line((90.0, 152.0), (112.0, 152.0))],
 		)))
-		.child(View().id("agent-happy").child(AGENT.ink(611, WHITE, happy)))
-		.child(View().id("agent-frown").child(AGENT.ink(
+		.child(
+			View()
+				.data("part", "happy")
+				.child(AGENT.ink(611, WHITE, happy)),
+		)
+		.child(View().data("part", "frown").child(AGENT.ink(
 			612,
 			WHITE,
 			vec![Shape::curve([
@@ -126,7 +132,7 @@ pub fn agent() -> Element {
 				(118.0, 149.0),
 			])],
 		)))
-		.child(View().id("agent-sparks").child(AGENT.ink(
+		.child(View().data("part", "sparks").child(AGENT.ink(
 			613,
 			ink.coral,
 			vec![

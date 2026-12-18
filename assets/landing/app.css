@@ -37,6 +37,8 @@
 	/* the pens the drawings use: the line, and the dot that is you */
 	--pen-violet: #5b4cf5;
 	--pen-coral: #e04f2c;
+	/* the dark an agent given nothing sits in: the night's own blue */
+	--agent-dark: #2b2a5e;
 	--dot: rgb(31 29 26 / 0.1);
 	--shadow: 0 1px 0 rgb(31 29 26 / 0.06), 0 14px 34px -18px rgb(60 44 10 / 0.35);
 
@@ -69,6 +71,8 @@
 		--coral: #ff9b80;
 		--pen-violet: #8f85ff;
 		--pen-coral: #ff8a6b;
+		--agent-dark: #0c0b22;
+		--agent-dim: 0.5;
 		--dot: rgb(242 239 230 / 0.09);
 		--shadow: 0 1px 0 rgb(0 0 0 / 0.4), 0 18px 40px -20px rgb(0 0 0 / 0.8);
 	}
@@ -88,6 +92,8 @@
 	--coral: #ff9b80;
 	--pen-violet: #8f85ff;
 	--pen-coral: #ff8a6b;
+	--agent-dark: #0c0b22;
+	--agent-dim: 0.5;
 	--dot: rgb(242 239 230 / 0.09);
 	--shadow: 0 1px 0 rgb(0 0 0 / 0.4), 0 18px 40px -20px rgb(0 0 0 / 0.8);
 }
@@ -225,12 +231,10 @@ body {
 	letter-spacing: 0;
 }
 
-/* Visually hidden, still read: the film's summary, what each agent holds,
- * and the suggestion as it changes. */
+/* Visually hidden, still read: the film's summary and the suggestion as it
+ * changes. */
 #film-summary,
-#say-live,
-[id^="share-"][id$="-yes"],
-[id^="share-"][id$="-no"] {
+#say-live {
 	position: absolute;
 	width: 1px;
 	height: 1px;
@@ -254,9 +258,7 @@ body {
 	#film-play-mark,
 	#vault-book,
 	#agents-book,
-	#agent,
 	[id^="share-"][id$="-icon"],
-	[id^="share-"][id$="-wire"],
 	[id^="share-"][id$="-knot"],
 	[id^="share-"][id$="-token"]
 ) {
@@ -266,12 +268,11 @@ body {
 	#film-standin,
 	#film-play-mark,
 	[id^="share-"][id$="-icon"],
-	[id^="share-"][id$="-wire"],
 	[id^="share-"][id$="-knot"],
 	[id^="share-"][id$="-token"],
 	[id^="share-"][id$="-spark"]
 ) > div,
-:is(#vault-book, #agents-book, #agent) div,
+:is(#vault-book, #agents-book, [data-agent] > [data-part="art"]) div,
 [data-prop] > div,
 [id$="-sheet"] > [data-line],
 [id^="share-"][id$="-switch"] > div:first-child > div {
@@ -544,14 +545,6 @@ html[data-spine="moving"] #spine > svg {
 }
 .spine-halo {
 	fill: var(--paper);
-}
-/* A strand switched off stops at its switch, unless it is still pulling
- * back. */
-#home:has(#share-0:not(:checked)) :is(#spine-0-b, #spine-0-c):not([data-going]),
-#home:has(#share-1:not(:checked)) :is(#spine-1-b, #spine-1-c):not([data-going]),
-#home:has(#share-2:not(:checked)) :is(#spine-2-b, #spine-2-c):not([data-going]),
-#home:has(#share-3:not(:checked)) :is(#spine-3-b, #spine-3-c):not([data-going]) {
-	opacity: 0;
 }
 html[data-spine] #home [data-line] {
 	visibility: hidden;
@@ -826,21 +819,45 @@ html[data-spine="moving"] #vault-lock [data-part="shackle"] {
 	gap: clamp(36px, 4vw, 64px);
 	padding-top: clamp(110px, 12vw, 170px);
 }
-/* The notebook hands a strand to each row; each runs through its switch
- * to the agent, and the agent says what it makes of them underneath. */
+/* The notebook hands a strand to each stream's switch; from there the
+ * strands fan out to three agents, each to those that may read it, and the
+ * picked agent says what it makes of its own. Each agent is a radio button
+ * followed by its four switches, so `[data-p]:checked ~ [data-s="N"]` is
+ * the picked agent's grant for stream N, whoever is picked. Phones read
+ * down: the notebook, the switches side by side, the fan, the agents in a
+ * row, what the picked one says. The grid has twelve even columns there
+ * (each stream takes three, each agent four) and 24 even rows on wide
+ * screens (each stream five, each agent eight), so every wire's ends fall
+ * on known fractions of the board. */
 #agents-board {
 	position: relative;
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) 128px;
-	grid-template-rows: auto auto auto;
-	row-gap: 18px;
-	align-items: center;
+	grid-template-columns: repeat(12, minmax(0, 1fr));
+	grid-template-rows: auto 132px 52px auto auto;
+	--k: 0;
+}
+#agents-board:has(#pick-1:checked) {
+	--k: 1;
+}
+#agents-board:has(#pick-2:checked) {
+	--k: 2;
+}
+#share-rows,
+[id^="crew-"] {
+	display: contents;
+}
+#crew-1 {
+	--m: 1;
+}
+#crew-2 {
+	--m: 2;
 }
 #agents-book {
-	grid-column: 1;
+	grid-column: 1 / span 4;
 	grid-row: 1;
 	z-index: 3;
 	width: 86px;
+	margin-bottom: 18px;
 	aspect-ratio: 220 / 280;
 }
 #agents-book [data-part="mark"] {
@@ -849,124 +866,328 @@ html[data-spine="moving"] #vault-lock [data-part="shackle"] {
 	width: 29.1%;
 	height: 22.9%;
 }
-#share-rows {
-	grid-column: 1;
-	grid-row: 2;
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	grid-template-rows: repeat(4, 84px);
-	align-self: stretch;
-}
-#share-rows > li {
+/* A stream: its drawing and name over its switch, the strand running in
+ * along the top of the switches and down through its own. */
+[id^="share-"][id$="-row"],
+[data-s] {
 	position: relative;
-	width: 100%;
+	grid-row: 2 / 3;
 }
-/* The strand runs 72% of the way down its row; the name and drawing sit
- * just above it, the switch right on it. */
-[id^="share-"][id$="-line"] {
-	position: absolute;
-	top: 72%;
-	left: 0;
-	right: 0;
-	width: auto;
-	height: 0;
+#share-0-row,
+[data-s="0"] {
+	grid-column: 1 / span 3;
+}
+#share-1-row,
+[data-s="1"] {
+	grid-column: 4 / span 3;
+}
+#share-2-row,
+[data-s="2"] {
+	grid-column: 7 / span 3;
+}
+#share-3-row,
+[data-s="3"] {
+	grid-column: 10 / span 3;
 }
 [id^="share-"][id$="-tag"] {
 	position: absolute;
-	left: 4px;
-	bottom: calc(28% + 26px);
+	top: 0;
+	left: 0;
+	right: 0;
 	z-index: 3;
-	flex-direction: row;
 	align-items: center;
-	gap: 6px;
+	gap: 2px;
 }
 [id^="share-"][id$="-icon"] {
 	flex: none;
-	width: 34px;
-	height: 34px;
+	width: 30px;
+	height: 30px;
 }
 [id^="share-"][id$="-label"] {
-	font-size: 21px;
+	font-size: 19px;
 	line-height: 1;
-	cursor: pointer;
+}
+[id^="share-"][id$="-line"] {
+	position: absolute;
+	top: 56px;
+	bottom: 0;
+	left: 50%;
+	width: 0;
 }
 [id^="share-"][id$="-switch"] {
 	position: absolute;
-	right: 40px;
-	top: -24px;
+	top: 26px;
+	left: -36px;
 	z-index: 3;
-	width: 88px;
-	height: 48px;
+	width: 72px;
+	height: 40px;
+	border-radius: 22px;
 }
-[id^="share-"][id$="-switch"] > div:first-child {
+/* On the narrowest phones the four switches shrink to keep apart. */
+@media (max-width: 359px) {
+	[id^="share-"][id$="-switch"] {
+		scale: 0.82;
+	}
+}
+[id^="share-"][id$="-switch"] > div {
 	position: absolute;
 	inset: 0;
 	border-radius: 22px;
 }
-[id^="share-"][id$="-switch"] > input {
+[id^="share-"][id$="-switch"] > div:first-child > [id$="-knob"] {
+	inset: 16.7% auto auto 11.4%;
+	width: 36.4%;
+	height: 66.7%;
+	transition: translate 0.25s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+/* Without script, the strand on from the switch to the fan. */
+[id^="share-"][id$="-out"] {
+	position: absolute;
+	top: 66px;
+	bottom: 0;
+	left: -1px;
+	border-left: 2px solid var(--pen-violet);
+	opacity: 0.66;
+}
+[id^="share-"][id$="-knot"] {
+	position: absolute;
+	bottom: -10px;
+	left: -20px;
+	width: 40px;
+	height: 28px;
+}
+/* The picked agent's switch for each stream: on slides the knob across
+ * and tints the track. */
+#home:has([data-p]:checked ~ [data-s="0"]:checked) #share-0-switch,
+#home:has([data-p]:checked ~ [data-s="1"]:checked) #share-1-switch,
+#home:has([data-p]:checked ~ [data-s="2"]:checked) #share-2-switch,
+#home:has([data-p]:checked ~ [data-s="3"]:checked) #share-3-switch {
+	--on: 1;
+	background: color-mix(in srgb, var(--pen-violet) 34%, transparent);
+}
+[id^="share-"][id$="-switch"] > div > div:first-child {
+	opacity: calc(1 - 0.65 * var(--on, 0));
+}
+[id^="share-"][id$="-switch"] > div:first-child > [id$="-knob"] {
+	translate: calc(var(--on, 0) * 112%) 0;
+}
+/* A stream nobody may read stops at its switch in a scribble. */
+#home:has([data-s="0"]:checked) #share-0-knot,
+#home:has([data-s="1"]:checked) #share-1-knot,
+#home:has([data-s="2"]:checked) #share-2-knot,
+#home:has([data-s="3"]:checked) #share-3-knot,
+#home:not(:has([data-s="0"]:checked)) :is(#share-0-out, #spine-0-b),
+#home:not(:has([data-s="1"]:checked)) :is(#share-1-out, #spine-1-b),
+#home:not(:has([data-s="2"]:checked)) :is(#share-2-out, #spine-2-b),
+#home:not(:has([data-s="3"]:checked)) :is(#share-3-out, #spine-3-b) {
+	opacity: 0;
+}
+/* The switches are the picked agent's, laid over its streams: the whole
+ * stream is the target, and only the picked agent's four are there. */
+[data-s] {
 	position: absolute;
 	inset: 0;
+	z-index: 4;
+	width: 100%;
+	height: 100%;
+	margin: 0;
+	border-radius: 14px;
+	appearance: none;
+	background: none;
+	cursor: pointer;
+}
+[data-p]:not(:checked) ~ [data-s] {
+	display: none;
+}
+[data-s]:focus-visible {
+	outline: 3px dashed var(--violet);
+	outline-offset: 2px;
+}
+
+/* The fan: a wire from each stream to each agent that may read it, round
+ * two bends like wire bent by hand, the picked agent's in bold. Its ends
+ * are the stream's (N) and the agent's (M) fractions of the board; each
+ * stream bends at its own place (--x across on wide screens, --y down on
+ * phones) and plugs into the agent at its own place, so no two wires run
+ * together. */
+[data-w="1"] {
+	--n: 1;
+}
+[data-w="2"] {
+	--n: 2;
+}
+[data-w="3"] {
+	--n: 3;
+}
+[data-w] {
+	--a: calc((var(--n, 0) * 3 + 1.5) / 12 * 100%);
+	--b: calc((var(--m, 0) * 4 + 2) / 12 * 100% + (var(--n, 0) - 1.5) * 6px);
+	--x: 50%;
+	--y: calc(20% + var(--n, 0) * 20%);
+	--t: 2px;
+	position: absolute;
+	grid-row: 3 / 4;
+	grid-column: 1 / -1;
+	top: 0;
+	left: min(var(--a), var(--b));
+	width: max(var(--a) - var(--b), var(--b) - var(--a));
+	height: 100%;
+	color: var(--pen-violet);
+	opacity: 0.5;
+	pointer-events: none;
+	clip-path: inset(0 0 100% 0);
+	transition:
+		clip-path 0.7s cubic-bezier(0.5, 0, 0.3, 1),
+		opacity 0.3s;
+}
+[data-w]::before,
+[data-w]::after {
+	content: "";
+	position: absolute;
+	border: 0 solid currentColor;
+}
+[data-w]::before {
+	top: 0;
+	left: 0;
+	width: var(--x);
+	height: var(--y);
+	border-left-width: var(--t);
+	border-bottom-width: var(--t);
+	border-bottom-left-radius: 10px;
+}
+[data-w]::after {
+	top: calc(var(--y) - var(--t));
+	left: calc(var(--x) - var(--t));
+	width: calc(100% - var(--x) + var(--t));
+	height: calc(100% - var(--y) + var(--t));
+	border-top-width: var(--t);
+	border-right-width: var(--t);
+	border-top-right-radius: 10px;
+}
+[data-w][data-left] {
+	scale: -1 1;
+}
+[data-s="0"]:checked ~ [data-w="0"],
+[data-s="1"]:checked ~ [data-w="1"],
+[data-s="2"]:checked ~ [data-w="2"],
+[data-s="3"]:checked ~ [data-w="3"] {
+	clip-path: inset(-4px);
+}
+[data-p]:checked ~ [data-w] {
+	--t: 3px;
 	z-index: 1;
+	opacity: 1;
+}
+
+/* The agents: black sheets with folded corners and big white eyes, each
+ * with its own prop and its job under it. The radio over each is its
+ * target: tap an agent to pick it. */
+[data-agent] {
+	grid-row: 4 / 5;
+	align-items: center;
+	gap: 4px;
+	padding-top: 2px;
+}
+#agent-0,
+#pick-0 {
+	grid-column: 1 / span 4;
+}
+#agent-1,
+#pick-1 {
+	grid-column: 5 / span 4;
+}
+#agent-2,
+#pick-2 {
+	grid-column: 9 / span 4;
+}
+[data-p] {
+	position: absolute;
+	grid-row: 4 / 5;
+	inset: 0;
+	z-index: 5;
 	width: 100%;
 	height: 100%;
 	margin: 0;
 	opacity: 0;
 	cursor: pointer;
 }
-[id^="share-"][id$="-switch"] > div:first-child > [id$="-knob"] {
-	inset: 8px auto auto 10px;
-	width: 32px;
-	height: 32px;
-	transition: translate 0.25s cubic-bezier(0.3, 1.4, 0.5, 1);
+[data-agent] > [data-part="art"] {
+	position: relative;
+	isolation: isolate;
+	width: min(88px, 82%);
+	aspect-ratio: 200 / 232;
+	transform-origin: 50% 96%;
+	transition: scale 0.3s cubic-bezier(0.3, 1.4, 0.5, 1);
 }
-#share-rows > li:has(input:checked) [id$="-switch"] > div:first-child > div:nth-child(1) {
-	opacity: 0.35;
+[data-p]:not(:checked) ~ [data-agent] > [data-part="art"] {
+	scale: 0.86;
 }
-#share-rows > li:has(input:checked) [id$="-switch"] > div:first-child {
-	background: color-mix(in srgb, var(--pen-violet) 34%, transparent);
+/* Given nothing, an agent sits in the dark. */
+[data-agent] > [data-part="art"]::before {
+	content: "";
+	position: absolute;
+	inset: -10% -24% -4%;
+	z-index: -1;
+	border-radius: 50%;
+	background: radial-gradient(closest-side, var(--agent-dark) 55%, transparent);
+	transition: opacity 0.5s;
 }
-#share-rows > li:has(input:checked) [id$="-knob"] {
-	translate: 36px 0;
+[data-s]:checked ~ [data-agent] > [data-part="art"]::before {
+	opacity: 0;
 }
-[id^="share-"][id$="-switch"]:has(input:focus-visible) {
+/* On a dark page the dark barely shows, so the agent dims as well. */
+[data-agent] > [data-part="art"] {
+	opacity: var(--agent-dim, 1);
+	transition:
+		scale 0.3s cubic-bezier(0.3, 1.4, 0.5, 1),
+		opacity 0.5s;
+}
+[data-s]:checked ~ [data-agent] > [data-part="art"] {
+	opacity: 1;
+}
+[data-agent] > [id$="-name"] {
+	padding: 1px 8px 3px;
+	border-radius: 255px 16px 225px 16px / 16px 225px 16px 255px;
+	font-family: var(--hand);
+	font-size: 21px;
+	line-height: 1;
+	transition: background-color 0.3s;
+}
+[data-p]:checked ~ [data-agent] > [id$="-name"] {
+	background: var(--hi);
+	color: var(--on-hi);
+}
+/* Arrow keys move between the agents, and WebKit does not count that as
+ * visible focus: so any focus shows, on the agent already picked. */
+[data-p]:focus ~ [data-agent] {
 	outline: 3px dashed var(--violet);
-	outline-offset: 3px;
-	border-radius: 26px;
+	outline-offset: 2px;
+	border-radius: 14px;
 }
-[id^="share-"][id$="-out"] {
-	position: absolute;
-	right: 0;
-	top: -16px;
-	width: 40px;
-	height: 32px;
+[data-agent] [data-part="figure"] {
+	transform-origin: 50% 96%;
 }
-#share-rows [id$="-wire"] {
-	position: absolute;
-	inset: 4px -4px 4px 0;
+[data-agent] [data-part="pupils"] {
+	will-change: transform;
 }
-#share-rows [id$="-knot"] {
-	position: absolute;
-	top: 0;
-	left: 2px;
-	width: 36px;
-	height: 28px;
+[data-agent] :is([data-part="eyes"], [data-part="mouth"], [data-part="arms"], [data-part="lids"], [data-part="happy"], [data-part="frown"], [data-part="sparks"]) {
+	transition: opacity 0.2s;
 }
-/* Switched on, the scribble goes; switched off, it springs back. */
-#share-rows > li:has(input:checked) [id$="-knot"] {
-	display: none;
+/* Given nothing, it shrugs under heavy lids; given something, it looks
+ * out, and the one speaking lights up or frowns as a flip lands. */
+[data-agent] :is([data-part="mouth"], [data-part="happy"], [data-part="sparks"]),
+[data-s]:checked ~ [data-agent] :is([data-part="arms"], [data-part="lids"], [data-part="frown"]),
+[data-s]:checked ~ [data-agent][data-mood="happy"] :is([data-part="eyes"], [data-part="mouth"]),
+[data-s]:checked ~ [data-agent][data-mood="frown"] [data-part="mouth"] {
+	opacity: 0;
 }
-/* Without script the wire is the strand through to the agent; with it, the
- * hydrator draws the strand and the wire stays hidden. */
-#share-rows > li:not(:has(input:checked)) [id$="-wire"],
-#share-rows [id$="-yes"],
-#share-rows > li:has(input:checked) [id$="-no"] {
-	display: none;
+[data-s]:checked ~ [data-agent] [data-part="mouth"],
+[data-s]:checked ~ [data-agent][data-mood="happy"] :is([data-part="happy"], [data-part="sparks"]),
+[data-s]:checked ~ [data-agent][data-mood="frown"] [data-part="frown"] {
+	opacity: 1;
 }
-#share-rows > li:has(input:checked) [id$="-yes"] {
-	display: inline;
-}
-/* On the board, not in its grid: the id in the drawings' shared rule above
- * would otherwise give each a grid row of its own. */
+
+/* What one stream carries, riding its strand to the agent. */
 #agents-board > [id^="share-"][id$="-token"] {
 	position: absolute;
 	top: 0;
@@ -979,55 +1200,14 @@ html[data-spine="moving"] #vault-lock [data-part="shackle"] {
 	will-change: transform, opacity;
 }
 
-/* The agent: big, black, with a folded corner and big white eyes. */
-#agent {
-	grid-column: 2;
-	grid-row: 2;
-	z-index: 4;
-	justify-self: end;
-	width: 124px;
-	aspect-ratio: 200 / 232;
-}
-#agent > #agent-figure {
-	transform-origin: 50% 96%;
-}
-#agent-pupils {
-	will-change: transform;
-}
-:is(#agent-arms, #agent-lids, #agent-happy, #agent-frown, #agent-sparks) {
-	opacity: 0;
-}
-#agent :is(#agent-eyes, #agent-mouth, #agent-arms, #agent-lids, #agent-happy, #agent-frown, #agent-sparks) {
-	transition: opacity 0.2s;
-}
-/* Given nothing, it shrugs. */
-#agents-board:not(:has(input:checked)) :is(#agent-arms, #agent-lids, #agent-frown) {
-	opacity: 1;
-}
-#agents-board:not(:has(input:checked)) #agent-mouth {
-	opacity: 0;
-}
-#agent[data-mood="happy"] :is(#agent-eyes, #agent-mouth, #agent-lids, #agent-frown, #agent-arms) {
-	opacity: 0;
-}
-#agent[data-mood="happy"] :is(#agent-happy, #agent-sparks) {
-	opacity: 1;
-}
-#agent[data-mood="frown"] #agent-mouth {
-	opacity: 0;
-}
-#agent[data-mood="frown"] #agent-frown {
-	opacity: 1;
-}
-
-/* What it says: a speech bubble under it. */
+/* What the picked agent says: a speech bubble under the agents, its tail
+ * under the one speaking. */
 #say-bubble {
 	grid-column: 1 / -1;
-	grid-row: 3;
+	grid-row: 5;
 	position: relative;
 	z-index: 3;
-	justify-self: end;
-	max-width: min(100%, 25rem);
+	margin-top: 16px;
 	padding: 14px 22px 16px;
 	border: 2px solid var(--ink);
 	border-radius: 255px 18px 225px 18px / 18px 225px 18px 255px;
@@ -1037,108 +1217,205 @@ html[data-spine="moving"] #vault-lock [data-part="shackle"] {
 #say-bubble::after {
 	content: "";
 	position: absolute;
-	right: 44px;
+	left: calc((var(--k) * 4 + 2) / 12 * 100% - 11px);
 	top: -13px;
 	width: 22px;
 	height: 22px;
 	border-left: 2px solid var(--ink);
 	border-top: 2px solid var(--ink);
 	background: var(--sheet);
-	transform: skewX(-24deg) rotate(45deg);
+	transform: skewX(-12deg) rotate(45deg);
+	transition: left 0.35s cubic-bezier(0.3, 1.3, 0.5, 1);
 }
 #say {
 	display: block;
 	max-width: none;
+	min-height: 2.36em;
 	font-size: clamp(23px, 1.3vw + 16px, 32px);
 	line-height: 1.18;
 }
 /* One piece of advice for each choice of streams: the one whose streams
- * are exactly those shared is the one given. */
+ * are exactly those the picked agent may read is the one given. */
 #say > span {
 	display: none;
 }
-#home:has(#share-0:checked):has(#share-1:checked):has(#share-2:checked):has(#share-3:checked) #say-0,
-#home:has(#share-0:checked):has(#share-1:checked):has(#share-2:not(:checked)):has(#share-3:checked) #say-1,
-#home:has(#share-0:not(:checked)):has(#share-1:checked):has(#share-2:checked):has(#share-3:checked) #say-2,
-#home:has(#share-0:checked):has(#share-1:not(:checked)):has(#share-2:checked):has(#share-3:checked) #say-3,
-#home:has(#share-0:checked):has(#share-1:checked):has(#share-2:checked):has(#share-3:not(:checked)) #say-4,
-#home:has(#share-0:not(:checked)):has(#share-1:checked):has(#share-2:not(:checked)):has(#share-3:checked) #say-5,
-#home:has(#share-0:not(:checked)):has(#share-1:not(:checked)):has(#share-2:checked):has(#share-3:checked) #say-6,
-#home:has(#share-0:checked):has(#share-1:not(:checked)):has(#share-2:not(:checked)):has(#share-3:checked) #say-7,
-#home:has(#share-0:not(:checked)):has(#share-1:checked):has(#share-2:checked):has(#share-3:not(:checked)) #say-8,
-#home:has(#share-0:checked):has(#share-1:not(:checked)):has(#share-2:checked):has(#share-3:not(:checked)) #say-9,
-#home:has(#share-0:checked):has(#share-1:checked):has(#share-2:not(:checked)):has(#share-3:not(:checked)) #say-10,
-#home:has(#share-0:not(:checked)):has(#share-1:not(:checked)):has(#share-2:not(:checked)):has(#share-3:checked) #say-11,
-#home:has(#share-0:not(:checked)):has(#share-1:checked):has(#share-2:not(:checked)):has(#share-3:not(:checked)) #say-12,
-#home:has(#share-0:not(:checked)):has(#share-1:not(:checked)):has(#share-2:checked):has(#share-3:not(:checked)) #say-13,
-#home:has(#share-0:checked):has(#share-1:not(:checked)):has(#share-2:not(:checked)):has(#share-3:not(:checked)) #say-14,
-#home:has(#share-0:not(:checked)):has(#share-1:not(:checked)):has(#share-2:not(:checked)):has(#share-3:not(:checked)) #say-15 {
+#agents-board:has([data-p]:checked~[data-s="0"]:checked):has([data-p]:checked~[data-s="1"]:checked):has([data-p]:checked~[data-s="2"]:checked):has([data-p]:checked~[data-s="3"]:checked) #say-0,
+#agents-board:has([data-p]:checked~[data-s="0"]:checked):has([data-p]:checked~[data-s="1"]:checked):has([data-p]:checked~[data-s="2"]:not(:checked)):has([data-p]:checked~[data-s="3"]:checked) #say-1,
+#agents-board:has([data-p]:checked~[data-s="0"]:not(:checked)):has([data-p]:checked~[data-s="1"]:checked):has([data-p]:checked~[data-s="2"]:checked):has([data-p]:checked~[data-s="3"]:checked) #say-2,
+#agents-board:has([data-p]:checked~[data-s="0"]:checked):has([data-p]:checked~[data-s="1"]:not(:checked)):has([data-p]:checked~[data-s="2"]:checked):has([data-p]:checked~[data-s="3"]:checked) #say-3,
+#agents-board:has([data-p]:checked~[data-s="0"]:checked):has([data-p]:checked~[data-s="1"]:checked):has([data-p]:checked~[data-s="2"]:checked):has([data-p]:checked~[data-s="3"]:not(:checked)) #say-4,
+#agents-board:has([data-p]:checked~[data-s="0"]:not(:checked)):has([data-p]:checked~[data-s="1"]:checked):has([data-p]:checked~[data-s="2"]:not(:checked)):has([data-p]:checked~[data-s="3"]:checked) #say-5,
+#agents-board:has([data-p]:checked~[data-s="0"]:not(:checked)):has([data-p]:checked~[data-s="1"]:not(:checked)):has([data-p]:checked~[data-s="2"]:checked):has([data-p]:checked~[data-s="3"]:checked) #say-6,
+#agents-board:has([data-p]:checked~[data-s="0"]:checked):has([data-p]:checked~[data-s="1"]:not(:checked)):has([data-p]:checked~[data-s="2"]:not(:checked)):has([data-p]:checked~[data-s="3"]:checked) #say-7,
+#agents-board:has([data-p]:checked~[data-s="0"]:not(:checked)):has([data-p]:checked~[data-s="1"]:checked):has([data-p]:checked~[data-s="2"]:checked):has([data-p]:checked~[data-s="3"]:not(:checked)) #say-8,
+#agents-board:has([data-p]:checked~[data-s="0"]:checked):has([data-p]:checked~[data-s="1"]:not(:checked)):has([data-p]:checked~[data-s="2"]:checked):has([data-p]:checked~[data-s="3"]:not(:checked)) #say-9,
+#agents-board:has([data-p]:checked~[data-s="0"]:checked):has([data-p]:checked~[data-s="1"]:checked):has([data-p]:checked~[data-s="2"]:not(:checked)):has([data-p]:checked~[data-s="3"]:not(:checked)) #say-10,
+#agents-board:has([data-p]:checked~[data-s="0"]:not(:checked)):has([data-p]:checked~[data-s="1"]:not(:checked)):has([data-p]:checked~[data-s="2"]:not(:checked)):has([data-p]:checked~[data-s="3"]:checked) #say-11,
+#agents-board:has([data-p]:checked~[data-s="0"]:not(:checked)):has([data-p]:checked~[data-s="1"]:checked):has([data-p]:checked~[data-s="2"]:not(:checked)):has([data-p]:checked~[data-s="3"]:not(:checked)) #say-12,
+#agents-board:has([data-p]:checked~[data-s="0"]:not(:checked)):has([data-p]:checked~[data-s="1"]:not(:checked)):has([data-p]:checked~[data-s="2"]:checked):has([data-p]:checked~[data-s="3"]:not(:checked)) #say-13,
+#agents-board:has([data-p]:checked~[data-s="0"]:checked):has([data-p]:checked~[data-s="1"]:not(:checked)):has([data-p]:checked~[data-s="2"]:not(:checked)):has([data-p]:checked~[data-s="3"]:not(:checked)) #say-14,
+#agents-board:has([data-p]:checked~[data-s="0"]:not(:checked)):has([data-p]:checked~[data-s="1"]:not(:checked)):has([data-p]:checked~[data-s="2"]:not(:checked)):has([data-p]:checked~[data-s="3"]:not(:checked)) #say-15 {
 	display: inline;
 }
 
 @media (min-width: 900px) {
+	/* Wide: left to right, the notebook, the streams on their strands, the
+	 * fan, the agents one above another, and the bubble beside the one
+	 * speaking. */
 	#agents-board {
-		grid-template-columns: 260px minmax(0, 1fr) 260px;
-		grid-template-rows: auto auto;
-		row-gap: 22px;
+		grid-template-columns: 240px 266px minmax(56px, 1fr) 112px minmax(0, 300px);
+		grid-template-rows: repeat(24, 18.5px);
 	}
 	#agents-book {
 		grid-column: 1;
-		grid-row: 1;
-		width: 260px;
+		grid-row: 1 / span 20;
+		align-self: start;
+		width: 240px;
+		margin: 0;
 	}
-	#share-rows {
-		grid-column: 2;
-		grid-row: 1;
-		grid-template-rows: repeat(4, 1fr);
+	#share-0-row,
+	[data-s="0"] {
+		grid-area: 1 / 2 / span 5 / 3;
 	}
-	/* Wide: each name is written on its strand, just before its switch. */
-	[id^="share-"][id$="-line"] {
-		top: 70%;
+	#share-1-row,
+	[data-s="1"] {
+		grid-area: 6 / 2 / span 5 / 3;
 	}
+	#share-2-row,
+	[data-s="2"] {
+		grid-area: 11 / 2 / span 5 / 3;
+	}
+	#share-3-row,
+	[data-s="3"] {
+		grid-area: 16 / 2 / span 5 / 3;
+	}
+	/* Each name is written on its strand, just before its switch. */
 	[id^="share-"][id$="-tag"] {
-		left: 22px;
-		bottom: calc(30% + 3px);
-	}
-	[id^="share-"][id$="-switch"] {
-		left: 196px;
+		top: auto;
 		right: auto;
-	}
-	[id^="share-"][id$="-out"] {
-		left: 284px;
-		width: auto;
-	}
-	#share-rows [id$="-knot"] {
-		top: -4px;
-		width: 56px;
-		height: 40px;
-	}
-	[id^="share-"][id$="-label"] {
-		font-size: 24px;
+		left: 18px;
+		bottom: calc(40% + 3px);
+		flex-direction: row;
+		gap: 6px;
 	}
 	[id^="share-"][id$="-icon"] {
 		width: 40px;
 		height: 40px;
 	}
-	#agent {
-		grid-column: 3;
-		grid-row: 1;
-		width: 250px;
+	[id^="share-"][id$="-label"] {
+		font-size: 24px;
 	}
-	/* under the switches, its tail up towards the agent, wide enough that
-	 * every piece of advice takes two lines */
+	[id^="share-"][id$="-line"] {
+		top: 60%;
+		bottom: auto;
+		left: 0;
+		right: 0;
+		width: auto;
+		height: 0;
+	}
+	[id^="share-"][id$="-switch"] {
+		top: -24px;
+		left: 168px;
+		width: 88px;
+		height: 48px;
+	}
+	[id^="share-"][id$="-out"] {
+		top: -1px;
+		bottom: auto;
+		left: 256px;
+		right: 0;
+		border-left: 0;
+		border-top: 2px solid var(--pen-violet);
+	}
+	[id^="share-"][id$="-knot"] {
+		top: -20px;
+		bottom: auto;
+		left: 254px;
+	}
+	[data-w] {
+		--a: calc((var(--n, 0) * 5 + 3) / 24 * 100%);
+		--b: calc((var(--m, 0) * 8 + 4) / 24 * 100% + (var(--n, 0) - 1.5) * 9px);
+		--x: calc(16% + var(--n, 0) * 20%);
+		--y: 50%;
+		grid-area: 1 / 3 / -1 / 4;
+		top: min(var(--a), var(--b));
+		left: 0;
+		width: 100%;
+		height: max(var(--a) - var(--b), var(--b) - var(--a));
+		clip-path: inset(0 100% 0 0);
+	}
+	[data-w]::before {
+		border-width: var(--t) var(--t) 0 0;
+		border-radius: 0 12px 0 0;
+	}
+	[data-w]::after {
+		border-width: 0 0 var(--t) var(--t);
+		border-radius: 0 0 0 12px;
+	}
+	[data-w][data-left] {
+		scale: none;
+	}
+	[data-w][data-up] {
+		scale: 1 -1;
+	}
+	/* Places lies level with the coach: its wire runs straight across. */
+	#wire-0-0 {
+		--b: var(--a);
+	}
+	#wire-0-0::before {
+		display: none;
+	}
+	#wire-0-0::after {
+		top: calc(var(--t) / -2);
+		left: 0;
+		width: 100%;
+		height: 0;
+		border-width: var(--t) 0 0;
+		border-radius: 0;
+	}
+	[data-agent] {
+		align-items: flex-start;
+		justify-content: center;
+		padding: 0;
+	}
+	#agent-0,
+	#pick-0 {
+		grid-area: 1 / 4 / span 8 / 5;
+	}
+	#agent-1,
+	#pick-1 {
+		grid-area: 9 / 4 / span 8 / 5;
+	}
+	#agent-2,
+	#pick-2 {
+		grid-area: 17 / 4 / span 8 / 5;
+	}
+	[data-agent] > [data-part="art"] {
+		width: 100px;
+		margin-left: -9px;
+	}
+	[data-agent] > [id$="-name"] {
+		margin-left: 6px;
+	}
+	/* beside the agent speaking, its tail pointing at it */
 	#say-bubble {
-		grid-column: 2 / -1;
-		grid-row: 2;
-		justify-self: start;
-		max-width: min(100%, 32rem);
-	}
-	/* Two lines, whatever it says, so tomorrow under it never jumps. */
-	#say {
-		min-height: 2.36em;
+		grid-area: 1 / 5 / -1 / 6;
+		align-self: start;
+		margin: 0 0 0 18px;
+		translate: 0 calc(var(--k) * 148px + 14px);
+		transition: translate 0.45s cubic-bezier(0.3, 1.2, 0.5, 1);
 	}
 	#say-bubble::after {
-		right: 96px;
+		left: -13px;
+		top: 38px;
+		border-top: 0;
+		border-bottom: 2px solid var(--ink);
+		transform: skewY(-12deg) rotate(45deg);
+		transition: none;
+	}
+	#say {
+		min-height: 3.54em;
+		font-size: clamp(23px, 1vw + 12px, 28px);
 	}
 }
 
@@ -1204,15 +1481,16 @@ html[data-spine="moving"] #vault-lock [data-part="shackle"] {
 :root[data-theme="dark"] #tomorrow [data-hi] {
 	background: color-mix(in srgb, var(--hi) 92%, transparent);
 }
-/* The way tomorrow goes: as today, or changed by what is shared. */
-#home:has(#share-0:checked) #tomorrow [data-was="0"],
-#home:has(#share-1:checked) #tomorrow [data-was="1"],
-#home:has(#share-2:checked) #tomorrow [data-was="2"],
-#home:has(#share-3:checked) #tomorrow [data-was="3"],
-#home:has(#share-0:not(:checked)) #tomorrow [data-will="0"],
-#home:has(#share-1:not(:checked)) #tomorrow [data-will="1"],
-#home:has(#share-2:not(:checked)) #tomorrow [data-will="2"],
-#home:has(#share-3:not(:checked)) #tomorrow [data-will="3"] {
+/* The way tomorrow goes: as today, or changed by what the picked agent may
+ * read. */
+#home:has([data-p]:checked ~ [data-s="0"]:checked) #tomorrow [data-was="0"],
+#home:has([data-p]:checked ~ [data-s="1"]:checked) #tomorrow [data-was="1"],
+#home:has([data-p]:checked ~ [data-s="2"]:checked) #tomorrow [data-was="2"],
+#home:has([data-p]:checked ~ [data-s="3"]:checked) #tomorrow [data-was="3"],
+#home:has([data-p]:checked ~ [data-s="0"]:not(:checked)) #tomorrow [data-will="0"],
+#home:has([data-p]:checked ~ [data-s="1"]:not(:checked)) #tomorrow [data-will="1"],
+#home:has([data-p]:checked ~ [data-s="2"]:not(:checked)) #tomorrow [data-will="2"],
+#home:has([data-p]:checked ~ [data-s="3"]:not(:checked)) #tomorrow [data-will="3"] {
 	opacity: 0;
 }
 /* With motion, a change lands with the spark: the old way goes, the new
@@ -1228,21 +1506,21 @@ html[data-spine="moving"] #tomorrow [data-will] > [data-prop] {
 html[data-spine="moving"] #tomorrow [data-will] > [data-hi] {
 	transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.3, 1);
 }
-html[data-spine="moving"] #home:has(#share-0:not(:checked)) #tomorrow [data-will="0"] > [data-prop],
-html[data-spine="moving"] #home:has(#share-1:not(:checked)) #tomorrow [data-will="1"] > [data-prop],
-html[data-spine="moving"] #home:has(#share-2:not(:checked)) #tomorrow [data-will="2"] > [data-prop],
-html[data-spine="moving"] #home:has(#share-3:not(:checked)) #tomorrow [data-will="3"] > [data-prop] {
+html[data-spine="moving"] #home:has([data-p]:checked ~ [data-s="0"]:not(:checked)) #tomorrow [data-will="0"] > [data-prop],
+html[data-spine="moving"] #home:has([data-p]:checked ~ [data-s="1"]:not(:checked)) #tomorrow [data-will="1"] > [data-prop],
+html[data-spine="moving"] #home:has([data-p]:checked ~ [data-s="2"]:not(:checked)) #tomorrow [data-will="2"] > [data-prop],
+html[data-spine="moving"] #home:has([data-p]:checked ~ [data-s="3"]:not(:checked)) #tomorrow [data-will="3"] > [data-prop] {
 	transform: scale(0.3);
 }
-html[data-spine="moving"] #home:has(#share-0:not(:checked)) #tomorrow [data-will="0"] > [data-hi],
-html[data-spine="moving"] #home:has(#share-1:not(:checked)) #tomorrow [data-will="1"] > [data-hi],
-html[data-spine="moving"] #home:has(#share-2:not(:checked)) #tomorrow [data-will="2"] > [data-hi] {
+html[data-spine="moving"] #home:has([data-p]:checked ~ [data-s="0"]:not(:checked)) #tomorrow [data-will="0"] > [data-hi],
+html[data-spine="moving"] #home:has([data-p]:checked ~ [data-s="1"]:not(:checked)) #tomorrow [data-will="1"] > [data-hi],
+html[data-spine="moving"] #home:has([data-p]:checked ~ [data-s="2"]:not(:checked)) #tomorrow [data-will="2"] > [data-hi] {
 	transform: rotate(-0.6deg) scaleX(0);
 }
-html[data-spine="moving"] #home:has(#share-0:checked) #tomorrow :is([data-was="0"], [data-will="0"], [data-will="0"] > :is([data-prop], [data-hi])),
-html[data-spine="moving"] #home:has(#share-1:checked) #tomorrow :is([data-was="1"], [data-will="1"], [data-will="1"] > :is([data-prop], [data-hi])),
-html[data-spine="moving"] #home:has(#share-2:checked) #tomorrow :is([data-was="2"], [data-will="2"], [data-will="2"] > :is([data-prop], [data-hi])),
-html[data-spine="moving"] #home:has(#share-3:checked) #tomorrow :is([data-was="3"], [data-will="3"], [data-will="3"] > [data-prop]) {
+html[data-spine="moving"] #home:has([data-p]:checked ~ [data-s="0"]:checked) #tomorrow :is([data-was="0"], [data-will="0"], [data-will="0"] > :is([data-prop], [data-hi])),
+html[data-spine="moving"] #home:has([data-p]:checked ~ [data-s="1"]:checked) #tomorrow :is([data-was="1"], [data-will="1"], [data-will="1"] > :is([data-prop], [data-hi])),
+html[data-spine="moving"] #home:has([data-p]:checked ~ [data-s="2"]:checked) #tomorrow :is([data-was="2"], [data-will="2"], [data-will="2"] > :is([data-prop], [data-hi])),
+html[data-spine="moving"] #home:has([data-p]:checked ~ [data-s="3"]:checked) #tomorrow :is([data-was="3"], [data-will="3"], [data-will="3"] > [data-prop]) {
 	transition-delay: var(--arrive);
 }
 /* Drawn by script, tomorrow keeps its own ink, so it is finished
@@ -1776,34 +2054,25 @@ section[id^="support-topic-"] h2,
 		transform: translate(-0.5px, 0.3px) rotate(-0.2deg);
 	}
 }
-@keyframes knot {
-	from {
-		opacity: 0;
-		transform: scale(0.3);
-	}
-}
 @media (prefers-reduced-motion: no-preference) {
-	html[data-spine="moving"] #share-rows [id$="-knot"] {
-		animation: knot 0.45s cubic-bezier(0.3, 1.7, 0.5, 1);
-	}
-	#agent[data-gulp="a"] > #agent-figure {
+	[data-agent][data-gulp="a"] [data-part="figure"] {
 		animation: gulp-a 0.5s ease-out;
 	}
-	#agent[data-gulp="b"] > #agent-figure {
+	[data-agent][data-gulp="b"] [data-part="figure"] {
 		animation: gulp-b 0.5s ease-out;
 	}
-	#agent[data-mood="frown"] > #agent-figure {
+	[data-agent][data-mood="frown"] [data-part="figure"] {
 		animation: shrug 0.55s ease-out;
 	}
 	html[data-spine="moving"] #vault-lock[data-shut] > [data-part="lock"] {
 		animation: click 0.45s ease-out;
 		transform-origin: 80% 65%;
 	}
-	html[data-spine] :is(#agent-body, #agents-notebook, #start-mark > div) {
+	html[data-spine] :is([data-p]:checked ~ [data-agent] [data-part="body"], #agents-notebook, #start-mark > div) {
 		animation: boil 0.75s steps(1) infinite;
 	}
 	/* Held while the line is drawing: a scroll frame never pays for the boil. */
-	html[data-run] :is(#agent-body, #agents-notebook, #start-mark > div) {
+	html[data-run] :is([data-agent] [data-part="body"], #agents-notebook, #start-mark > div) {
 		animation-play-state: paused;
 	}
 }

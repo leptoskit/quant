@@ -238,19 +238,39 @@ mod tests {
 	}
 
 	#[test]
-	fn calls_and_sleep_start_shared() {
+	fn each_agent_starts_with_grants_of_its_own() {
 		let home = render_page(routes::Route::Home);
-		for (id, on) in [
-			("share-0", false),
-			("share-1", true),
-			("share-2", false),
-			("share-3", true),
-		] {
-			assert_eq!(checked(&home, id), Some(on), "{id}");
+		// The coach reads places and sleep, the planner calls, the writer
+		// nothing, and the coach is picked.
+		for (agent, grants) in [
+			[true, false, false, true],
+			[false, true, false, false],
+			[false; 4],
+		]
+		.into_iter()
+		.enumerate()
+		{
+			for (stream, on) in grants.into_iter().enumerate() {
+				let id = format!("grant-{agent}-{stream}");
+				assert_eq!(checked(&home, &id), Some(on), "{id}");
+				assert!(
+					tag(&home, &id).is_some_and(|tag| tag.contains("aria-label=")),
+					"{id} names its agent and stream"
+				);
+			}
+			let pick = format!("pick-{agent}");
+			assert_eq!(checked(&home, &pick), Some(agent == 0), "{pick}");
+			let radio = tag(&home, &pick).expect("a radio for each agent");
+			assert!(radio.contains("type=\"radio\"") && radio.contains("name=\"agent\""));
+			assert!(home.contains(&format!("for=\"{pick}\"")), "{pick} is named");
 		}
-		assert_eq!(home.matches("role=\"switch\"").count(), 4);
-		assert!(home.contains("for=\"share-3\""));
-		assert!(!home.contains("type=\"radio\""), "the day needs no picker");
+		assert_eq!(home.matches("role=\"switch\"").count(), 12);
+		assert_eq!(home.matches("type=\"radio\"").count(), 3);
+		// An agent's radio comes before its switches, its wires and its
+		// drawing, so the stylesheet reads its grants with `~`.
+		let order = ["pick-1", "grant-1-0", "grant-1-3", "wire-1-0", "agent-1"]
+			.map(|id| home.find(&format!("id=\"{id}\"")).expect(id));
+		assert!(order.is_sorted(), "{order:?}");
 	}
 
 	#[test]
@@ -269,8 +289,6 @@ mod tests {
 			"vault-book",
 			"agents-head",
 			"agents-book",
-			"share-0-line",
-			"share-3-line",
 			"say-bubble",
 			"tomorrow-sheet",
 			"payoff-head",
@@ -301,7 +319,12 @@ mod tests {
 			tag(&home, "share-2-switch")
 				.is_some_and(|tag| tag.contains("data-tail=\"2=500,500:g\""))
 		);
-		assert!(tag(&home, "agent").is_some_and(|tag| tag.contains(":b")));
+		// On phones each strand runs in along the top of its switch and out
+		// underneath it to the fan.
+		assert!(
+			tag(&home, "share-2-out")
+				.is_some_and(|tag| tag.contains("data-tail-narrow=\"2=500,1000\""))
+		);
 		// Tomorrow goes each stream's way both as today and changed, and
 		// draws both, for the stylesheet to choose between.
 		let tomorrow = tag(&home, "tomorrow-sheet").expect("tomorrow");
