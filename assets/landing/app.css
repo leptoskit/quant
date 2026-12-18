@@ -72,6 +72,7 @@
 		--pen-violet: #8f85ff;
 		--pen-coral: #ff8a6b;
 		--agent-dark: #0c0b22;
+		--agent-dim: 0.5;
 		--dot: rgb(242 239 230 / 0.09);
 		--shadow: 0 1px 0 rgb(0 0 0 / 0.4), 0 18px 40px -20px rgb(0 0 0 / 0.8);
 	}
@@ -92,6 +93,7 @@
 	--pen-violet: #8f85ff;
 	--pen-coral: #ff8a6b;
 	--agent-dark: #0c0b22;
+	--agent-dim: 0.5;
 	--dot: rgb(242 239 230 / 0.09);
 	--shadow: 0 1px 0 rgb(0 0 0 / 0.4), 0 18px 40px -20px rgb(0 0 0 / 0.8);
 }
@@ -921,6 +923,12 @@ html[data-spine="moving"] #vault-lock [data-part="shackle"] {
 	height: 40px;
 	border-radius: 22px;
 }
+/* On the narrowest phones the four switches shrink to keep apart. */
+@media (max-width: 359px) {
+	[id^="share-"][id$="-switch"] {
+		scale: 0.82;
+	}
+}
 [id^="share-"][id$="-switch"] > div {
 	position: absolute;
 	inset: 0;
@@ -1127,6 +1135,16 @@ html[data-spine="moving"] #vault-lock [data-part="shackle"] {
 [data-s]:checked ~ [data-agent] > [data-part="art"]::before {
 	opacity: 0;
 }
+/* On a dark page the dark barely shows, so the agent dims as well. */
+[data-agent] > [data-part="art"] {
+	opacity: var(--agent-dim, 1);
+	transition:
+		scale 0.3s cubic-bezier(0.3, 1.4, 0.5, 1),
+		opacity 0.5s;
+}
+[data-s]:checked ~ [data-agent] > [data-part="art"] {
+	opacity: 1;
+}
 [data-agent] > [id$="-name"] {
 	padding: 1px 8px 3px;
 	border-radius: 255px 16px 225px 16px / 16px 225px 16px 255px;
@@ -1139,7 +1157,9 @@ html[data-spine="moving"] #vault-lock [data-part="shackle"] {
 	background: var(--hi);
 	color: var(--on-hi);
 }
-[data-p]:focus-visible ~ [data-agent] {
+/* Arrow keys move between the agents, and WebKit does not count that as
+ * visible focus: so any focus shows, on the agent already picked. */
+[data-p]:focus ~ [data-agent] {
 	outline: 3px dashed var(--violet);
 	outline-offset: 2px;
 	border-radius: 14px;
@@ -1165,6 +1185,19 @@ html[data-spine="moving"] #vault-lock [data-part="shackle"] {
 [data-s]:checked ~ [data-agent][data-mood="happy"] :is([data-part="happy"], [data-part="sparks"]),
 [data-s]:checked ~ [data-agent][data-mood="frown"] [data-part="frown"] {
 	opacity: 1;
+}
+
+/* What one stream carries, riding its strand to the agent. */
+#agents-board > [id^="share-"][id$="-token"] {
+	position: absolute;
+	top: 0;
+	left: 0;
+	z-index: 6;
+	pointer-events: none;
+	width: 48px;
+	height: 48px;
+	opacity: 0;
+	will-change: transform, opacity;
 }
 
 /* What the picked agent says: a speech bubble under the agents, its tail
@@ -1324,6 +1357,21 @@ html[data-spine="moving"] #vault-lock [data-part="shackle"] {
 	}
 	[data-w][data-up] {
 		scale: 1 -1;
+	}
+	/* Places lies level with the coach: its wire runs straight across. */
+	#wire-0-0 {
+		--b: var(--a);
+	}
+	#wire-0-0::before {
+		display: none;
+	}
+	#wire-0-0::after {
+		top: calc(var(--t) / -2);
+		left: 0;
+		width: 100%;
+		height: 0;
+		border-width: var(--t) 0 0;
+		border-radius: 0;
 	}
 	[data-agent] {
 		align-items: flex-start;

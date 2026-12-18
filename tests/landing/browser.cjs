@@ -8,8 +8,9 @@
 //
 // The home page is one line drawn by scrolling. Its checks (the line advances
 // and rewinds, the dot stays in view, each switch flip changes what reaches
-// the agent, its face and its suggestion with no scrolling, reduced motion is
-// complete and still, a resize re-measures) run in Chromium and WebKit.
+// the picked agent, its face and its suggestion with no scrolling, picking
+// another agent changes the advice and tomorrow, reduced motion is complete
+// and still, a resize re-measures) run in Chromium and WebKit.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -138,7 +139,7 @@ async function checkContrast(page) {
       ? getComputedStyle(wash.parentElement).getPropertyValue('--night').trim().match(/\w\w/g).map(hex => parseInt(hex, 16))
       : null;
     const selectors = ['#hero-lede span', '#day-note', '#moment-0-ask', '#moment-0-answer', '#moment-3-answer',
-      '#day-night [data-note]', '#vault-words p span', '#vault-privacy', '#share-0-label', '#say-0', '#say-11',
+      '#day-night [data-note]', '#vault-words p span', '#vault-privacy', '#share-0-label', '#agent-0-name', '#agent-1-name', '#say-0', '#say-11',
       '#payoff-note', '#payoff-title',
       '#start-status span', '#start-consent > span', '#start-guide', '#film-play > span:last-child'];
     return selectors.flatMap(selector => {
@@ -157,32 +158,67 @@ async function checkContrast(page) {
   assert.deepEqual(low, [], 'text contrast is at least 4.5:1');
 }
 
-// "You choose what each one sees": four switches, calls and sleep on. An
-// "on" strand runs through to the agent, an "off" one stops in a scribble,
-// and the one suggestion follows what is shared. `live` is false without
-// script, where the suggestion is CSS alone and nothing writes the live
-// region.
-const DEFAULTS = [false, true, false, true];
+// "You choose what each one sees": three agents, each with its own four
+// grants. Each grant's wire runs from its stream to its agent while it is
+// on; an agent given nothing sits in the dark. One agent is picked: the
+// four switches show and set its grants, it speaks the one suggestion, and
+// tomorrow follows what it may read. `live` is false without script, where
+// all of this is CSS alone and nothing writes the live region.
+const ROLES = ['coach', 'planner', 'writer'];
+const GRANTS = [[1, 0, 0, 1], [0, 1, 0, 0], [0, 0, 0, 0]];
 
-// Tomorrow shows each stream's change exactly while it is shared, and today's
-// way otherwise: with motion a change may still be landing, so wait for it.
+// What the picked agent says for the streams it may read, as payoff.rs has it.
+const ADVICE = {
+  '0123': 'A walk, calls before four, screens off by 11.',
+  '013': 'A walk and an earlier call win back your sleep.',
+  '123': 'Late calls and screens cost you an hour of sleep.',
+  '023': 'Walk more, screen less: you sleep deeper.',
+  '012': 'Your calls run shorter on days you walk.',
+  '13': 'Late calls cost you 40 min of sleep.',
+  '23': 'Screens after 11 cost you sleep.',
+  '03': 'You sleep deeper on days you walk.',
+  '12': 'Late calls keep you on screens past 11.',
+  '02': 'A walk at lunch cuts your screen time.',
+  '01': 'Your best calls come after a walk.',
+  '3': 'Lights out by 11 suits you.',
+  '1': 'Your calls run long after four.',
+  '2': 'Your screen stays on long past 11.',
+  '0': 'You walk least on office days.',
+  '': 'Nothing shared. Nothing seen.',
+};
+const says = grants => ADVICE[grants.flatMap((on, stream) => on ? [stream] : []).join('')];
+
+// Tomorrow shows each stream's change exactly while the picked agent may read
+// it, and today's way otherwise: with motion a change may still be landing,
+// so wait for it.
 const tomorrowFollows = page => page.waitForFunction(() => [0, 1, 2, 3].every(stream => {
-  const on = document.querySelector(`#share-${stream}`).checked;
+  const agent = document.querySelector('[data-p]:checked').id.slice(5);
+  const on = document.querySelector(`#grant-${agent}-${stream}`).checked;
   const seen = way => Number(getComputedStyle(document.querySelector(`#tomorrow [data-${way}="${stream}"]`)).opacity);
   return on ? seen('will') === 1 && seen('was') === 0 : seen('will') === 0 && seen('was') === 1;
 }), null, { timeout: 5000 });
 
-// Sets the switches to `want` by clicking them, as a visitor would.
+const pickedAgent = page => page.evaluate(() => Number(document.querySelector('[data-p]:checked').id.slice(5)));
+
+// Picks an agent by clicking it, as a visitor would: its radio lies over it.
+async function pick(page, agent) {
+  await page.locator(`#pick-${agent}`).click({ noWaitAfter: true });
+  assert.equal(await pickedAgent(page), agent);
+}
+
+// Sets the picked agent's grants to `want` by clicking its switches.
 async function share(page, want) {
+  const agent = await pickedAgent(page);
   for (const [stream, on] of want.entries()) {
-    if (await page.locator(`#share-${stream}`).isChecked() !== Boolean(on)) {
-      await page.locator(`#share-${stream}-switch input`).click({ noWaitAfter: true });
+    if (await page.locator(`#grant-${agent}-${stream}`).isChecked() !== Boolean(on)) {
+      await page.locator(`#grant-${agent}-${stream}`).click({ noWaitAfter: true });
     }
   }
 }
 
 // For nothing shared, each stream alone, and all four, tomorrow shows exactly
-// the changes for the streams shared, then the defaults come back.
+// the changes for the streams the picked agent may read; then the coach's
+// grants come back.
 async function checkTomorrow(page, label) {
   for (const want of [[0, 0, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1], [1, 1, 1, 1]]) {
     await share(page, want);
@@ -190,28 +226,48 @@ async function checkTomorrow(page, label) {
       throw new Error(`${label}: tomorrow shows the changes for ${want.join('')}: ${error.message}`);
     });
   }
-  await share(page, DEFAULTS);
+  await share(page, GRANTS[0]);
   await tomorrowFollows(page);
 }
 
-const shrugs = page => page.locator('#agent-lids').evaluate(el => Number(getComputedStyle(el).opacity));
+// Every agent's grants and what shows of them: a wire from each granted
+// stream to the agent, drawn in full, and none from the others; an agent
+// given nothing in the dark, any other in the light.
+const board = page => page.evaluate(() => [0, 1, 2].map(agent => {
+  const art = document.querySelector(`#agent-${agent} [data-part="art"]`);
+  return {
+    grants: [0, 1, 2, 3].map(stream => +document.querySelector(`#grant-${agent}-${stream}`).checked),
+    wires: [0, 1, 2, 3].map(stream => {
+      const clip = getComputedStyle(document.querySelector(`#wire-${agent}-${stream}`)).clipPath;
+      return clip.includes('100%') ? 0 : clip === 'inset(-4px)' ? 1 : -1;
+    }),
+    dark: Number(getComputedStyle(art, '::before').opacity) === 1 ? 1 : Number(getComputedStyle(art, '::before').opacity) === 0 ? 0 : -1,
+  };
+}));
+const drawn = grants => grants.map(own => ({ grants: own, wires: own, dark: own.some(Boolean) ? 0 : 1 }));
+// Waits for the board to show `grants`: wires take a moment to draw.
+async function showsGrants(page, grants, what) {
+  const want = JSON.stringify(drawn(grants));
+  let seen;
+  for (const until = Date.now() + 4000; Date.now() < until; await page.waitForTimeout(50)) {
+    seen = JSON.stringify(await board(page));
+    if (seen === want) return;
+  }
+  throw new Error(`${what}: the board shows ${seen}, not ${want}`);
+}
 
 async function checkSwitches(page, { live = true } = {}) {
-  const switches = page.getByRole('switch');
-  assert.deepEqual(await switches.evaluateAll(nodes => nodes.map(node => node.labels[0].textContent)), STREAMS);
-  const states = () => page.locator('#share-rows > li').evaluateAll(rows => rows.map(row => {
-    const shown = selector => row.querySelector(selector).checkVisibility();
-    return {
-      on: row.querySelector('input').checked,
-      reaches: shown('[id$="-wire"]'),
-      stops: shown('[id$="-knot"]'),
-      said: [...row.querySelectorAll('[id$="-yes"], [id$="-no"]')].filter(el => el.checkVisibility()).map(el => el.textContent),
-    };
-  }));
-  const row = (on, name) => ({
-    on, reaches: on, stops: !on, said: [on ? `${name}: the agent can read it.` : `${name}: the agent sees nothing.`],
-  });
-  assert.deepEqual(await states(), STREAMS.map((name, index) => row(DEFAULTS[index], name)));
+  const grants = GRANTS.map(own => [...own]);
+  // The agents are three radios named by their jobs, the coach picked.
+  const radios = page.getByRole('radio');
+  assert.deepEqual(await radios.evaluateAll(nodes => nodes.map(node => node.labels[0].textContent)), ROLES);
+  assert.deepEqual(await radios.evaluateAll(nodes => nodes.map(node => node.checked)), [true, false, false]);
+  // Only the picked agent's four switches are there, each naming its stream
+  // and its agent, and showing that agent's grants.
+  const switches = async () => page.getByRole('switch').evaluateAll(nodes => nodes.map(node => [node.getAttribute('aria-label'), +node.checked]));
+  const shows = async agent => assert.deepEqual(await switches(),
+    STREAMS.map((name, stream) => [`${name}, for the ${ROLES[agent]}`, grants[agent][stream]]),
+    `the switches are the ${ROLES[agent]}'s`);
   // The suggestion shows exactly one piece of advice. The live region stays
   // quiet on load and says each change politely.
   const advice = async (expected, { said = true } = {}) => {
@@ -221,111 +277,132 @@ async function checkSwitches(page, { live = true } = {}) {
     }, expected);
     if (live && said) await page.waitForFunction(text => document.querySelector('#say-live').textContent === text, expected);
   };
-  // What reaches the agent: a strand's last part shows only while it is on.
-  const reaches = async (stream, on) => {
-    if (!live) return;
-    await page.waitForFunction(([stream, on]) => {
-      const tail = document.querySelector(`#spine-${stream}-c`);
-      if (!tail) return false;
-      const opacity = Number(getComputedStyle(tail).opacity);
-      return on ? opacity > 0.5 : opacity === 0;
-    }, [stream, on]);
+  const agrees = async (agent, what, options) => {
+    await shows(agent);
+    await showsGrants(page, grants, what);
+    await advice(says(grants[agent]), options);
+    await tomorrowFollows(page);
   };
-  await advice('Late calls cost you 40 min of sleep.', { said: false });
-  await tomorrowFollows(page);
-  await reaches(3, true);
-  await reaches(1, true);
-  await reaches(0, false);
-  assert.equal(await shrugs(page), 0, 'the agent has something to go on');
 
-  const calls = page.getByRole('switch', { name: 'Calls' });
+  // The opening state: three agents, three different shares, all drawn at
+  // once, and the coach speaking for its walk and its sleep.
+  await agrees(0, 'the opening shares', { said: false });
+  assert.equal(says(grants[0]), 'You sleep deeper on days you walk.');
+
+  // A flip changes only the picked agent's grant and wire, by keyboard too.
+  const calls = page.locator('#grant-0-1');
   await calls.focus();
   await page.keyboard.press('Space');
-  assert(!(await calls.isChecked()));
-  assert(await page.locator('#share-1-switch').evaluate(el => getComputedStyle(el).outlineStyle === 'dashed'),
-    'the switch shows keyboard focus');
-  assert.deepEqual((await states())[1], row(false, 'Calls'));
-  await advice('Lights out by 11 suits you.');
-  await tomorrowFollows(page);
-  await reaches(1, false);
-  // The name toggles its switch too.
-  await page.locator('#share-3-label').click();
-  assert(!(await page.getByRole('switch', { name: 'Sleep' }).isChecked()));
-  await advice('Nothing shared. Nothing seen.');
-  await tomorrowFollows(page);
-  await reaches(3, false);
-  await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('#agent-lids')).opacity) === 1);
-  assert.deepEqual(await states(), STREAMS.map(name => row(false, name)));
-  await calls.press('Space');
-  await advice('Your calls run long after four.');
-  await tomorrowFollows(page);
-  // Put the defaults back.
-  await page.locator('#share-3-label').click();
-  await advice('Late calls cost you 40 min of sleep.');
-  assert.deepEqual(await states(), STREAMS.map((name, index) => row(DEFAULTS[index], name)));
+  grants[0][1] = 1;
+  assert(await calls.evaluate(el => getComputedStyle(el).outlineStyle === 'dashed'), 'the switch shows keyboard focus');
+  await agrees(0, 'the coach given calls');
+
+  // Picking another agent, by the arrow keys, shows its grants on the
+  // switches and its advice, and tomorrow follows it.
+  await page.locator('#pick-0').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await pickedAgent(page), 1);
+  assert(await page.locator('#agent-1').evaluate(el => getComputedStyle(el).outlineStyle === 'dashed'), 'the picked agent shows keyboard focus');
+  await agrees(1, 'the planner picked');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'grant-1-0', 'Tab goes on to the planner\'s switches');
+
+  // The writer starts with nothing: it says so, and sits in the dark until
+  // it is given something; then the dark lifts.
+  await pick(page, 2);
+  await agrees(2, 'the writer picked');
+  await page.locator('#grant-2-2').click({ noWaitAfter: true });
+  grants[2][2] = 1;
+  await agrees(2, 'the writer given screen');
+
+  // Each agent remembers its own grants.
+  await pick(page, 0);
+  await agrees(0, 'the coach again');
+  await pick(page, 1);
+  await agrees(1, 'the planner again');
+
+  // Put the opening state back.
+  await pick(page, 2);
+  await page.locator('#grant-2-2').click({ noWaitAfter: true });
+  grants[2][2] = 0;
+  await pick(page, 0);
+  await page.locator('#grant-0-1').click({ noWaitAfter: true });
+  grants[0][1] = 0;
+  await agrees(0, 'the opening shares again');
 }
 
-// With the switches in view and no more scrolling, each flip shows: the
-// drawing travels along its strand into the agent (or the strand snaps back
-// to a scribble), the agent's face changes, and so does the suggestion; the
-// switch, the agent and the suggestion are all in the window.
+// With the board in view and no more scrolling, each flip and each pick
+// shows: a drawing travels along its strand into the picked agent (or its
+// wire pulls back), the agent's face changes, and so does the suggestion; a
+// spark leaves the agent speaking for tomorrow, which changes; the switch,
+// the agents and the suggestion are all in the window.
 async function checkFlips(page, label) {
-  await page.locator('#share-rows').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await page.locator('#agents-board').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await settle(page);
   const scroll = await page.evaluate(() => scrollY);
-  // The strands already reach the agent: each shared one is drawn to its end.
+  // The strands already reach the board: each shared one is drawn to its end.
   const drawnTo = stream => page.evaluate(stream => {
-    const tail = document.querySelector(`#spine-${stream}-c`);
+    const tail = document.querySelector(`#spine-${stream}-b`);
     return parseFloat(tail.getAttribute('stroke-dashoffset')) <= 1.5 ? 1 : 0;
   }, stream);
-  for (const stream of [1, 3]) assert.equal(await drawnTo(stream), 1, `${label}: strand ${stream} reaches the agent in view`);
+  for (const stream of [0, 1, 3]) assert.equal(await drawnTo(stream), 1, `${label}: strand ${stream} reaches the agents in view`);
   const look = async () => ({
     ...await page.evaluate(() => ({
-      mood: document.querySelector('#agent').getAttribute('data-mood') || '',
       said: [...document.querySelectorAll('#say > span')].find(el => el.checkVisibility())?.textContent,
     })),
     line: await lineLength(page),
   });
-  const inView = stream => page.evaluate(stream => ['#share-' + stream + '-switch', '#agent', '#say-bubble'].flatMap(selector => {
+  const inView = stream => page.evaluate(stream => ['#share-' + stream + '-switch', '#agent-0', '#agent-1', '#agent-2', '#say-bubble'].flatMap(selector => {
     const rect = document.querySelector(selector).getBoundingClientRect();
     return rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth ? [] : [selector];
   }), stream);
+  const mood = agent => page.evaluate(agent => document.querySelector(`#agent-${agent}`).getAttribute('data-mood') || '', agent);
+  const changes = async (what, before, stream, on) => {
+    // The change travels on into tomorrow: given, a spark leaves the agent
+    // for the stretch it changes; either way that stretch changes, and the
+    // line takes its new way.
+    if (on) {
+      await page.waitForFunction(stream => Number(getComputedStyle(document.querySelector(`#share-${stream}-spark`)).opacity) > 0.5,
+        stream, { polling: 'raf', timeout: 2500 });
+    }
+    await page.waitForFunction(([stream, on]) => {
+      const seen = way => Number(getComputedStyle(document.querySelector(`#tomorrow [data-${way}="${stream}"]`)).opacity);
+      return on ? seen('will') === 1 && seen('was') === 0 : seen('will') === 0 && seen('was') === 1;
+    }, [stream, on], { timeout: 4000 });
+    assert.notEqual(await lineLength(page), before.line, `${label}: ${what} changes tomorrow's line`);
+    assert.notEqual((await look()).said, before.said, `${label}: ${what} changes the suggestion`);
+    assert.equal(await page.evaluate(() => scrollY), scroll, `${label}: ${what} needs no scrolling`);
+  };
   for (const [stream, name] of STREAMS.entries()) {
-    assert.deepEqual(await inView(stream), [], `${label}: ${name}'s switch, the agent and the suggestion are in view`);
-    for (const on of [!DEFAULTS[stream], DEFAULTS[stream]]) {
+    assert.deepEqual(await inView(stream), [], `${label}: ${name}'s switch, the agents and the suggestion are in view`);
+    for (const on of [!GRANTS[0][stream], Boolean(GRANTS[0][stream])]) {
       const before = await look();
-      await page.locator(`#share-${stream}-switch input`).click({ noWaitAfter: true });
-      // What reaches the agent changes at once: the drawing sets off along the
-      // strand, or the strand pulls back.
-      await page.waitForFunction(([stream, on]) => {
-        const token = Number(getComputedStyle(document.querySelector(`#share-${stream}-token`)).opacity);
-        const tail = Number(getComputedStyle(document.querySelector(`#spine-${stream}-c`)).opacity);
-        return on ? token > 0.2 : tail === 0 || document.querySelector(`#spine-${stream}-b`).hasAttribute('data-going');
-      }, [stream, on], { polling: 'raf', timeout: 1500 });
-      await page.waitForFunction(([stream, on]) => {
-        const mood = document.querySelector('#agent').getAttribute('data-mood');
-        return on ? mood === 'happy' : mood === 'frown' ||
-          (Number(getComputedStyle(document.querySelector('#agent-lids')).opacity) === 1);
-      }, [stream, on], { polling: 'raf', timeout: 2500 });
-      // The change travels on into tomorrow: switched on, a spark leaves the
-      // agent for the stretch it changes; either way that stretch changes,
-      // and the line takes its new way.
+      await page.locator(`#grant-0-${stream}`).click({ noWaitAfter: true });
+      // What reaches the coach changes at once: the drawing sets off along
+      // the strand, or the wire pulls back, and the coach's face answers.
       if (on) {
-        await page.waitForFunction(stream => Number(getComputedStyle(document.querySelector(`#share-${stream}-spark`)).opacity) > 0.5,
-          stream, { polling: 'raf', timeout: 2500 });
+        await page.waitForFunction(stream => Number(getComputedStyle(document.querySelector(`#share-${stream}-token`)).opacity) > 0.2,
+          stream, { polling: 'raf', timeout: 1500 });
       }
-      await page.waitForFunction(([stream, on]) => {
-        const seen = way => Number(getComputedStyle(document.querySelector(`#tomorrow [data-${way}="${stream}"]`)).opacity);
-        return on ? seen('will') === 1 && seen('was') === 0 : seen('will') === 0 && seen('was') === 1;
-      }, [stream, on], { timeout: 4000 });
-      assert.notEqual(await lineLength(page), before.line, `${label}: flipping ${name} changes tomorrow's line`);
-      const after = await look();
-      assert.notEqual(after.said, before.said, `${label}: flipping ${name} changes the suggestion`);
-      assert.equal(await page.evaluate(() => scrollY), scroll, `${label}: flipping ${name} needs no scrolling`);
+      await page.waitForFunction(on => {
+        const mood = document.querySelector('#agent-0').getAttribute('data-mood');
+        const shrug = Number(getComputedStyle(document.querySelector('#agent-0 [data-part="lids"]')).opacity) === 1;
+        return on ? mood === 'happy' : mood === 'frown' || shrug;
+      }, on, { polling: 'raf', timeout: 2500 });
+      await changes(`flipping ${name}`, before, stream, on);
       await page.waitForTimeout(150);
     }
   }
-  await page.waitForFunction(() => !document.querySelector('#agent').getAttribute('data-mood'), null, { timeout: 4000 });
+  // Picking the planner, then the coach again: the streams where they differ
+  // change tomorrow, with a spark from the agent now speaking.
+  for (const agent of [1, 0]) {
+    const before = await look();
+    await pick(page, agent);
+    const first = GRANTS[agent].findIndex((on, stream) => on !== GRANTS[1 - agent][stream]);
+    await changes(`picking the ${ROLES[agent]}`, before, first, Boolean(GRANTS[agent][first]));
+    assert.equal(await mood(1 - agent), '', `${label}: only the agent speaking has a mood`);
+  }
+  await page.waitForFunction(() => !document.querySelector('#agent-0').getAttribute('data-mood'), null, { timeout: 4000 });
 }
 
 // The whole line's length, as drawn for the switches as they are.
@@ -338,7 +415,7 @@ const lineLength = page => page.evaluate(() => Math.round([...document.querySele
 async function checkTomorrowInView(page, label) {
   const wide = await page.evaluate(() => innerWidth >= 900);
   const parts = wide
-    ? ['#share-0-switch', '#share-3-switch', '#agent', '#say-bubble', '#tomorrow [data-was] > [data-prop]', '#tomorrow [data-will] > [data-prop]']
+    ? ['#share-0-switch', '#share-3-switch', '#agent-0', '#agent-2', '#say-bubble', '#tomorrow [data-was] > [data-prop]', '#tomorrow [data-will] > [data-prop]']
     : ['#tomorrow-sheet', '#payoff-title'];
   const span = () => page.evaluate(parts => {
     const rects = parts.flatMap(selector => [...document.querySelectorAll(selector)])
@@ -361,7 +438,7 @@ async function checkTomorrowInView(page, label) {
 // night and every stretch that goes as today went are fully inked and in
 // the window, never faint pencil waiting for the dot, whatever is shared.
 async function checkTomorrowInked(page, label) {
-  for (const want of [DEFAULTS, [0, 0, 0, 0], [1, 1, 1, 1]]) {
+  for (const want of [GRANTS[0], [0, 0, 0, 0], [1, 1, 1, 1]]) {
     await share(page, want);
     await tomorrowFollows(page);
     await page.waitForTimeout(700);
@@ -375,7 +452,7 @@ async function checkTomorrowInked(page, label) {
       };
       const plain = [...document.querySelectorAll('#tomorrow-sheet > [data-prop], #tomorrow [data-fixed]')];
       for (const stream of [0, 1, 2, 3]) {
-        if (!document.querySelector(`#share-${stream}`).checked) {
+        if (!document.querySelector(`#grant-${document.querySelector('[data-p]:checked').id.slice(5)}-${stream}`).checked) {
           plain.push(...document.querySelectorAll(`#tomorrow [data-was="${stream}"] > *`));
         }
       }
@@ -389,7 +466,7 @@ async function checkTomorrowInked(page, label) {
     });
     assert.deepEqual(faint, [], `${label}: tomorrow's unchanged parts are fully inked and in view with the switches (${want.join('')})`);
   }
-  await share(page, DEFAULTS);
+  await share(page, GRANTS[0]);
   await tomorrowFollows(page);
 }
 
@@ -575,14 +652,23 @@ async function checkStill(page, label) {
   assert(await page.locator('#start-mark[data-lit]').count(), `${label}: the mark is lit`);
   assert.equal(await page.locator('#vault-lock').evaluate(el => getComputedStyle(el).opacity), '1', `${label}: the notebook is locked`);
   // Tomorrow is finished at once: a flip shows its change on the next frame,
-  // with nothing moving.
-  await page.locator('#share-0-switch input').click();
+  // with nothing moving. The coach reads places, so its walk goes.
+  await page.locator('#grant-0-0').click();
   assert.deepEqual(await page.evaluate(() => new Promise(done => requestAnimationFrame(() => done(['was', 'will'].map(way =>
-    Number(getComputedStyle(document.querySelector(`#tomorrow [data-${way}="0"]`)).opacity)))))), [0, 1],
-    `${label}: the walk is there at once`);
+    Number(getComputedStyle(document.querySelector(`#tomorrow [data-${way}="0"]`)).opacity)))))), [1, 0],
+    `${label}: the walk goes at once`);
+  assert(await page.evaluate(() => new Promise(done => requestAnimationFrame(() =>
+    done(getComputedStyle(document.querySelector('#wire-0-0')).clipPath.includes('100%'))))), `${label}: and so does the coach's wire`);
   assert.equal(await page.evaluate(() => document.getAnimations().filter(animation => animation.effect?.target?.closest('#tomorrow')).length), 0,
     `${label}: and nothing in tomorrow moves`);
-  await page.locator('#share-0-switch input').click();
+  await page.locator('#grant-0-0').click();
+  await tomorrowFollows(page);
+  // So is a pick: the planner's calls are there on the next frame.
+  await page.locator('#pick-1').click();
+  assert.deepEqual(await page.evaluate(() => new Promise(done => requestAnimationFrame(() => done(['was', 'will'].map(way =>
+    Number(getComputedStyle(document.querySelector(`#tomorrow [data-${way}="1"]`)).opacity)))))), [0, 1],
+    `${label}: the planner's calls are there at once`);
+  await page.locator('#pick-0').click();
   await tomorrowFollows(page);
   const before = await tip(page);
   await scrollTo(page, 2000);
@@ -907,7 +993,7 @@ async function checkFilmFails(browser, baseURL, media, frame) {
     await checkSlowFrames(webkit, baseURL, { width: 1440, height: 900 });
     await checkSlowFrames(webkit, baseURL, { width: 390, height: 844 });
     await checkStillIn(webkit, baseURL);
-    console.log('PASS: hydration, themes/persistence, type, nav, word budget, targets, contrast, agent switches and suggestion, film autoplay/reduced motion/Save-Data/failure/no-script, FAQ on /support, routes, 404, menu, no overflow at every width; journey (draws, rewinds, dot in view, also with 160ms frames, flips reach the agent in view, resize, still under reduced motion; tomorrow follows the switches, before hydration too, is finished in view of them, and a flip redraws it) in Chromium and WebKit');
+    console.log('PASS: hydration, themes/persistence, type, nav, word budget, targets, contrast, grants per agent, picks and the suggestion, film autoplay/reduced motion/Save-Data/failure/no-script, FAQ on /support, routes, 404, menu, no overflow at every width; journey (draws, rewinds, dot in view, also with 160ms frames, flips and picks reach the agents in view, resize, still under reduced motion; tomorrow follows the switches, before hydration too, is finished in view of them, and a flip redraws it) in Chromium and WebKit');
     console.log(`Screenshots: ${output}`);
     await context.close();
   } finally {
