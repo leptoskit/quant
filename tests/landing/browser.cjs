@@ -14,6 +14,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { chromium, webkit } = require('playwright');
 
 const MEDIA = 'https://f002.backblazeb2.com/file/slopper-media/whelmo/';
@@ -21,7 +22,34 @@ const MEDIA = 'https://f002.backblazeb2.com/file/slopper-media/whelmo/';
 const CUT = 'whelmo-film-v1.2';
 const WIDTHS = [1440, 1024, 768, 390, 320];
 const WORD_BUDGET = 170;
+// The home document's bytes over the wire with gzip, as the server sends it.
+const HOME_GZIP_BUDGET = 110000;
 const STREAMS = ['Places', 'Calls', 'Screen', 'Sleep'];
+
+// The home document as served to a browser that accepts gzip: its compressed
+// size, or, from a host that sends it some other way, its size gzipped here.
+async function homeGzipBytes(baseURL) {
+  const url = new URL('/', baseURL);
+  const http = require(url.protocol === 'https:' ? 'node:https' : 'node:http');
+  return new Promise((resolve, reject) => {
+    http.get(url, { headers: { 'Accept-Encoding': 'gzip' } }, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => {
+        if (response.statusCode !== 200) {
+          reject(new Error(`GET / answered ${response.statusCode}`));
+          return;
+        }
+        const body = Buffer.concat(chunks);
+        const encoding = response.headers['content-encoding'] || 'identity';
+        if (encoding === 'gzip') resolve({ bytes: body.length, encoding });
+        else if (encoding === 'identity') resolve({ bytes: zlib.gzipSync(body).length, encoding });
+        else reject(new Error(`GET / with Accept-Encoding: gzip came back as ${encoding}`));
+      });
+      response.on('error', reject);
+    }).on('error', reject);
+  });
+}
 
 async function checkType(page) {
   await page.evaluate(() => document.fonts.ready);
@@ -941,6 +969,9 @@ async function checkFilmFails(browser, baseURL, media, frame) {
     const words = await visibleWords(page);
     assert(words <= WORD_BUDGET, `${words} visible words in <main>, budget ${WORD_BUDGET}`);
     console.log(`Visible words in <main>: ${words}`);
+    const home = await homeGzipBytes(baseURL);
+    assert(home.bytes <= HOME_GZIP_BUDGET, `the home document is ${home.bytes} bytes gzipped, budget ${HOME_GZIP_BUDGET}`);
+    console.log(`Home document gzipped: ${home.bytes} bytes (${home.encoding} as served)`);
     await checkTargets(page);
     await checkContrast(page);
     // Reduced motion: nothing moves, and the page is complete.
@@ -1066,7 +1097,7 @@ async function checkFilmFails(browser, baseURL, media, frame) {
     await checkSlowFrames(webkit, baseURL, { width: 1440, height: 900 });
     await checkSlowFrames(webkit, baseURL, { width: 390, height: 844 });
     await checkStillIn(webkit, baseURL);
-    console.log('PASS: hydration, themes/persistence, type, nav, word budget, targets, contrast, grants per agent, picks and the suggestion, film autoplay/reduced motion/Save-Data/failure/no-script, FAQ on /support, routes, 404, menu, no overflow at every width; journey (draws, rewinds, dot in view, no empty screens, also with 160ms frames, flips and picks reach the agents in view, resize, still under reduced motion; tomorrow follows the switches, before hydration too, is finished in view of them, and a flip redraws it) in Chromium and WebKit');
+    console.log('PASS: hydration, themes/persistence, type, nav, word budget, home weight budget, targets, contrast, grants per agent, picks and the suggestion, film autoplay/reduced motion/Save-Data/failure/no-script, FAQ on /support, routes, 404, menu, no overflow at every width; journey (draws, rewinds, dot in view, no empty screens, also with 160ms frames, flips and picks reach the agents in view, resize, still under reduced motion; tomorrow follows the switches, before hydration too, is finished in view of them, and a flip redraws it) in Chromium and WebKit');
     console.log(`Screenshots: ${output}`);
     await context.close();
   } finally {

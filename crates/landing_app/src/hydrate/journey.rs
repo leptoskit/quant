@@ -101,6 +101,10 @@ const REDRAW: f64 = 550.0;
 /// The dot's radius, in pixels.
 const DOT: f64 = 8.0;
 
+/// How far past the eyes' box, in pixels, the pupils count as in the
+/// window: more than they ever move, with room for the boil's wobble.
+const PUPIL_SLACK: f64 = 32.0;
+
 /// How many agents there are to pick from.
 const AGENTS: usize = 3;
 
@@ -473,10 +477,10 @@ struct Drawing {
 	pieces: Vec<Piece>,
 	pops: Vec<Pop>,
 	book: Option<Book>,
-	/// The agent speaking, its pupils and where its eyes are, and where it
-	/// sends its sparks from.
+	/// The agent speaking, its pupils, where its eyes are and how far
+	/// above or below that they reach, and where it sends its sparks from.
 	agent: Option<Element>,
-	eyes: Option<(HtmlElement, Pt)>,
+	eyes: Option<(HtmlElement, Pt, f64)>,
 	speaker: Pt,
 	/// Each switch's centre, and each stream's way from it to the agent
 	/// speaking: along the strand to the fan, then the agent's wire.
@@ -1192,13 +1196,13 @@ impl Journey {
 		let eyes = part("pupils")
 			.and_then(|element| element.dyn_into::<HtmlElement>().ok())
 			.map(|pupils| {
-				let centre = part("eyes")
+				let (centre, reach) = part("eyes")
 					.map(|eyes| {
 						let (origin, size) = self.frame_of(&eyes);
-						origin.plus(size.times(0.5))
+						(origin.plus(size.times(0.5)), size.y * 0.5)
 					})
 					.unwrap_or_default();
-				(pupils, centre)
+				(pupils, centre, reach)
 			});
 		let speaker = agent
 			.as_ref()
@@ -1720,6 +1724,8 @@ impl Journey {
 	/// Draws everything as far as the dot has come.
 	fn draw(&mut self) {
 		let at = self.at;
+		let scrolled = self.window.scroll_y().unwrap_or(0.0);
+		let height = self.height();
 		let still = self.still;
 		let travels = [0, 1, 2, 3].map(|stream| self.travel(stream));
 		let redraws = [0, 1, 2, 3].map(|stream| self.redraw(stream));
@@ -1939,12 +1945,17 @@ impl Journey {
 				let _ = agent.set_attribute("data-mood", mood);
 			}
 		}
-		if let Some((pupils, centre)) = &drawing.eyes {
+		if let Some((pupils, centre, extent)) = &drawing.eyes {
 			let toward = look.minus(*centre);
 			let reach = (toward.length() / 50.0).min(7.0);
 			let look = toward.unit().times(reach);
-			// Written only when the eyes move a visible amount.
-			if (look.x - self.pupils.x).abs() + (look.y - self.pupils.y).abs() > 0.25 {
+			// Written only when the eyes move a visible amount, and only
+			// while they are in the window: a write off screen still makes
+			// the browser sort the page's layers again, every frame. Back
+			// in the window, the first frame turns them to the dot.
+			let y = centre.y + drawing.top - scrolled;
+			let seen = y + extent + PUPIL_SLACK >= 0.0 && y - extent - PUPIL_SLACK <= height;
+			if seen && (look.x - self.pupils.x).abs() + (look.y - self.pupils.y).abs() > 0.25 {
 				self.pupils = look;
 				let _ = pupils
 					.style()

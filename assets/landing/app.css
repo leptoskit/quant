@@ -2084,11 +2084,13 @@ section[id^="support-topic-"] h2,
 		animation: click 0.45s ease-out;
 		transform-origin: 80% 65%;
 	}
-	html[data-spine] :is([data-p]:checked ~ [data-agent] [data-part="body"], #agents-notebook, #start-mark > div) {
+	html[data-spine] :is([data-p]:checked ~ [data-agent] [data-part="body"], #agents-notebook, #start-mark > [data-mark]) {
 		animation: boil 0.75s steps(1) infinite;
 	}
-	/* Held while the line is drawing: a scroll frame never pays for the boil. */
-	html[data-run] :is([data-agent] [data-part="body"], #agents-notebook, #start-mark > div) {
+	/* Held while the line is drawing: a scroll frame never pays for the boil.
+	 * The mark is found by its attribute, not as a `div`: toggling `data-run`
+	 * then restyles a few elements, not every `div` on the page. */
+	html[data-run] :is([data-agent] [data-part="body"], #agents-notebook, #start-mark > [data-mark]) {
 		animation-play-state: paused;
 	}
 }
