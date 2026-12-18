@@ -20,6 +20,7 @@ use crate::components::Suggestion;
 use crate::components::cast;
 use crate::components::drawing::Canvas;
 use crate::components::drawing::scrawl;
+use crate::components::spark;
 use crate::spine;
 use crate::spine::Mark;
 use crate::spine::Way;
@@ -86,7 +87,9 @@ pub fn Agents() -> Element {
 				)
 				.child(Agent())
 				.child(Suggestion())
-				.children(tokens),
+				.children(tokens)
+				// What the agent sends on into tomorrow.
+				.children((0..STREAMS.len()).map(spark).collect::<Vec<_>>()),
 		)
 }
 

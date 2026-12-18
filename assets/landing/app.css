@@ -210,6 +210,7 @@ body {
 
 /* hand-lettered asides */
 #day-note,
+#payoff-note,
 #say,
 #say-fillers > span,
 [data-note],
@@ -254,7 +255,6 @@ body {
 	#vault-book,
 	#agents-book,
 	#agent,
-	#payoff-line,
 	[id^="share-"][id$="-icon"],
 	[id^="share-"][id$="-wire"],
 	[id^="share-"][id$="-knot"],
@@ -265,11 +265,11 @@ body {
 :is(
 	#film-standin,
 	#film-play-mark,
-	#payoff-line,
 	[id^="share-"][id$="-icon"],
 	[id^="share-"][id$="-wire"],
 	[id^="share-"][id$="-knot"],
-	[id^="share-"][id$="-token"]
+	[id^="share-"][id$="-token"],
+	[id^="share-"][id$="-spark"]
 ) > div,
 :is(#vault-book, #agents-book, #agent) div,
 [data-prop] > div,
@@ -965,11 +965,14 @@ html[data-spine="moving"] #vault-lock [data-part="shackle"] {
 #share-rows > li:has(input:checked) [id$="-yes"] {
 	display: inline;
 }
-[id^="share-"][id$="-token"] {
+/* On the board, not in its grid: the id in the drawings' shared rule above
+ * would otherwise give each a grid row of its own. */
+#agents-board > [id^="share-"][id$="-token"] {
 	position: absolute;
 	top: 0;
 	left: 0;
 	z-index: 6;
+	pointer-events: none;
 	width: 48px;
 	height: 48px;
 	opacity: 0;
@@ -1122,37 +1125,153 @@ html[data-spine="moving"] #vault-lock [data-part="shackle"] {
 		grid-row: 1;
 		width: 250px;
 	}
-	/* under the switches, its tail up towards the agent */
+	/* under the switches, its tail up towards the agent, wide enough that
+	 * every piece of advice takes two lines */
 	#say-bubble {
 		grid-column: 2 / -1;
 		grid-row: 2;
 		justify-self: start;
+		max-width: min(100%, 32rem);
+	}
+	/* Two lines, whatever it says, so tomorrow under it never jumps. */
+	#say {
+		min-height: 2.36em;
 	}
 	#say-bubble::after {
 		right: 96px;
 	}
 }
 
-/* ---------- better decisions, from your own life ---------- */
+/* ---------- better decisions, from your own life: tomorrow ---------- */
 
+/* Tomorrow: one strip of a day, drawn by the same hand as the day before,
+ * from home in the morning into a torn-out piece of night, right under the
+ * suggestion so a flip is seen to change it; then the heading says what it
+ * comes to. It is finished from the start: what goes as today went is
+ * drawn in plain ink, and what the agent changed is in colour, under a
+ * stroke of the highlighter. Each stream changes its own stretch, both
+ * ways drawn; the stylesheet shows the way the switches pick, so it is
+ * right before hydration, and with motion the change waits for the
+ * agent's spark to land (1.35s: the drawing's way to the agent, then the
+ * spark's run along the line). */
 #payoff {
-	padding-top: clamp(80px, 9vw, 130px);
+	padding-top: 12px;
+	--arrive: 1.35s;
+}
+#tomorrow {
+	position: relative;
+	width: 100vw;
+	margin-left: calc(-1 * (var(--gutter) + 18px));
+}
+#payoff-note {
+	position: absolute;
+	top: 0.4%;
+	left: 11%;
+	z-index: 3;
+	color: var(--violet);
+	font-size: 21px;
+	line-height: 1.1;
+	white-space: nowrap;
+	transform: rotate(-1.5deg);
+	transform-origin: left center;
+}
+#payoff-head {
+	padding-top: clamp(20px, 3vw, 40px);
 }
 #payoff-title {
 	max-width: 10.5em;
 }
-/* The whole width of the window: the visitor's choice reshapes the page. */
-#payoff-line {
-	width: min(100vw, 1280px);
-	height: clamp(300px, 34vw, 460px);
-	margin-left: calc((100% - min(100vw, 1280px)) / 2);
-	margin-top: calc(-1 * clamp(40px, 6vw, 110px));
+#tomorrow-sheet > :is([data-was], [data-will]),
+#tomorrow-sheet [data-line] {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
 }
-@media (max-width: 899.98px) {
-	#payoff-line {
-		margin-left: calc(-1 * (var(--gutter) + 18px));
-		margin-top: 0;
-		height: 300px;
+/* The highlighter, under what the agent changed: see-through on paper,
+ * nearly solid on charcoal, where see-through turns it olive. */
+#tomorrow [data-hi] {
+	border-radius: 255px 16px 225px 16px / 16px 225px 16px 255px;
+	background: color-mix(in srgb, var(--hi) 72%, transparent);
+	transform: rotate(-0.6deg);
+	transform-origin: 0 50%;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) #tomorrow [data-hi] {
+		background: color-mix(in srgb, var(--hi) 92%, transparent);
+	}
+}
+:root[data-theme="dark"] #tomorrow [data-hi] {
+	background: color-mix(in srgb, var(--hi) 92%, transparent);
+}
+/* The way tomorrow goes: as today, or changed by what is shared. */
+#home:has(#share-0:checked) #tomorrow [data-was="0"],
+#home:has(#share-1:checked) #tomorrow [data-was="1"],
+#home:has(#share-2:checked) #tomorrow [data-was="2"],
+#home:has(#share-3:checked) #tomorrow [data-was="3"],
+#home:has(#share-0:not(:checked)) #tomorrow [data-will="0"],
+#home:has(#share-1:not(:checked)) #tomorrow [data-will="1"],
+#home:has(#share-2:not(:checked)) #tomorrow [data-will="2"],
+#home:has(#share-3:not(:checked)) #tomorrow [data-will="3"] {
+	opacity: 0;
+}
+/* With motion, a change lands with the spark: the old way goes, the new
+ * props spring up and the highlighter sweeps under them. Taking a stream
+ * back undoes its change at once and the plain way comes back. */
+html[data-spine="moving"] #tomorrow-sheet > :is([data-was], [data-will]) {
+	transition: opacity 0.3s ease-out;
+}
+html[data-spine="moving"] #tomorrow [data-will] > [data-prop] {
+	transform-origin: 50% 100%;
+	transition: transform 0.6s cubic-bezier(0.3, 1.7, 0.5, 1);
+}
+html[data-spine="moving"] #tomorrow [data-will] > [data-hi] {
+	transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+html[data-spine="moving"] #home:has(#share-0:not(:checked)) #tomorrow [data-will="0"] > [data-prop],
+html[data-spine="moving"] #home:has(#share-1:not(:checked)) #tomorrow [data-will="1"] > [data-prop],
+html[data-spine="moving"] #home:has(#share-2:not(:checked)) #tomorrow [data-will="2"] > [data-prop],
+html[data-spine="moving"] #home:has(#share-3:not(:checked)) #tomorrow [data-will="3"] > [data-prop] {
+	transform: scale(0.3);
+}
+html[data-spine="moving"] #home:has(#share-0:not(:checked)) #tomorrow [data-will="0"] > [data-hi],
+html[data-spine="moving"] #home:has(#share-1:not(:checked)) #tomorrow [data-will="1"] > [data-hi],
+html[data-spine="moving"] #home:has(#share-2:not(:checked)) #tomorrow [data-will="2"] > [data-hi] {
+	transform: rotate(-0.6deg) scaleX(0);
+}
+html[data-spine="moving"] #home:has(#share-0:checked) #tomorrow :is([data-was="0"], [data-will="0"], [data-will="0"] > :is([data-prop], [data-hi])),
+html[data-spine="moving"] #home:has(#share-1:checked) #tomorrow :is([data-was="1"], [data-will="1"], [data-will="1"] > :is([data-prop], [data-hi])),
+html[data-spine="moving"] #home:has(#share-2:checked) #tomorrow :is([data-was="2"], [data-will="2"], [data-will="2"] > :is([data-prop], [data-hi])),
+html[data-spine="moving"] #home:has(#share-3:checked) #tomorrow :is([data-was="3"], [data-will="3"], [data-will="3"] > [data-prop]) {
+	transition-delay: var(--arrive);
+}
+/* Drawn by script, tomorrow keeps its own ink, so it is finished
+ * wherever the dot is: the line inks over it in violet as the dot walks. */
+html[data-spine] #tomorrow :is([data-fixed], [data-was] > [data-line], [data-will] > [data-line]) {
+	visibility: visible;
+}
+/* The line glows a lighter violet in tomorrow's night. */
+#spine .spine-dark {
+	stroke: #a79eff;
+}
+/* The spark the agent sends into tomorrow. */
+[id^="share-"][id$="-spark"] {
+	position: absolute;
+	top: 0;
+	left: 0;
+	z-index: 8;
+	width: 64px;
+	height: 64px;
+	opacity: 0;
+	pointer-events: none;
+}
+@media (min-width: 900px) {
+	#tomorrow {
+		width: min(100vw - 48px, 1360px);
+		margin-left: calc((100% - min(100vw - 48px, 1360px)) / 2);
+	}
+	#payoff-note {
+		left: 6%;
 	}
 }
 

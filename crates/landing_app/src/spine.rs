@@ -15,6 +15,10 @@
 //! then leave it for their own waypoints, written in `data-tail` as
 //! `0=500,0 1000,500|1=…`: strand `0` passes the top middle, then the right
 //! middle.
+//!
+//! A waypoint can also hold only while a stream is shared (`?N` after it)
+//! or only while it is not (`!N`), so one scene can be drawn two ways and
+//! the line takes the way the switches pick: `500,300:c?1`.
 
 /// What a waypoint means, beyond its position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,10 +41,6 @@ pub enum Mark {
 	Braid,
 	/// The shared strands reach the suggestion when the line reaches here.
 	Arrive,
-	/// The line rises here, by as much as the visitor shares: the point's
-	/// height is where it reaches with every stream shared, and its nudge
-	/// down is how jagged it is with none.
-	Rise,
 	/// The strands reach the agent and the suggestion by the time the dot
 	/// is here, so the switches are live while they are in view.
 	Ready,
@@ -66,7 +66,6 @@ impl Mark {
 			Self::Gate => "g".into(),
 			Self::Braid => "b".into(),
 			Self::Arrive => "a".into(),
-			Self::Rise => "r".into(),
 			Self::Ready => "k".into(),
 			Self::Night => "n".into(),
 			Self::Wake => "w".into(),
@@ -87,7 +86,6 @@ impl Mark {
 			Some(b'g') => Self::Gate,
 			Some(b'b') => Self::Braid,
 			Some(b'a') => Self::Arrive,
-			Some(b'r') => Self::Rise,
 			Some(b'k') => Self::Ready,
 			Some(b'n') => Self::Night,
 			Some(b'w') => Self::Wake,
@@ -95,6 +93,17 @@ impl Mark {
 			_ => Self::Smooth,
 		}
 	}
+}
+
+/// Whether a waypoint is on the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum When {
+	/// Always.
+	Always,
+	/// Only while this stream is shared.
+	Shared(u8),
+	/// Only while this stream is not shared.
+	Unshared(u8),
 }
 
 /// One waypoint in an element's box.
@@ -110,6 +119,8 @@ pub struct Way {
 	pub dy: i32,
 	/// What the waypoint means.
 	pub mark: Mark,
+	/// Whether it is on the line.
+	pub when: When,
 }
 
 impl Way {
@@ -122,6 +133,7 @@ impl Way {
 			dx: 0,
 			dy: 0,
 			mark: Mark::Smooth,
+			when: When::Always,
 		}
 	}
 
@@ -135,6 +147,12 @@ impl Way {
 	#[must_use]
 	pub const fn mark(self, mark: Mark) -> Self {
 		Self { mark, ..self }
+	}
+
+	/// The same point, on the line only `when`.
+	#[must_use]
+	pub const fn when(self, when: When) -> Self {
+		Self { when, ..self }
 	}
 
 	/// The point at (`x`, `y`) on a drawing `width` by `height`.
@@ -170,6 +188,15 @@ pub fn write(ways: &[Way]) -> String {
 			if let Some(code) = way.mark.code() {
 				text.push(':');
 				text.push_str(&code);
+			}
+			match way.when {
+				When::Always => {}
+				When::Shared(stream) => {
+					let _ = write!(text, "?{stream}");
+				}
+				When::Unshared(stream) => {
+					let _ = write!(text, "!{stream}");
+				}
 			}
 			text
 		})
@@ -209,6 +236,18 @@ pub fn read_tails(text: &str) -> Vec<(u8, Vec<Way>)> {
 
 #[cfg(target_arch = "wasm32")]
 fn read_one(text: &str) -> Option<Way> {
+	let (text, when) = match text.bytes().position(|byte| byte == b'?' || byte == b'!') {
+		Some(at) => {
+			let stream = text.get(at + 1..)?.parse().ok()?;
+			let when = if text.as_bytes()[at] == b'?' {
+				When::Shared(stream)
+			} else {
+				When::Unshared(stream)
+			};
+			(text.get(..at)?, when)
+		}
+		None => (text, When::Always),
+	};
 	let (place, mark) = match text.split_once(':') {
 		Some((place, code)) => (place, Mark::parse(code)),
 		None => (text, Mark::Smooth),
@@ -226,7 +265,14 @@ fn read_one(text: &str) -> Option<Way> {
 		Some(by) => pair(by)?,
 		None => (0, 0),
 	};
-	Some(Way { x, y, dx, dy, mark })
+	Some(Way {
+		x,
+		y,
+		dx,
+		dy,
+		mark,
+		when,
+	})
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -239,8 +285,13 @@ mod tests {
 			Way::at(500, 1000).by(0, 24).mark(Mark::Corner),
 			Way::on(640.0, 400.0, 320.0, 100.0),
 			Way::at(0, 0).mark(Mark::Peel(3)),
+			Way::at(10, 20).mark(Mark::Corner).when(When::Shared(1)),
+			Way::at(30, 40).by(-2, 0).when(When::Unshared(2)),
 		];
-		assert_eq!(write(&ways), "500,1000@0,24:c 500,250 0,0:p3");
+		assert_eq!(
+			write(&ways),
+			"500,1000@0,24:c 500,250 0,0:p3 10,20:c?1 30,40@-2,0!2"
+		);
 		assert_eq!(
 			write_tails(&[
 				(0, vec![Way::at(1, 2)]),
