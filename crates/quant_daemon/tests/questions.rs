@@ -171,7 +171,11 @@ async fn an_agent_must_say_what_it_is_before_it_can_pair() {
 	let agent = waiting[0].agent.as_ref().expect("the identity is shown");
 	assert_eq!(
 		agent.summary(),
-		"Claude Code (Quant tests) test-model 0.1.0 on test-host"
+		concat!(
+			"Claude Code (Quant tests) test-model ",
+			env!("CARGO_PKG_VERSION"),
+			" on test-host"
+		)
 	);
 }
 
