@@ -273,7 +273,7 @@ mod tests {
 			"share-3-line",
 			"say-bubble",
 			"payoff-head",
-			"payoff-line",
+			"tomorrow-sheet",
 			"start-title",
 			"start-consent",
 			"start-mark",
@@ -302,6 +302,20 @@ mod tests {
 				.is_some_and(|tag| tag.contains("data-tail=\"2=500,500:g\""))
 		);
 		assert!(tag(&home, "agent").is_some_and(|tag| tag.contains(":b")));
+		// Tomorrow goes each stream's way both as today and changed, and
+		// draws both, for the stylesheet to choose between.
+		let tomorrow = tag(&home, "tomorrow-sheet").expect("tomorrow");
+		for stream in 0..4 {
+			for held in [format!("?{stream}"), format!("!{stream}")] {
+				assert!(tomorrow.contains(&held), "{held}");
+			}
+			for way in ["was", "will"] {
+				assert!(
+					home.contains(&format!("data-{way}=\"{stream}\"")),
+					"{way} {stream}"
+				);
+			}
+		}
 	}
 
 	#[test]

@@ -12,6 +12,7 @@
 
 use leptoskit::prelude::*;
 use leptoskit_skribble::Shape;
+use leptoskit_skribble::Tone;
 
 use crate::components::drawing::Canvas;
 use crate::spine;
@@ -229,6 +230,24 @@ impl Panel {
 				.class("min-[900px]:hidden")
 				.data("line", ""),
 		]
+	}
+}
+
+impl Panel {
+	/// One stretch of the finished line in `tone`, on wide screens or, if
+	/// `phone`, on phones only.
+	pub fn stretch(self, seed: i64, steps: &[Step], phone: bool, tone: Tone) -> Element {
+		let ((w, h), hidden) = if phone {
+			(self.phone, "min-[900px]:hidden")
+		} else {
+			(self.desk, "max-[900px]:hidden")
+		};
+		#[allow(clippy::cast_possible_truncation)]
+		let canvas = Canvas::new(w as f32, h as f32);
+		canvas
+			.ink(seed, tone, vec![drawn(steps)])
+			.class(hidden)
+			.data("line", "")
 	}
 }
 

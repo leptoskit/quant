@@ -210,6 +210,7 @@ body {
 
 /* hand-lettered asides */
 #day-note,
+#payoff-note,
 #say,
 #say-fillers > span,
 [data-note],
@@ -254,7 +255,6 @@ body {
 	#vault-book,
 	#agents-book,
 	#agent,
-	#payoff-line,
 	[id^="share-"][id$="-icon"],
 	[id^="share-"][id$="-wire"],
 	[id^="share-"][id$="-knot"],
@@ -265,11 +265,12 @@ body {
 :is(
 	#film-standin,
 	#film-play-mark,
-	#payoff-line,
 	[id^="share-"][id$="-icon"],
 	[id^="share-"][id$="-wire"],
 	[id^="share-"][id$="-knot"],
-	[id^="share-"][id$="-token"]
+	[id^="share-"][id$="-token"],
+	[id^="share-"][id$="-spark"],
+	#tomorrow-sheet > *
 ) > div,
 :is(#vault-book, #agents-book, #agent) div,
 [data-prop] > div,
@@ -1133,26 +1134,130 @@ html[data-spine="moving"] #vault-lock [data-part="shackle"] {
 	}
 }
 
-/* ---------- better decisions, from your own life ---------- */
+/* ---------- better decisions, from your own life: tomorrow ---------- */
 
+/* Tomorrow: one strip of a day, drawn by the same line in the same hand as
+ * the day before, from morning at home into the night. Each stream changes
+ * its own stretch of it, both ways drawn; the stylesheet shows the way the
+ * switches pick, so it is right before hydration, and with motion the
+ * change waits for the agent's spark to land (1.2s: the drawing's way to
+ * the agent, then the spark's way down). */
 #payoff {
-	padding-top: clamp(80px, 9vw, 130px);
+	padding-top: clamp(36px, 4vw, 56px);
+	--night: #15143a;
+	--arrive: 1.2s;
+}
+#payoff-head {
+	position: relative;
+	z-index: 3;
+	gap: 8px;
+	align-items: flex-start;
+}
+#payoff-note {
+	color: var(--violet);
+	font-size: 21px;
+	line-height: 1.1;
+	transform: rotate(-1.5deg);
+	transform-origin: left center;
 }
 #payoff-title {
 	max-width: 10.5em;
 }
-/* The whole width of the window: the visitor's choice reshapes the page. */
-#payoff-line {
-	width: min(100vw, 1280px);
-	height: clamp(300px, 34vw, 460px);
-	margin-left: calc((100% - min(100vw, 1280px)) / 2);
-	margin-top: calc(-1 * clamp(40px, 6vw, 110px));
+#tomorrow {
+	width: 100vw;
+	margin-top: 10px;
+	margin-left: calc(-1 * (var(--gutter) + 18px));
 }
-@media (max-width: 899.98px) {
-	#payoff-line {
-		margin-left: calc(-1 * (var(--gutter) + 18px));
-		margin-top: 0;
-		height: 300px;
+#tomorrow-sheet > :is([data-was], [data-will]),
+#tomorrow-sheet [data-line] {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+}
+/* The sky: morning round home, dusk where the late call falls, night. */
+#tomorrow-dawn {
+	background: radial-gradient(closest-side, color-mix(in srgb, var(--hi) 50%, transparent), transparent);
+}
+#tomorrow-dusk {
+	background: radial-gradient(closest-side, color-mix(in srgb, var(--pen-coral) 20%, transparent), transparent);
+}
+#tomorrow-night {
+	background: radial-gradient(closest-side, var(--night) 66%, transparent);
+}
+/* The way tomorrow goes: as today, or changed by what is shared. */
+#home:has(#share-0:checked) #tomorrow [data-was="0"],
+#home:has(#share-1:checked) #tomorrow [data-was="1"],
+#home:has(#share-2:checked) #tomorrow [data-was="2"],
+#home:has(#share-3:checked) #tomorrow [data-was="3"],
+#home:has(#share-0:not(:checked)) #tomorrow [data-will="0"],
+#home:has(#share-1:not(:checked)) #tomorrow [data-will="1"],
+#home:has(#share-2:not(:checked)) #tomorrow [data-will="2"],
+#home:has(#share-3:not(:checked)) #tomorrow [data-will="3"] {
+	opacity: 0;
+}
+/* With motion, a change lands with the spark and springs in; taking a
+ * stream back undoes its change at once. */
+html[data-spine="moving"] #tomorrow-sheet > :is([data-was], [data-will]) {
+	transition: opacity 0.3s ease-out;
+}
+html[data-spine="moving"] #tomorrow [data-will] > [data-prop] {
+	transform-origin: 50% 100%;
+	transition: transform 0.55s cubic-bezier(0.3, 1.7, 0.5, 1);
+}
+html[data-spine="moving"] #home:has(#share-0:not(:checked)) #tomorrow [data-will="0"] > [data-prop],
+html[data-spine="moving"] #home:has(#share-1:not(:checked)) #tomorrow [data-will="1"] > [data-prop],
+html[data-spine="moving"] #home:has(#share-2:not(:checked)) #tomorrow [data-will="2"] > [data-prop],
+html[data-spine="moving"] #home:has(#share-3:not(:checked)) #tomorrow [data-will="3"] > [data-prop] {
+	transform: scale(0.3);
+}
+html[data-spine="moving"] #home:has(#share-0:checked) #tomorrow :is([data-was="0"], [data-will="0"], [data-will="0"] > [data-prop]),
+html[data-spine="moving"] #home:has(#share-1:checked) #tomorrow :is([data-was="1"], [data-will="1"], [data-will="1"] > [data-prop]),
+html[data-spine="moving"] #home:has(#share-2:checked) #tomorrow :is([data-was="2"], [data-will="2"], [data-will="2"] > [data-prop]),
+html[data-spine="moving"] #home:has(#share-3:checked) #tomorrow :is([data-was="3"], [data-will="3"], [data-will="3"] > [data-prop]) {
+	transition-delay: var(--arrive);
+}
+/* Ahead of the dot, tomorrow's way waits as a faint pencil plan, and the
+ * dot inks it in; held still, the line covers it. */
+html[data-spine="moving"] #tomorrow [data-line] {
+	visibility: visible;
+	opacity: 0.3;
+}
+/* The line glows a lighter violet in tomorrow's night. */
+#spine .spine-dark {
+	stroke: #a79eff;
+}
+/* The spark the agent sends into tomorrow. */
+[id^="share-"][id$="-spark"] {
+	position: absolute;
+	top: 0;
+	left: 0;
+	z-index: 8;
+	width: 40px;
+	height: 40px;
+	opacity: 0;
+}
+@media (min-width: 900px) {
+	/* The heading is written in tomorrow's open sky, top left. */
+	#payoff {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		padding-top: 28px;
+	}
+	#payoff-head,
+	#tomorrow {
+		grid-area: 1 / 1;
+	}
+	#payoff-head {
+		align-self: start;
+	}
+	#payoff-title {
+		max-width: 11em;
+		font-size: clamp(34px, 3.4vw, 52px);
+	}
+	#tomorrow {
+		width: min(100vw, 1280px);
+		margin: 0 0 0 calc((100% - min(100vw, 1280px)) / 2);
 	}
 }
 

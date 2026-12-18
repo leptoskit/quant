@@ -38,6 +38,7 @@ pub use mark::Mark;
 pub use payoff::ADVICE;
 pub use payoff::Payoff;
 pub use payoff::Suggestion;
+pub use payoff::spark;
 pub use prose::Para;
 pub use start::Start;
 pub use vault::Vault;

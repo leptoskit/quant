@@ -8,7 +8,9 @@
 //! loops, scroll is spent on the line's length instead, so the dot neither
 //! races nor stalls. The day's strands follow in a bundle, wind into the
 //! notebook, come out of it again for their switches, and braid into the
-//! suggestion.
+//! suggestion. Past the suggestion it draws tomorrow, whose stretches go
+//! the way the switches pick: when one flips, a spark leaves the agent for
+//! the stretch it changes, and the line there draws itself again.
 //!
 //! The line is drawn into one small drawing per stretch of the page rather
 //! than one page-tall one, so a frame repaints only the stretch at the tip.
@@ -36,6 +38,7 @@ use web_sys::Window;
 
 use crate::spine;
 use crate::spine::Mark;
+use crate::spine::When;
 
 const SVG: &str = "http://www.w3.org/2000/svg";
 
@@ -72,6 +75,13 @@ const TRAVEL: f64 = 750.0;
 
 /// The agent stays pleased, or put out, this long after, in ms.
 const MOOD: f64 = 1100.0;
+
+/// The spark from the agent takes this long to reach tomorrow, in ms,
+/// once the drawing has reached the agent.
+const HAND: f64 = 450.0;
+
+/// A changed stretch of tomorrow draws itself again over this long, in ms.
+const REDRAW: f64 = 550.0;
 
 /// The dot's radius, in pixels.
 const DOT: f64 = 8.0;
@@ -316,6 +326,8 @@ struct Piece {
 	shown: f64,
 	/// For a strand's way from its switch to the agent: its stream.
 	through: Option<usize>,
+	/// For a stretch of tomorrow a stream changes: the stream.
+	fix: Option<usize>,
 }
 
 impl Piece {
@@ -392,6 +404,7 @@ struct Pending {
 	clock: Vec<f64>,
 	along: Vec<f64>,
 	through: Option<usize>,
+	fix: Option<usize>,
 }
 
 /// A piece of a drawing that appears as the dot passes.
@@ -454,6 +467,11 @@ struct Drawing {
 	/// placed on.
 	tokens: [Option<HtmlElement>; 4],
 	board: Pt,
+	/// Where along the line each stream's stretch of tomorrow starts and
+	/// ends, the sparks the agent sends there, and where they leave it.
+	fixes: [Option<(f64, f64)>; 4],
+	sparks: [Option<HtmlElement>; 4],
+	sender: Pt,
 	night: Option<Night>,
 	/// The sun's centre and the dot's scale once it is the sun.
 	sun: Option<(Pt, f64)>,
@@ -483,6 +501,7 @@ struct Journey {
 	mood: &'static str,
 	gulp: bool,
 	tokens_shown: [bool; 4],
+	sparks_shown: [bool; 4],
 	going: [bool; 4],
 	/// Where the pupils were last moved to.
 	pupils: Pt,
@@ -518,6 +537,7 @@ pub fn wire(window: &Window, doc: &Document) {
 		mood: "",
 		gulp: false,
 		tokens_shown: [true; 4],
+		sparks_shown: [true; 4],
 		going: [false; 4],
 		pupils: Pt::new(f64::MAX, f64::MAX),
 		view: Pt::default(),
@@ -719,6 +739,8 @@ struct Placed {
 	at: Pt,
 	mark: Mark,
 	sharp: bool,
+	/// The stream whose stretch of tomorrow it draws.
+	fix: Option<u8>,
 }
 
 /// A strand's own waypoints after it leaves the line, in page coordinates.
@@ -742,19 +764,10 @@ impl Journey {
 		Some(origin.plus(size.times(0.5)))
 	}
 
-	/// Where `way` falls in the box at `origin`, `size` big. A rising way
-	/// lies flat and jagged with nothing shared, and smooths out and rises
-	/// as `rise`, the share of streams shared, grows: its nudge across is
-	/// its jag and its nudge down its rise.
-	fn place(origin: Pt, size: Pt, way: &spine::Way, rise: f64) -> (Pt, bool) {
-		let across = f64::from(way.x) / 1000.0;
-		let x = origin.x + size.x * across;
+	/// Where `way` falls in the box at `origin`, `size` big.
+	fn place(origin: Pt, size: Pt, way: &spine::Way) -> (Pt, bool) {
+		let x = origin.x + size.x * f64::from(way.x) / 1000.0;
 		let y = origin.y + size.y * f64::from(way.y) / 1000.0;
-		if way.mark == Mark::Rise {
-			let jag = f64::from(way.dx) * (1.0 - rise * ease(across * 1.25));
-			let lift = f64::from(way.dy) * rise;
-			return (Pt::new(x, y + lift + jag), jag.abs() > 6.0);
-		}
 		(
 			Pt::new(x + f64::from(way.dx), y + f64::from(way.dy)),
 			way.mark == Mark::Corner,
@@ -769,8 +782,22 @@ impl Journey {
 	/// Every waypoint on the page, in order, and every strand's tail.
 	fn waypoints(&self) -> (Vec<Placed>, Tails) {
 		let narrow = self.narrow();
-		let rise = (0..4).filter(|&stream| shared(&self.doc, stream)).count();
-		let rise = f64::from(u32::try_from(rise).unwrap_or(0)) / 4.0;
+		let on = [0, 1, 2, 3].map(|stream| shared(&self.doc, stream));
+		// Whether the way is on the line, and the stream it draws for.
+		let held = |way: &spine::Way| {
+			match way.when {
+				When::Always => Some(None),
+				When::Shared(stream) => {
+					on.get(usize::from(stream))
+						.copied()
+						.unwrap_or(false)
+						.then_some(Some(stream))
+				}
+				When::Unshared(stream) => {
+					(!on.get(usize::from(stream)).copied().unwrap_or(true)).then_some(Some(stream))
+				}
+			}
+		};
 		let mut ways = Vec::new();
 		let mut tails: Tails = Default::default();
 		let Ok(found) = self.home.query_selector_all("[data-spine], [data-tail]") else {
@@ -793,11 +820,15 @@ impl Journey {
 				.or_else(|| element.get_attribute("data-spine"));
 			if let Some(text) = text {
 				for way in spine::read(&text) {
-					let (at, sharp) = Self::place(origin, size, &way, rise);
+					let Some(fix) = held(&way) else {
+						continue;
+					};
+					let (at, sharp) = Self::place(origin, size, &way);
 					ways.push(Placed {
 						at,
 						mark: way.mark,
 						sharp,
+						fix,
 					});
 				}
 			}
@@ -807,11 +838,12 @@ impl Journey {
 						continue;
 					};
 					tail.extend(list.iter().map(|way| {
-						let (at, sharp) = Self::place(origin, size, way, rise);
+						let (at, sharp) = Self::place(origin, size, way);
 						Placed {
 							at,
 							mark: way.mark,
 							sharp,
+							fix: None,
 						}
 					}));
 				}
@@ -845,27 +877,75 @@ impl Journey {
 		let arrive = mark_at(Mark::Arrive);
 		let ready = mark_at(Mark::Ready);
 
+		// Each stream's stretch of tomorrow, from the way before its first
+		// to the way after its last, as points of the line.
+		let mut stretches: [Option<(usize, usize)>; 4] = Default::default();
+		for (index, way) in ways.iter().enumerate() {
+			let Some(stream) = way.fix.map(usize::from).filter(|&stream| stream < 4) else {
+				continue;
+			};
+			let (before, after) = (index.saturating_sub(1), (index + 1).min(ways.len() - 1));
+			let span = stretches.get_mut(stream).and_then(Option::as_mut);
+			match span {
+				Some(span) => span.1 = at[after],
+				None => stretches[stream] = Some((at[before], at[after])),
+			}
+		}
+		// Every night after the first is drawn light on its dark sky.
+		let marks = |wanted: Mark| {
+			ways.iter()
+				.enumerate()
+				.filter(move |(_, way)| way.mark == wanted)
+		};
+		let darks = marks(Mark::Night)
+			.zip(marks(Mark::Wake))
+			.skip(1)
+			.map(|((night, _), (wake, _))| (at[night], at[wake]))
+			.collect::<Vec<_>>();
+		let mut cuts = stretches
+			.iter()
+			.flatten()
+			.chain(&darks)
+			.flat_map(|&(a, b)| [a, b])
+			.collect::<Vec<_>>();
+		cuts.sort_unstable();
+
 		let mut pending = Vec::new();
-		// the line, in short pieces, up to where the dot hops alone
+		// the line, in short pieces, up to where the dot hops alone, cut
+		// where a stretch of tomorrow starts or ends, so each piece is in
+		// one stretch or none
 		let end = line.index_at(hop);
 		let mut from = 0;
 		while from < end {
-			let to = (from + CHUNK).min(end);
+			let mut to = (from + CHUNK).min(end);
+			if let Some(&cut) = cuts.iter().find(|&&cut| cut > from && cut < to) {
+				to = cut;
+			}
 			let (low, high) = bounds(&line.points[from..=to]);
+			let middle = usize::midpoint(from, to);
+			let within = |&(a, b): &(usize, usize)| a <= middle && middle <= b;
 			pending.push(Pending {
 				data: line.data(from, to),
 				low,
 				high,
-				class: "spine-line",
+				class: if darks.iter().any(within) {
+					"spine-line spine-dark"
+				} else {
+					"spine-line"
+				},
 				id: None,
 				from: line.along[from],
 				to: line.along[to],
 				clock: Vec::new(),
 				along: Vec::new(),
 				through: None,
+				fix: stretches
+					.iter()
+					.position(|span| span.as_ref().is_some_and(within)),
 			});
 			from = to;
 		}
+		let fixes = stretches.map(|span| span.map(|(a, b)| (line.along[a], line.along[b])));
 
 		// the strands
 		let flow = line.smoothed(22);
@@ -927,6 +1007,7 @@ impl Journey {
 						clock: clock[from..=to].to_vec(),
 						along: shape.along[from..=to].iter().map(|a| a - base).collect(),
 						through: (part == "b").then_some(stream),
+						fix: None,
 					});
 					from = to;
 				}
@@ -973,14 +1054,19 @@ impl Journey {
 			});
 		let mut switches = [Pt::default(); 4];
 		let mut tokens: [Option<HtmlElement>; 4] = Default::default();
+		let mut sparks: [Option<HtmlElement>; 4] = Default::default();
+		let part = |stream: usize, name: &str| {
+			self.doc
+				.get_element_by_id(&share_id(stream, name))
+				.and_then(|element| element.dyn_into::<HtmlElement>().ok())
+		};
 		for stream in 0..4 {
 			switches[stream] = self.centre(&share_id(stream, "switch")).unwrap_or_default();
-			tokens[stream] = self
-				.doc
-				.get_element_by_id(&share_id(stream, "token"))
-				.and_then(|element| element.dyn_into::<HtmlElement>().ok());
+			tokens[stream] = part(stream, "token");
+			sparks[stream] = part(stream, "spark");
 		}
 		self.tokens_shown = [true; 4];
+		self.sparks_shown = [true; 4];
 		self.going = [false; 4];
 		let board = self
 			.doc
@@ -1033,6 +1119,9 @@ impl Journey {
 			through,
 			tokens,
 			board,
+			fixes,
+			sparks,
+			sender: self.centre("agent").unwrap_or_default(),
 			night,
 			sun,
 			dot,
@@ -1132,6 +1221,7 @@ impl Journey {
 				along: item.along,
 				shown: -1.0,
 				through: item.through,
+				fix: item.fix,
 			};
 			dash(&piece.path, piece.length());
 			pieces.push(piece);
@@ -1170,7 +1260,7 @@ impl Journey {
 				});
 				continue;
 			}
-			let (point, _) = Self::place(origin, size, &way, 1.0);
+			let (point, _) = Self::place(origin, size, &way);
 			// It grows from where it sits, not from the middle of its sheet.
 			if let Some(style) = element.dyn_ref::<HtmlElement>().map(HtmlElement::style) {
 				let mut origin = String::new();
@@ -1386,11 +1476,36 @@ impl Journey {
 			.then(|| (ease((self.now - start) / TRAVEL), flip.on))
 	}
 
+	/// How long ago the stream's switch flipped, and which way, while its
+	/// flip plays.
+	fn since(&self, stream: usize) -> Option<(f64, bool)> {
+		let flip = self.flips[stream];
+		let start = flip.start?;
+		flip.live.then_some((self.now - start, flip.on))
+	}
+
+	/// How far the agent's spark is on its way into tomorrow, if it is.
+	fn hand(&self, stream: usize) -> Option<f64> {
+		let (since, on) = self.since(stream)?;
+		(on && (TRAVEL..TRAVEL + HAND).contains(&since)).then_some((since - TRAVEL) / HAND)
+	}
+
+	/// How much of the stream's stretch of tomorrow is drawn again after a
+	/// flip, if it is still being drawn: once the spark lands, or at once
+	/// when the stream is taken back.
+	fn redraw(&self, stream: usize) -> Option<f64> {
+		let (since, on) = self.since(stream)?;
+		let begin = if on { TRAVEL + HAND } else { 0.0 };
+		(since < begin + REDRAW).then(|| ease((since - begin) / REDRAW))
+	}
+
 	/// Draws everything as far as the dot has come.
 	fn draw(&mut self) {
 		let at = self.at;
 		let still = self.still;
 		let travels = [0, 1, 2, 3].map(|stream| self.travel(stream));
+		let redraws = [0, 1, 2, 3].map(|stream| self.redraw(stream));
+		let hands = [0, 1, 2, 3].map(|stream| self.hand(stream));
 		let drawing = &mut self.drawing;
 		let hop = drawing.hop;
 		for piece in &mut drawing.pieces {
@@ -1402,6 +1517,12 @@ impl Journey {
 			if let Some((progress, on)) = piece.through.and_then(|stream| travels[stream]) {
 				let length = piece.length();
 				drawn = drawn.min(length * if on { progress } else { 1.0 - progress });
+			}
+			// A changed stretch of tomorrow draws itself again from its start.
+			if let Some(stream) = piece.fix
+				&& let (Some(progress), Some((from, to))) = (redraws[stream], drawing.fixes[stream])
+			{
+				drawn = drawn.min((from + (to - from) * progress - piece.from).max(0.0));
 			}
 			piece.set(drawn);
 		}
@@ -1535,6 +1656,42 @@ impl Journey {
 				None if self.tokens_shown[stream] => {
 					let _ = token.style().set_property("opacity", "0");
 					self.tokens_shown[stream] = false;
+				}
+				None => {}
+			}
+		}
+
+		// The agent's sparks, on their way into tomorrow: up out of the
+		// agent and down in an arc onto the stretch that changes.
+		let sender = drawing.sender;
+		for stream in 0..4 {
+			let (Some(spark), Some((from, to))) = (&drawing.sparks[stream], drawing.fixes[stream])
+			else {
+				continue;
+			};
+			match hands[stream] {
+				Some(progress) => {
+					let eased = ease(progress);
+					let landing = drawing.line.at(f64::midpoint(from, to));
+					let lift = (landing.minus(sender).length() * 0.35).min(260.0);
+					let spot = sender
+						.lerp(landing, eased)
+						.minus(board)
+						.minus(Pt::new(0.0, lift * 4.0 * eased * (1.0 - eased)));
+					let mut motion = translate(spot.x - 20.0, spot.y - 20.0);
+					motion.push_str(" rotate(");
+					number(&mut motion, progress * 300.0);
+					motion.push_str("deg)");
+					let style = spark.style();
+					let _ = style.set_property("transform", &motion);
+					let mut seen = String::new();
+					number_fine(&mut seen, within(progress / 0.12, 0.0, 1.0));
+					let _ = style.set_property("opacity", &seen);
+					self.sparks_shown[stream] = true;
+				}
+				None if self.sparks_shown[stream] => {
+					let _ = spark.style().set_property("opacity", "0");
+					self.sparks_shown[stream] = false;
 				}
 				None => {}
 			}
