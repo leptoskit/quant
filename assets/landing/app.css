@@ -1158,10 +1158,8 @@ html[data-spine="moving"] #vault-lock [data-part="shackle"] {
 	color: var(--on-hi);
 }
 /* Arrow keys move between the agents, and WebKit does not count that as
- * visible focus: so focus also shows while the pointer is off the board,
- * never just after a tap or a click on it. */
-[data-p]:focus-visible ~ [data-agent],
-#agents-board:not(:hover) [data-p]:focus ~ [data-agent] {
+ * visible focus: so any focus shows, on the agent already picked. */
+[data-p]:focus ~ [data-agent] {
 	outline: 3px dashed var(--violet);
 	outline-offset: 2px;
 	border-radius: 14px;
