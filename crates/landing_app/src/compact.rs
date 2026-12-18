@@ -17,6 +17,9 @@
 //! - The renderer's style scopes (`lk-` and sixteen hex digits, on almost every
 //!   element and again in the stylesheet) get short names, the same in both
 //!   places.
+//! - The scoped stylesheet's lengths lose the noise of a round trip through
+//!   `f32` (`20.080000162124634%` is written `20.08%`): a number is only
+//!   rewritten as a decimal that reads as the same `f32`.
 //!
 //! The other pages are left exactly as the renderer writes them: the
 //! questions' markers on `/support` are opened by editing their absolute path
@@ -43,7 +46,7 @@ pub fn home(element: leptoskit::prelude::Element) -> Compact {
 	let mut root = compiled.root;
 	let mut scopes = Scopes::default();
 	rewrite(&mut root, None, &mut scopes);
-	let stylesheet = scopes.rename_in(&compiled.stylesheet);
+	let stylesheet = trim_numbers(&scopes.rename_in(&compiled.stylesheet));
 	Compact {
 		body: root.to_html_string(),
 		stylesheet,
@@ -293,6 +296,66 @@ impl Scopes {
 	}
 }
 
+/// `css` with each number of five or more decimals written as the shortest
+/// decimal, of six places at most, that reads as the same `f32`: the browsers
+/// keep lengths as `f32`, so they read both the same. A number no shorter
+/// decimal stands for, such as an aspect ratio already written as an `f32`,
+/// is kept as it is.
+fn trim_numbers(css: &str) -> String {
+	let bytes = css.as_bytes();
+	let mut out = String::with_capacity(css.len());
+	let mut index = 0;
+	let mut copied = 0;
+	while index < bytes.len() {
+		let starts = bytes[index].is_ascii_digit()
+			&& (index == 0
+				|| !(bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'.'));
+		if !starts {
+			index += 1;
+			continue;
+		}
+		let mut end = index;
+		while end < bytes.len() && bytes[end].is_ascii_digit() {
+			end += 1;
+		}
+		let point = end;
+		if point < bytes.len() && bytes[point] == b'.' {
+			end += 1;
+			while end < bytes.len() && bytes[end].is_ascii_digit() {
+				end += 1;
+			}
+		}
+		let decimals = end.saturating_sub(point + 1);
+		if decimals >= 5
+			&& let Some(short) = shortest_f32(&css[index..end])
+		{
+			out.push_str(&css[copied..index]);
+			out.push_str(&short);
+			copied = end;
+		}
+		index = end.max(index + 1);
+	}
+	out.push_str(&css[copied..]);
+	out
+}
+
+/// The shortest decimal, of six places at most, that reads as the same `f32`
+/// as `number`, when it is shorter.
+fn shortest_f32(number: &str) -> Option<String> {
+	let single = number.parse::<f32>().ok()?.to_bits();
+	let value = number.parse::<f64>().ok()?;
+	(0..=6).find_map(|places| {
+		let fixed = format!("{value:.places$}");
+		let short = if fixed.contains('.') {
+			fixed.trim_end_matches('0').trim_end_matches('.')
+		} else {
+			&fixed
+		};
+		(short.len() < number.len() && short.parse::<f32>().ok()?.to_bits() == single)
+			.then(|| short.to_owned())
+	})
+}
+
 #[cfg(test)]
 mod tests {
 	use leptoskit::native::PathData;
@@ -402,6 +465,18 @@ mod tests {
 			css,
 			":where([data-lk-root=\"lk1\"]){} :where(.lk0).top-0{} --lk-border-color:x; \
 			 .lk-ece2b447f005d4150{}"
+		);
+	}
+
+	#[test]
+	fn lengths_lose_their_float_noise_and_nothing_else() {
+		assert_eq!(
+			trim_numbers(
+				"{height:20.080000162124634%;left:0rem;width:1200px;top:12.25%}.h-\\5b 20\\2e \
+				 08\\25 \\5d{color:#1b1a17ff;opacity:0.33333;aspect-ratio:0.5492958}"
+			),
+			"{height:20.08%;left:0rem;width:1200px;top:12.25%}.h-\\5b 20\\2e 08\\25 \
+			 \\5d{color:#1b1a17ff;opacity:0.33333;aspect-ratio:0.5492958}"
 		);
 	}
 }
