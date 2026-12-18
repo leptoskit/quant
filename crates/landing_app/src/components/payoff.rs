@@ -185,7 +185,7 @@ fn route(size: (f64, f64), stretches: &[(Option<u8>, Stretch)]) -> String {
 						.iter()
 						.skip(skip)
 						.map(|s| way(s, When::Always)),
-				)
+				);
 			}
 			Some(stream) => {
 				let inner = |steps: &[Step]| steps.len().saturating_sub(1);
