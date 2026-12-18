@@ -1,13 +1,52 @@
 # whelmo landing page
 
 The public frontend of the whelmo application. It carries the promise
-"Make sense of your life." and presents a local, private, specific product: it
-explains capture and permissions, and has a plain-language privacy page. It
-shares the root Cargo workspace and `leptoskit.toml`, but has its own routes,
-public assets, server package and independent deployment. It has no database
-or vault credentials.
+"Make sense of your life." and shows rather than tells: the home page is one
+line, drawn as you scroll, through a film, one landscape of a day, a notebook,
+an agent and at most 170 words.
+A plain-language privacy page and a support page (which also holds the
+questions people ask) sit beside it. It shares the root Cargo workspace and
+`leptoskit.toml`, but has its own routes, public assets, server package and
+independent deployment. It has no database or vault credentials.
 
-The design is "a field notebook for your life": warm paper, confident ink, and skribble's yellow used only as a highlighter. Layout and type live in [`assets/landing/app.css`](assets/app.css); the ink (the highlight, the step circles, the arrows, the day page, the relay diagram) is drawn by `leptoskit_skribble`, built on [skribble](https://github.com/openbudgetfun/skribble)'s framework-free core, and is vector, so there are no images. It follows `prefers-color-scheme` (chalk on charcoal in the dark) and has a toggle, and all motion stops under `prefers-reduced-motion`.
+The design is "a field notebook for your life": warm paper, confident ink, and skribble's yellow used only as a highlighter. Layout and type live in [`assets/landing/app.css`](../assets/landing/app.css); the ink is drawn by `leptoskit_skribble`, built on [skribble](https://github.com/openbudgetfun/skribble)'s framework-free core, and is vector, so the page itself ships no images. It follows `prefers-color-scheme` (chalk on charcoal in the dark) and has a toggle.
+
+### One line: capture everything, share what you choose, decide better
+
+The violet line is your trail and the coral dot riding its tip is you. It runs unbroken from the headline to the footer, and it is the layout: there are no section cards, numbers or dividers. In order, `/` holds:
+
+1. **Hero.** The headline with its highlighter, one line, the install action from [`install.rs`](../crates/landing_app/src/components/install.rs), and the film. The dot waits beside "your life." and the line drops down the film's frame.
+2. **Your day leaves a trail.** One wide landscape, the window's width up to 1280px, labelled once as illustrated examples, with no cards or rows. The line walks a street of real buildings (home, a coffee shop, an office, a park) with footsteps, a coffee cup and a heartbeat blip; becomes a call's waveform between two speech bubbles; draws a big speech bubble round a scribbled sentence whose lettered "um", "like", "um" are circled in coral, struck out, and the sentence tightens ("Could I say it better?"); writes quickly across a laptop past a message ping; and falls into night. Night darkens the page itself around the dot (`#night-wash`, a full-width layer whose opacity follows the line, with its own colour in each theme), the stars and moon come out, the line becomes a sleep wave, and morning lifts it with a sunrise. Scenery ahead of the dot waits as faint pencil and inks in as the dot passes. Each scene leaves a thin strand beside the line, so four travel together by the end. The question for each scene sits in its open sky; the screen is a quick wordless moment.
+3. **Locked, on your devices.** The strands wind into the big open violet notebook, and while it is still in the middle of the window the cover turns, the strap draws across and the coral lock clicks shut with a small bounce, all scrubbed by scroll. A link goes to `/privacy`.
+4. **You choose what each one sees.** The cast the page shares with the film ([`cast.rs`](../crates/landing_app/src/components/cast.rs)): the closed notebook hands a strand to each row; each stream's name and drawing are written on its strand; a big drawn switch (a native checkbox with the switch role) sits on the strand like a valve; and the agent, a black folded-corner sheet with big white eyes and small legs (about 280px tall on wide screens, 140px on phones), waits at the end. Calls and sleep start on, and their strands already reach the agent before the board is in view. Flipping a switch on sends that stream's drawing along its strand into the agent, which watches it come, gulps and lights up; flipping it off pulls the strand back into a scribble and the agent frowns; with nothing shared it shrugs. The suggestion, a speech bubble under the agent, changes with every flip, and the switch, the agent and the suggestion fit in one window on desktop and on a phone.
+5. **Better decisions, from your own life.** [`payoff.rs`](../crates/landing_app/src/components/payoff.rs) holds `ADVICE`: one suggestion for each of the sixteen choices of streams, the most streams first, so every flip changes it; the stylesheet shows the one whose streams are exactly those shared, and with none the agent says "Nothing shared. Nothing seen." The line leaves the suggestion and crosses the window's width: flat and jagged with nothing shared, and smoother and higher, with the dot riding up it, the more is shared.
+6. **Start on your Mac.** The install actions, where whelmo stands, and what installing the service starts recording, with a link to the source guide. The line comes down the right-hand edge, turns in through the room a wordmark could take after the mark, folds into the whelmo mark's wave, and the dot hops up to become its sun. Only the mark is drawn; the room to its right is kept for a wordmark.
+
+The switches are plain form controls that the stylesheet follows with `:has(:checked)`, so they and the suggestion work by keyboard, before hydration and without script. Keep the visible words in `<main>` of `/` at 170 or fewer with the defaults showing (the browser check counts them), and body copy at 17px or more. Longer explanations belong in `docs/`, on `/privacy`, or in the questions on `/support`.
+
+Write every demo as something whelmo can do today: an encrypted local vault, per-agent grants, sleep, location and health streams, call clips transcribed on the Mac, focused apps and screen text. Write the questions as things you can ask. Do not draw speaker labels on calls, imported location history, released phone apps, built-in speech coaching, or a signed download while `MACOS_RELEASE_AVAILABLE` is `false`.
+
+### How the line is drawn
+
+Each scene writes where the line passes as data in its own markup, so the route follows the real layout and the server render stays the single source. [`spine.rs`](../crates/landing_app/src/spine.rs) owns the format, shared by the server and the browser:
+
+- `data-spine` lists waypoints as `x,y[@dx,dy][:mark]`: `x,y` in thousandths of the element's box, `dx,dy` in pixels, and an optional mark (`c` corner, `sN` strand N leaves, `n`/`w` night falls and lifts, `m`/`e` into and out of the notebook, `k` the strands are at the agent by here, `pN` strand N peels off, `g` the switch on a strand's tail, `b` the braid, `a` the strands arrive, `r` the line rises, `h` the dot hops). A rising point's box position is where it is fully risen; its pixel nudge across is its jaggedness and its nudge down how far it rises, both scaled by the share of streams shared. `data-spine-narrow` replaces it below 900px; an empty value means the line skips the element at that width. Phones get their own route down a rail in the left margin, so the line never crosses words or controls.
+- `data-tail="N=points|…"` gives strand N's waypoints after it peels off (through its switch to the agent, then the braid).
+- Each drawing also carries its own stretch of the line as a static layer marked `data-line`. Without script, under print, or before hydration, those stretches are what shows; once the script draws the whole line it hides them.
+
+[`hydrate/journey.rs`](../crates/landing_app/src/hydrate/journey.rs) is the engine. It reads every waypoint in document order, builds one smooth line through them (tangents kept level at turns, so a curve never bulges past its waypoints and off a rail), and draws it as short pieces revealed with `stroke-dashoffset`. The pieces go into one small SVG per 1100px stretch of the page, each sized to what it holds, so drawing the tip repaints one stretch rather than a page-tall layer; decorative drawings take no pointer events, so hovering never hit-tests the ink. The strands' ways from the notebook to the agent are timed to finish just before the `k` mark, so they are drawn by the time the switches are in view. The engine also scrubs the notebook's cover, strap and lock, sets the night wash's opacity, moves each switched-on stream's drawing along its strand, and points the agent's pupils at the dot or at whatever is coming in; its mood (`data-mood` on `#agent`) is set for a moment after each flip. Each scroll position maps to a distance along the line through precomputed keys, so the tip neither races through loops nor stalls on straight runs, and the dot rides it 55 to 65% down the window. The dot eases toward its place by elapsed time, not frame count, and on any frame where easing would leave it outside the window it moves on along the line to the first point inside, so it is on screen in every painted frame however slow the machine. The dot is two circles on a clear, page-sized sheet (`#spine-ride`) that sits on a layer of its own and never moves; the engine moves the dot by its circles' centres. Measured in Chromium, moving any layer or transform each frame (the dot's own layer, `translate`, `left`/`top`, a transform on an SVG group) made the browser rebuild every layer of the page every frame, while moving the circles redraws a few pixels of the sheet and nothing else, roughly halving the per-frame layer work. So besides `stroke-dashoffset`, `transform` and `opacity`, the dot's `cx`, `cy` and `r` change per frame; nothing changes that lays out the page. The line boil (a stepped CSS animation on the agent, the notebook and the final mark) is paused while the engine runs (`data-run` on the root), so scroll frames never pay for it, and the window's size is read when measuring, never per frame. It re-measures on resize (a `ResizeObserver` on the page and the window's `resize`), when fonts load, on a theme change and when a switch flips (the strand that changed redraws at once, so nothing waits on scroll).
+
+Motion rules: native scrolling only (one passive scroll listener and one `requestAnimationFrame` loop that sleeps when the dot rests and no flip is playing), no sticky scenes, and only `transform`, `opacity` and `stroke-dashoffset` animate. The held drawings (the agent, the small notebook, the mark) boil a hair a few times a second with a stepped transform. There is no animation or smooth-scroll library. Under `prefers-reduced-motion` the script draws the whole line at once and `html[data-spine="still"]` holds every drawing finished (night down, the notebook shut and locked, the fillers caught); nothing waits on scroll, so deep links, find-in-page and print see every word. The line is `aria-hidden`, the switches carry `role="switch"`, and the suggestion's changes are spoken through a polite live region (quiet on load).
+
+### The film
+
+The film's files live on a media host, never in this repository. [`film.rs`](../crates/landing_app/src/components/film.rs) names them in one place: `FILM_BASE` (`https://f002.backblazeb2.com/file/slopper-media/whelmo/`, a public bucket that answers range requests and caches each file for a year, so a new cut gets new file names) and the cut, `whelmo-film-v1.2`, from which `FILM_CUT`, `FILM_WEBM`, `FILM_MP4` and `FILM_POSTER` are all built. A new cut is a one-line change there, plus `CUT` in the browser checks. The current cut crosses a hand-drawn globe for the ten years and ends on the logo. It is 1920x1080, 51.5 seconds long, with sound.
+
+- The server markup is complete without script: a fixed 16:9 frame (no layout shift), a drawn stand-in, the poster over it, the SDK's `Video` surface over both, and "Play with sound", a plain link to the MP4 that every browser plays with its own controls.
+- The SDK's `Video(player)` element renders `<video playsinline>` but carries no sources, poster or controls in server HTML, so the lightweight hydrator (`hydrate.rs`) adds the `<source>`s, poster and native controls (once metadata arrives), plays the film muted and looping while at least 60% of it is in view, and pauses it below 25%. It never plays by itself under `prefers-reduced-motion` or Save-Data, and then preloads nothing. "Play with sound" restarts it from the beginning, unmuted.
+- If the film fails to load, the figure gets `data-film="failed"`: the player and its button are put away and the drawn stand-in (and poster, if it loaded) fills the frame.
+- The captions file (`whelmo-film-v1.2.en.vtt`) is deliberately not attached. A cross-origin `<track>` needs `crossorigin` on the video, and a media host that then omits the CORS header would break playback itself. The film's accessible description summarises it instead. Attach the track only once the host serves `Access-Control-Allow-Origin` for both the video and the captions, and add `crossorigin="anonymous"` in the hydrator at the same time.
+- To move the film, change `FILM_BASE`, rebuild, and check the page with the media served; the tests answer the media URLs themselves, so CI never depends on the host.
 
 ## Layout
 
@@ -15,8 +54,10 @@ The design is "a field notebook for your life": warm paper, confident ink, and s
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `crates/landing_app/src/routes/`    | The file router: `index.rs` (`/`), `privacy.rs` (`/privacy`), `support.rs` (`/support`), `+not-found.rs`, and `_layout.rs` (nav, footer) |
 | `crates/landing_app/src/routes.rs`  | Generated by `leptoskit routes`; committed                                                                    |
-| `crates/landing_app/src/components/`| One PascalCase `#[component]` per piece of the page, written with builder calls (`View()`, `Text(…)`)          |
-| `crates/landing_app/src/store.rs`   | The page's state in one Leptoskit store: theme, menu, FAQ answers, and the memory demo                        |
+| `crates/landing_app/src/components/`| One PascalCase `#[component]` per piece of the page, written with builder calls (`View()`, `Text(…)`); `drawing.rs` stacks one skribble sketch per colour |
+| `crates/landing_app/src/store.rs`   | The page's state in one Leptoskit store: theme, menu and FAQ answers (the home page's switches hold their own) |
+| `crates/landing_app/src/spine.rs`   | The waypoint format the scenes write and the browser reads                                                    |
+| `crates/landing_app/src/hydrate.rs` | The browser's small hydrator: theme, menu, FAQ and the film; `hydrate/journey.rs` draws the line              |
 | `crates/landing_app/src/theme.rs`   | The palette the hand-drawn ink is painted with                                                                |
 | `assets/landing/app.css`             | Type, layout, and motion, addressed by element id                                                             |
 | `crates/quant_landing_server/src/main.rs`                | The SSR server: pre-renders each URL for its own route, with a 404 for unknown paths, and merges the backend |
@@ -76,14 +117,30 @@ Against a running production build (for example on port 4202):
 
 ```sh
 npm ci
-npx playwright install chromium --only-shell
+npx playwright install --with-deps chromium webkit --only-shell
 QUANT_SITE_URL=http://127.0.0.1:4202 npm run test:browser
 ```
 
-The check covers hydration, theme persistence and drawing layout, the FAQ,
-typing and editing a memory correction, direct privacy requests and 404s,
-and the mobile menu and horizontal layout. Screenshots are written to
-`test-results/` (ignored).
+The check covers hydration, theme persistence, type, navigation, the
+170-word budget in `<main>`, target sizes and text contrast, the switches and
+the suggestion they choose by keyboard and without script, the film
+(muted autoplay and pause on scroll, reduced motion, Save-Data, "Play with
+sound", a failed load, and the no-script link), the FAQ on `/support`, direct
+privacy requests and 404s, the mobile menu, and no horizontal overflow at
+1440, 1024, 768, 390 and 320px in both themes. In Chromium and WebKit it
+checks the line: scrolling draws it and scrolling back rewinds it, the dot
+stays in view at 24 positions at 1440 and 390px; with the switches scrolled
+into view and no more scrolling, every switch, the agent and the suggestion
+are in the window, the shared strands already reach the agent, and each flip
+sends a drawing along its strand (or pulls the strand back), changes the
+agent's face and changes the suggestion; with every frame slowed by a
+160ms busy loop in WebKit, the dot is in view on the first painted frame
+after each scroll; a resize re-measures; and under
+reduced motion the drawing is complete and still.
+The film's URLs are answered
+by Playwright routing with a short WebM and a poster encoded in the browser
+at test time, so no media is committed. Full-page screenshots for every width
+and theme are written to `test-results/` (ignored).
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` can select an existing Chromium executable.
 
 The portable UI uses a store scoped to each SSR render, so visitors never share

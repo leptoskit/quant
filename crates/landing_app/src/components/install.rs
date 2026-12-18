@@ -32,22 +32,12 @@ pub struct InstallLink {
 /// The install actions and copy for one release state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InstallCopy {
-	/// The primary action in the hero and closing sections.
+	/// The primary action in the hero and the start section.
 	pub primary: InstallLink,
-	/// The closing action beside the primary one.
+	/// The action beside it in the start section.
 	pub secondary: InstallLink,
-	/// The note under the hero actions.
-	pub hero_note: &'static str,
-	/// The closing lede.
-	pub lede: &'static str,
-	/// The heading over the closing steps.
-	pub steps_title: &'static str,
-	/// The capture warning shown before the service install step.
-	pub service_warning: &'static str,
-	/// Build and vault setup steps, shown before [`Self::service_warning`].
-	pub setup_steps: [&'static str; 2],
-	/// Optional no-capture and service install steps, shown after the warning.
-	pub start_steps: [&'static str; 2],
+	/// One honest line about where whelmo stands.
+	pub status: &'static str,
 }
 
 const FROM_SOURCE: InstallLink = InstallLink {
@@ -68,56 +58,27 @@ const DOWNLOAD: InstallLink = InstallLink {
 	href: MACOS_DOWNLOAD,
 };
 
-// `quant service install` writes a RunAtLoad LaunchAgent and bootstraps it
-// immediately (crates/quant_cli/src/service.rs). The daemon starts capture
-// unless given `--no-capture`, and CaptureConfig defaults enable Rewind (24h,
-// microphone and system audio), calls, screenshots, apps and input counts
-// (crates/quant_capture_macos/src/config.rs).
-const SERVICE_WARNING: &str = "Before quant service install: it starts the daemon and capture \
-                               immediately and at every login. Defaults include Rewind's 24-hour \
-                               microphone and system-audio buffer, call recording, screenshots, \
-                               app tracking and input counts.";
+/// What installing the service does, said before anyone runs it.
+///
+/// `quant service install` writes a `RunAtLoad` launch agent and bootstraps
+/// it immediately (`crates/quant_cli/src/service.rs`). The daemon starts
+/// capture unless given `--no-capture`, and the `CaptureConfig` defaults
+/// enable Rewind (24h, microphone and system audio) and call recording
+/// (`crates/quant_capture_macos/src/config.rs`). The source guide has the
+/// full list and how to try it without recording.
+pub const CAPTURE_WARNING: &str =
+	"Installing the service starts recording immediately, including microphone and call audio.";
 
 const SOURCE_COPY: InstallCopy = InstallCopy {
 	primary: FROM_SOURCE,
 	secondary: READ_SOURCE,
-	hero_note: "Open source, free, and honestly early. Install from source on your Mac; there is \
-	            no signed download yet.",
-	lede: "whelmo installs from source on your Mac today. There is no signed download yet. The \
-	       command-line executable keeps its original name, quant, so existing scripts still work.",
-	steps_title: "Build it, then open your vault",
-	service_warning: SERVICE_WARNING,
-	setup_steps: [
-		"1. In a checkout, run cargo install --path crates/quant_cli (Rust and Xcode first).",
-		"2. Run quant init and choose a passphrase; the key also goes in your keychain.",
-	],
-	start_steps: [
-		"3. To try it without recording, run quant daemon --no-capture in the foreground.",
-		"4. When ready, run quant service install. Pause or resume with quant capture pause and \
-		 quant capture resume.",
-	],
+	status: "Early days: a Mac, from source. No signed download yet; phone apps aren't released.",
 };
 
 const DOWNLOAD_COPY: InstallCopy = InstallCopy {
 	primary: DOWNLOAD,
 	secondary: FROM_SOURCE,
-	hero_note: "Open source, free, and honestly early. Download for Apple silicon Macs, or \
-	            install from source.",
-	lede: "Download whelmo for Apple silicon Macs (M-series). The archive is signed and \
-	       notarized; for an Intel Mac or to build it yourself, use the source guide.",
-	steps_title: "Install the app, then open your vault",
-	service_warning: SERVICE_WARNING,
-	setup_steps: [
-		"1. Download Quant-macos-arm64.zip, unzip it, and move Quant.app to /Applications.",
-		"2. Run /Applications/Quant.app/Contents/MacOS/quant init and choose a passphrase; the \
-		 key also goes in your keychain.",
-	],
-	start_steps: [
-		"3. To try it without recording, run /Applications/Quant.app/Contents/MacOS/quant daemon \
-		 --no-capture in the foreground.",
-		"4. When ready, run /Applications/Quant.app/Contents/MacOS/quant service install. Pause \
-		 or resume with quant capture pause and quant capture resume.",
-	],
+	status: "Early days. A signed download for Apple silicon Macs. Phone apps aren't released.",
 };
 
 /// The install copy for the selected release state.

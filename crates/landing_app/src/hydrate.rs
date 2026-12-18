@@ -3,9 +3,13 @@
 //! All page markup, hand-drawn Skribble SVGs, and appearance-scoped CSS rules
 //! (`data-lk-appearance="light"|"dark"`) are pre-rendered by SSR. In the
 //! browser this module attaches only the interactive behaviors — theme cycling
-//! and persistence, mobile navigation toggle, FAQ disclosures, and the memory
-//! claim correction demo — without shipping `skribble_rough`, `leptoskit_web`,
-//! `leptoskit_native`, or duplicated static copy in Wasm.
+//! and persistence, mobile navigation toggle, FAQ disclosures, and the film —
+//! without shipping `skribble_rough`, `leptoskit_web`, `leptoskit_native`, or
+//! duplicated static copy in Wasm. The home page's question picker and agent
+//! switches are native inputs the stylesheet follows, so they need nothing
+//! here.
+
+mod journey;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -16,12 +20,21 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use web_sys::Document;
 use web_sys::Element;
 use web_sys::Event;
-use web_sys::HtmlInputElement;
+use web_sys::HtmlImageElement;
+use web_sys::HtmlVideoElement;
+use web_sys::IntersectionObserver;
+use web_sys::IntersectionObserverEntry;
+use web_sys::IntersectionObserverInit;
 use web_sys::Window;
 
 const STORAGE_KEY: &str = "quant-landing-appearance";
 const REPOSITORY: &str = "https://github.com/leptoskit/whelmo";
-const HELD_CLAIM: &str = "Prefers tea when travelling";
+
+/// The share of the film that must be on screen before it plays by itself.
+const PLAY_RATIO: f64 = 0.6;
+
+/// Below this share on screen, the film pauses.
+const PAUSE_RATIO: f64 = 0.25;
 
 const QUESTIONS: [(&str, &str); 5] = [
 	(
@@ -105,7 +118,8 @@ pub fn hydrate() {
 	wire_theme(&window, &doc, &mut listeners);
 	wire_nav_menu(&doc, &mut listeners);
 	wire_faq(&doc, &mut listeners);
-	wire_memory(&doc, &mut listeners);
+	wire_film(&window, &doc, &mut listeners);
+	journey::wire(&window, &doc);
 
 	if let Some(root) = doc.document_element() {
 		let _ = root.set_attribute("data-hydrated", "true");
@@ -195,9 +209,10 @@ fn wire_nav_menu(doc: &Document, listeners: &mut Vec<Closure<dyn FnMut(Event)>>)
 			let _ = menu.set_attribute("role", "navigation");
 			let _ = menu.set_attribute("aria-label", "Sections");
 			for (label, href) in [
-				("How it works", "/#how-it-works"),
+				("Your day", "/#day"),
+				("Agents", "/#agents"),
 				("Privacy", "/privacy"),
-				("Open source", REPOSITORY),
+				("Start", "/#start"),
 				("GitHub", REPOSITORY),
 			] {
 				let link = el(&doc, "a");
@@ -296,93 +311,186 @@ fn strip_first_two_subpaths(path: &str) -> Option<String> {
 	Some(minus)
 }
 
-fn wire_memory(doc: &Document, listeners: &mut Vec<Closure<dyn FnMut(Event)>>) {
-	let Some(buttons_wrap) = doc.get_element_by_id("claim-buttons") else {
+/// The film: sources and native controls, muted looping playback while it
+/// is mostly in view (never under reduced motion or Save-Data), a pause when
+/// it leaves, and "Play with sound" restarting it from the beginning. The
+/// figure's `data-film` tells the stylesheet what state it is in.
+fn wire_film(window: &Window, doc: &Document, listeners: &mut Vec<Closure<dyn FnMut(Event)>>) {
+	let Some(figure) = doc.get_element_by_id("film") else {
 		return;
 	};
-	let Ok(buttons) = buttons_wrap.query_selector_all("button") else {
+	let Some(video) = doc
+		.get_element_by_id("film-video")
+		.and_then(|node| node.dyn_into::<HtmlVideoElement>().ok())
+	else {
 		return;
 	};
-	let Some(correct_btn) = buttons.item(0).and_then(|n| n.dyn_into::<Element>().ok()) else {
-		return;
-	};
-	let Some(approve_btn) = buttons.item(1).and_then(|n| n.dyn_into::<Element>().ok()) else {
-		return;
-	};
+	let quiet = media_matches(window, "(prefers-reduced-motion: reduce)") || saves_data(window);
+	let with_sound = Rc::new(Cell::new(false));
 
-	// Correct this
+	// Without script the surface is a picture, named as one; once it can play,
+	// its own controls speak for it. They appear with the first metadata, so
+	// a slow or failed load never shows an empty player.
+	let _ = video.remove_attribute("role");
+	video.set_muted(true);
+	video.set_default_muted(true);
+	video.set_loop(true);
+	video.set_preload(if quiet { "none" } else { "metadata" });
+	if let Some(poster) = doc
+		.get_element_by_id("film-poster")
+		.and_then(|poster| poster.get_attribute("src"))
 	{
-		let doc = doc.clone();
-		let cb = Closure::<dyn FnMut(Event)>::new(move |_event: Event| {
-			let Some(field) = doc.get_element_by_id("claim-field") else {
-				return;
-			};
-			let Ok(Some(input_el)) = field.query_selector("input") else {
-				return;
-			};
-			let Ok(input) = input_el.dyn_into::<HtmlInputElement>() else {
-				return;
-			};
-			let draft = input.value();
-			if draft.trim().is_empty() {
-				return;
-			}
-			if let Some(state_el) = doc.get_element_by_id("claim-held-state") {
-				state_el.set_text_content(Some("retired. Your word now outranks it."));
-			}
-			if let Some(actions) = doc.get_element_by_id("claim-actions") {
-				actions.remove();
-			}
-			if let Some(held_text) = doc.get_element_by_id("claim-held-text")
-				&& let Some(parent) = held_text.parent_node()
-			{
-				let fixed = el(&doc, "div");
-				fixed.set_id("claim-fixed");
-				let _ = fixed.set_attribute("role", "group");
-				let _ = fixed.set_attribute("aria-label", "Your correction");
-
-				let badge_wrap = el(&doc, "div");
-				badge_wrap.set_id("claim-fixed-badge");
-				if let Some(owner_badge) = doc.get_element_by_id("claim-owner-badge")
-					&& let Some(first_child) = owner_badge.first_element_child()
-					&& let Ok(cloned) = first_child.clone_node_with_deep(true)
-				{
-					let _ = badge_wrap.append_child(&cloned);
-				}
-				let fixed_text = el(&doc, "span");
-				fixed_text.set_id("claim-fixed-text");
-				fixed_text.set_text_content(Some(&draft));
-				let _ = fixed.append_child(&badge_wrap);
-				let _ = fixed.append_child(&fixed_text);
-				let _ = parent.insert_before(&fixed, Some(&held_text));
-
-				let struck = el(&doc, "div");
-				struck.set_id("claim-held-struck");
-				let struck_text = el(&doc, "span");
-				struck_text.set_id("claim-held-text-struck");
-				struck_text.set_text_content(Some(HELD_CLAIM));
-				let _ = struck.append_child(&struck_text);
-				let _ = parent.replace_child(&struck, &held_text);
-			}
+		video.set_poster(&poster);
+	}
+	{
+		let player = video.clone();
+		listen(&video, "loadedmetadata", listeners, move |_| {
+			player.set_controls(true);
 		});
-		let _ = correct_btn.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
-		listeners.push(cb);
 	}
 
-	// Approve
-	{
-		let doc = doc.clone();
-		let cb = Closure::<dyn FnMut(Event)>::new(move |_event: Event| {
-			if let Some(state_el) = doc.get_element_by_id("claim-held-state") {
-				state_el.set_text_content(Some("approved. It stays marked as inferred."));
-			}
-			if let Some(actions) = doc.get_element_by_id("claim-actions") {
-				actions.remove();
+	let fail = {
+		let figure = figure.clone();
+		move || {
+			let _ = figure.set_attribute("data-film", "failed");
+		}
+	};
+	// A source the browser cannot play is skipped without an error, so the
+	// film has failed once a source errors and none is left to try.
+	for (attr, kind) in [("data-webm", "video/webm"), ("data-mp4", "video/mp4")] {
+		let Some(url) = video.get_attribute(attr) else {
+			continue;
+		};
+		let source = el(doc, "source");
+		let _ = source.set_attribute("src", &url);
+		let _ = source.set_attribute("type", kind);
+		let player = video.clone();
+		let fail = fail.clone();
+		let last = kind == "video/mp4";
+		listen(&source, "error", listeners, move |_| {
+			if last || player.network_state() == web_sys::HtmlMediaElement::NETWORK_NO_SOURCE {
+				fail();
 			}
 		});
-		let _ = approve_btn.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
-		listeners.push(cb);
+		let _ = video.append_child(&source);
 	}
+	{
+		let fail = fail.clone();
+		listen(&video, "error", listeners, move |_| fail());
+	}
+
+	if let Some(poster) = doc
+		.get_element_by_id("film-poster")
+		.and_then(|node| node.dyn_into::<HtmlImageElement>().ok())
+	{
+		let missing = {
+			let poster = poster.clone();
+			move || {
+				let _ = poster.set_attribute("data-missing", "true");
+			}
+		};
+		if poster.complete() && poster.natural_width() == 0 {
+			missing();
+		}
+		listen(&poster, "error", listeners, move |_| missing());
+	}
+
+	// A play() the next pause() interrupts rejects; that is expected.
+	let settle = Rc::new(Closure::<dyn FnMut(wasm_bindgen::JsValue)>::new(|_| {}));
+	let play = {
+		let video = video.clone();
+		move || {
+			if let Ok(promise) = video.play() {
+				let _ = promise.catch(&settle);
+			}
+		}
+	};
+
+	if let Some(button) = doc.get_element_by_id("film-play") {
+		let video = video.clone();
+		let figure = figure.clone();
+		let with_sound = with_sound.clone();
+		let play = play.clone();
+		listen(&button, "click", listeners, move |event| {
+			event.prevent_default();
+			with_sound.set(true);
+			video.set_loop(false);
+			video.set_muted(false);
+			video.set_current_time(0.0);
+			let _ = figure.set_attribute("data-film", "sound");
+			play();
+		});
+	}
+	{
+		let figure = figure.clone();
+		let with_sound = with_sound.clone();
+		listen(&video, "ended", listeners, move |_| {
+			with_sound.set(false);
+			let _ = figure.set_attribute("data-film", "ready");
+		});
+	}
+
+	let observed = {
+		let video = video.clone();
+		Closure::<dyn FnMut(js_sys::Array)>::new(move |entries: js_sys::Array| {
+			let Some(entry) = entries
+				.iter()
+				.last()
+				.and_then(|entry| entry.dyn_into::<IntersectionObserverEntry>().ok())
+			else {
+				return;
+			};
+			let ratio = entry.intersection_ratio();
+			if ratio < PAUSE_RATIO {
+				let _ = video.pause();
+			} else if ratio >= PLAY_RATIO && !quiet && !with_sound.get() && video.paused() {
+				play();
+			}
+		})
+	};
+	let options = IntersectionObserverInit::new();
+	options.set_threshold(&js_sys::Array::of2(&PAUSE_RATIO.into(), &PLAY_RATIO.into()));
+	if let Ok(observer) =
+		IntersectionObserver::new_with_options(observed.as_ref().unchecked_ref(), &options)
+	{
+		observer.observe(&figure);
+	}
+	observed.forget();
+
+	if figure.get_attribute("data-film").as_deref() != Some("failed") {
+		let _ = figure.set_attribute("data-film", "ready");
+	}
+}
+
+/// Whether the media query `query` matches now.
+fn media_matches(window: &Window, query: &str) -> bool {
+	window
+		.match_media(query)
+		.ok()
+		.flatten()
+		.is_some_and(|list| list.matches())
+}
+
+/// Whether the visitor asked the browser to save data.
+fn saves_data(window: &Window) -> bool {
+	let navigator = window.navigator();
+	js_sys::Reflect::get(&navigator, &"connection".into())
+		.ok()
+		.filter(wasm_bindgen::JsValue::is_object)
+		.and_then(|connection| js_sys::Reflect::get(&connection, &"saveData".into()).ok())
+		.is_some_and(|save| save.is_truthy())
+}
+
+/// Calls `handler` on each `kind` event at `target`, for the page's life.
+fn listen(
+	target: &web_sys::EventTarget,
+	kind: &str,
+	listeners: &mut Vec<Closure<dyn FnMut(Event)>>,
+	handler: impl FnMut(Event) + 'static,
+) {
+	let callback = Closure::<dyn FnMut(Event)>::new(handler);
+	let _ = target.add_event_listener_with_callback(kind, callback.as_ref().unchecked_ref());
+	listeners.push(callback);
 }
 
 fn el(doc: &Document, tag: &str) -> Element {

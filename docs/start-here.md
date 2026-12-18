@@ -37,6 +37,13 @@ macOS asks once for **Microphone** (Rewind and calls) and **Screen Recording**
 (screenshots and window titles); allow both for `quant` in System Settings,
 Privacy & Security.
 
+`quant service install` starts recording straight away and again at every
+login, with the default sources on: Rewind's 24-hour microphone and
+system-audio buffer, call recording, screenshots, the apps in front, and input
+counts. To try whelmo without recording anything, run
+`quant daemon --no-capture` in the foreground instead of installing the
+service.
+
 Then the window. It needs the Leptoskit CLI from the release that `Cargo.toml` pins:
 
 ```sh

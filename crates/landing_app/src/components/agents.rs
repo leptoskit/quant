@@ -1,281 +1,304 @@
-//! The permission model, made visible: a mock grant beside a mock audit log.
+//! "You choose what each one sees": the notebook hands out one strand for
+//! each stream, each strand runs through a switch that sits on it like a
+//! valve, and the shared ones reach the agent, which says what it makes of
+//! them.
+//!
+//! Each switch is a native checkbox with the switch role, so it works by
+//! keyboard and before hydration; the stylesheet does the rest. A strand
+//! switched on runs through to the agent; a strand switched off stops at its
+//! switch in a scribble. With motion, the hydrator sends the stream's little
+//! drawing along the strand into the agent when it is switched on, and the
+//! agent looks, lights up, or shrugs when it has nothing. Nothing is
+//! readable by default, so only sleep starts on.
 
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
-use leptoskit_skribble::FillStyle;
-use leptoskit_skribble::HighlightKind;
-use leptoskit_skribble::WiredBadge;
-use leptoskit_skribble::WiredCard;
-use leptoskit_skribble::WiredHighlight;
+use leptoskit_skribble::Shape;
+use leptoskit_skribble::Tone;
 
-use crate::components::Para;
-use crate::components::Section;
+use crate::components::Suggestion;
+use crate::components::cast;
+use crate::components::drawing::Canvas;
+use crate::components::drawing::scrawl;
+use crate::spine;
+use crate::spine::Mark;
+use crate::spine::Way;
 use crate::theme;
 
-/// The scopes the mock grant allows, and what each one really permits.
-const SCOPES: [(&str, &str); 3] = [
-	(
-		"health:summary",
-		"average heart rate per hour, never a raw sample",
-	),
-	(
-		"apps:summary",
-		"how long each app had focus, never a window title",
-	),
-	(
-		"memory.profile:summary",
-		"your own words about you, nothing inferred",
-	),
-];
+/// The small drawing of one stream.
+const ICON: Canvas = Canvas::new(48.0, 48.0);
 
-/// The sensitivity classes the mock grant denies outright.
-const DENIED: [&str; 4] = ["location", "intimate", "others", "financial"];
+/// The streams, in the order the day left them.
+pub(crate) const STREAMS: [&str; 4] = ["Places", "Calls", "Screen", "Sleep"];
 
-/// One line of the mock audit log.
-struct Entry {
-	/// When it happened.
-	time: &'static str,
-	/// Who did what.
-	action: &'static str,
-	/// What came back.
-	result: &'static str,
-	/// The entry's hash, which covers the one before it.
-	hash: &'static str,
-	/// Whether the request was refused.
-	refused: bool,
-}
+/// The streams shared when the page loads: calls and sleep.
+const SHARED: [usize; 2] = [1, 3];
 
-/// A plausible afternoon in the audit log. Every line illustrates the shape
-/// the log records (who acted, what they asked for, how much was served),
-/// never the data itself.
-const ENTRIES: [Entry; 4] = [
-	Entry {
-		time: "14:02",
-		action: "claude  read apps.focus",
-		result: "24 buckets",
-		hash: "4be1",
-		refused: false,
-	},
-	Entry {
-		time: "14:03",
-		action: "claude  search “focus”",
-		result: "12 records",
-		hash: "e3a7",
-		refused: false,
-	},
-	Entry {
-		time: "14:05",
-		action: "claude  read location.fix",
-		result: "refused",
-		hash: "91cc",
-		refused: true,
-	},
-	Entry {
-		time: "14:06",
-		action: "you  approved a grant",
-		result: "passphrase",
-		hash: "08f2",
-		refused: false,
-	},
-];
+/// Where each row's strand runs, as a share of the notebook's height on
+/// wide screens: the rows are as tall as the notebook.
+const ROW_LINE: [i32; 4] = [180, 430, 680, 930];
 
-/// The section that shows the permission model at a glance: a grant card
-/// beside the audit log it writes to.
+/// The section: the heading, then the notebook, the strands through their
+/// switches, the agent, and what it says.
 #[component]
 pub fn Agents() -> Element {
-	Section::builder()
-		.id("permissions")
-		.number("02")
-		.kicker("the permission model")
-		.heading("What your AI may know about you, and what it may not.")
-		.seed(51)
-		.children(
-			Fragment::new()
-				.with(
-					View()
-						.id("permissions-intro")
-						.child(Para(
-							"whelmo gives every AI tool the same starting point: one tool that \
-							 explains how to ask you for access. What it gets back is an explicit \
-							 grant with named scopes, a lookback window, rate limits, and \
-							 redaction. Every request and refusal lands in a log you can read.",
-						))
-						.child(Para(
-							"A grant can deny whole sensitivity classes too. Denied data is \
-							 treated exactly like data that is out of scope. Approving a grant, \
-							 purging data, and reading the full audit log need your passphrase or \
-							 Touch ID, so an agent with a shell on your machine cannot approve \
-							 itself.",
-						)),
+	let rows = STREAMS
+		.iter()
+		.enumerate()
+		.map(|(index, name)| row(index, name))
+		.collect::<Vec<_>>();
+	let tokens = (0..STREAMS.len())
+		.map(|index| {
+			View()
+				.id(format!("share-{index}-token"))
+				.aria_hidden(true)
+				.children(icon(index, theme::ink().violet, 640))
+		})
+		.collect::<Vec<_>>();
+
+	View()
+		.id("agents")
+		.role(Role::Region)
+		.aria_label("You choose what each one sees.")
+		.child(
+			View()
+				.id("agents-head")
+				.data(
+					"spine",
+					spine::write(&[Way::at(0, 0).by(-28, 0), Way::at(0, 1000).by(-28, 0)]),
 				)
-				.with(
+				.data(
+					"spine-narrow",
+					spine::write(&[Way::at(0, 0).by(-26, 0), Way::at(0, 1000).by(-26, 0)]),
+				)
+				.child(Heading(2, "You choose what each one sees.").id("agents-title")),
+		)
+		.child(
+			View()
+				.id("agents-board")
+				.child(Book())
+				.child(
 					View()
-						.id("permissions-cards")
-						.child(GrantCard())
-						.child(AuditLog()),
+						.id("share-rows")
+						.role(Role::List)
+						.aria_label("What the agent may read")
+						.children(rows),
+				)
+				.child(Agent())
+				.child(Suggestion())
+				.children(tokens),
+		)
+}
+
+/// The notebook the strands come out of. On wide screens the line runs
+/// down through it and the strands leave its side, one for each row; on
+/// phones it passes through from the rail and the strands follow the line
+/// down to their rows.
+#[component]
+fn Book() -> Element {
+	let mut desk = vec![
+		Way::at(500, 0).by(0, -36),
+		Way::at(500, 0).by(0, 10).mark(Mark::Ready),
+		Way::at(500, 60).mark(Mark::Emerge),
+	];
+	for (stream, y) in (0..4u8).zip(ROW_LINE) {
+		desk.push(Way::at(500, y - 100).mark(Mark::Peel(stream)));
+	}
+	desk.push(Way::at(500, 1000).by(0, 30));
+	let narrow = [
+		Way::at(0, 0).by(-26, -40),
+		Way::at(500, 0).by(0, -10).mark(Mark::Ready),
+		Way::at(500, 400).mark(Mark::Emerge),
+		Way::at(500, 1000).by(0, 10),
+		Way::at(0, 1000).by(-26, 40),
+	];
+	View()
+		.id("agents-book")
+		.data("spine", spine::write(&desk))
+		.data("spine-narrow", spine::write(&narrow))
+		.child(cast::notebook("agents-notebook", 740))
+}
+
+/// One stream: its name and drawing just above its strand, then the strand
+/// through a switch on its way to the agent.
+fn row(index: usize, name: &'static str) -> Element {
+	let ink = theme::ink();
+	let label = format!("share-{index}-label");
+	let stream = u8::try_from(index).unwrap_or(0);
+	let tail = |ways: &[Way]| spine::write_tails(&[(stream, ways.to_vec())]);
+
+	View()
+		.id(format!("share-{index}-row"))
+		.role(Role::ListItem)
+		.child(
+			View()
+				.id(format!("share-{index}-tag"))
+				.child(
+					View()
+						.id(format!("share-{index}-icon"))
+						.aria_hidden(true)
+						.children(icon(index, ink.skribble.ink(), 500)),
+				)
+				.child(Text(name).id(label.clone())),
+		)
+		.child(
+			View()
+				.id(format!("share-{index}-line"))
+				// On phones the strand leaves the rail here.
+				.data("spine", "")
+				.data(
+					"spine-narrow",
+					spine::write(&[Way::at(0, 500).by(-26, -30).mark(Mark::Peel(stream))]),
+				)
+				.data("tail", tail(&[Way::at(0, 500)]))
+				.child(
+					View()
+						.id(format!("share-{index}-switch"))
+						.data("tail", tail(&[Way::at(500, 500).mark(Mark::Gate)]))
+						.child(Toggle(index))
+						.child(
+							Switch(SHARED.contains(&index))
+								.id(format!("share-{index}"))
+								.aria_labelled_by([label]),
+						),
+				)
+				.child(
+					View()
+						.id(format!("share-{index}-out"))
+						.aria_hidden(true)
+						.data("tail", tail(&[Way::at(1000, 500)]))
+						.child(
+							View()
+								.id(format!("share-{index}-wire"))
+								.data("line", "")
+								.child(Canvas::new(160.0, 24.0).ink(
+									580 + seed(index),
+									ink.violet,
+									vec![Shape::curve([
+										(0.0, 12.0),
+										(60.0, 9.0),
+										(110.0, 15.0),
+										(160.0, 12.0),
+									])],
+								)),
+						)
+						.child(View().id(format!("share-{index}-knot")).child(
+							Canvas::new(56.0, 40.0).ink(
+								560 + seed(index),
+								ink.skribble.muted_ink(),
+								scrawl(4.0, 4.0, 48.0, 32.0, 2),
+							),
+						)),
 				),
 		)
-		.build()
+		.child(Text(format!("{name}: the agent can read it.")).id(format!("share-{index}-yes")))
+		.child(Text(format!("{name}: the agent sees nothing.")).id(format!("share-{index}-no")))
 }
 
-/// The mock grant: the scopes an agent may read, the classes denied to it,
-/// and the bounds it works within.
-#[component]
-fn GrantCard() -> Element {
-	let ink = theme::ink();
+/// A small seed offset for the stream at `index`.
+fn seed(index: usize) -> i64 {
+	i64::try_from(index).unwrap_or(0)
+}
 
-	let scopes = SCOPES
-		.iter()
-		.enumerate()
-		.map(|(index, (scope, meaning))| {
+/// The drawing of the stream at `index`, in `tone`: a route with a pin, a
+/// speech bubble, a screen, and a moon over a sleep wave.
+fn icon(index: usize, tone: Tone, base: i64) -> Vec<Element> {
+	let ink = theme::ink();
+	let shapes = match index {
+		0 => {
+			vec![
+				Shape::curve([(4.0, 40.0), (14.0, 30.0), (26.0, 38.0), (40.0, 26.0)]),
+				Shape::circle(30.0, 13.0, 16.0),
+				Shape::linear_path([(23.0, 17.0), (30.0, 30.0), (37.0, 17.0)]),
+			]
+		}
+		1 => {
+			vec![
+				Shape::rounded_rectangle(4.0, 6.0, 40.0, 26.0, 8.0),
+				Shape::linear_path([(12.0, 32.0), (10.0, 42.0), (22.0, 32.0)]),
+				Shape::line((12.0, 15.0), (36.0, 15.0)),
+				Shape::line((12.0, 23.0), (28.0, 23.0)),
+			]
+		}
+		2 => {
+			vec![
+				Shape::rectangle(4.0, 6.0, 40.0, 28.0),
+				Shape::line((24.0, 34.0), (24.0, 41.0)),
+				Shape::line((14.0, 42.0), (34.0, 42.0)),
+				Shape::line((11.0, 15.0), (33.0, 15.0)),
+				Shape::line((11.0, 23.0), (27.0, 23.0)),
+			]
+		}
+		_ => {
+			vec![
+				Shape::arc(16.0, 14.0, 20.0, 20.0, 1.1, 5.2),
+				Shape::curve([(21.0, 5.5), (15.0, 14.0), (21.0, 22.5)]),
+				Shape::curve([
+					(4.0, 36.0),
+					(12.0, 30.0),
+					(20.0, 40.0),
+					(28.0, 32.0),
+					(36.0, 40.0),
+					(44.0, 34.0),
+				]),
+			]
+		}
+	};
+	let mut layers = vec![ICON.ink(base + seed(index), tone, shapes)];
+	if index == 0 {
+		layers.push(ICON.solid(base + 9, ink.coral, vec![Shape::circle(30.0, 13.0, 7.0)]));
+	}
+	layers
+}
+
+/// A drawn switch, big enough to sit on its strand like a valve: a track,
+/// and a knob the stylesheet slides across when the checkbox over it is
+/// checked.
+#[component]
+fn Toggle(index: usize) -> Element {
+	let ink = theme::ink();
+	let canvas = Canvas::new(88.0, 48.0);
+
+	View()
+		.aria_hidden(true)
+		.child(canvas.solid(
+			589,
+			ink.skribble.paper(),
+			vec![Shape::rounded_rectangle(3.0, 4.0, 82.0, 40.0, 20.0)],
+		))
+		.child(canvas.ink(
+			590,
+			ink.skribble.ink(),
+			vec![Shape::rounded_rectangle(3.0, 4.0, 82.0, 40.0, 20.0)],
+		))
+		.child(
 			View()
-				.id(format!("scope-{index}"))
-				.role(Role::ListItem)
-				.child(Text(*scope))
-				.child(Text(*meaning))
-		})
-		.collect::<Vec<_>>();
-	let denied = DENIED
-		.iter()
-		.enumerate()
-		.map(|(index, class)| {
-			View()
-				.id(format!("denied-{index}"))
-				.role(Role::ListItem)
-				.child(
-					WiredHighlight::builder()
-						.kind(HighlightKind::Strikethrough)
-						.seed(54 + i64::try_from(index).expect("small fixed list"))
-						.theme(ink.skribble)
-						.color(ink.coral)
-						.children(Fragment::new().with(Text(*class)))
-						.build(),
-				)
+				.id(format!("share-{index}-knob"))
+				.child(Canvas::new(32.0, 32.0).solid(
+					591,
+					ink.skribble.ink(),
+					vec![Shape::circle(16.0, 16.0, 28.0)],
+				)),
+		)
+}
+
+/// The agent, with a way in for each strand on its side, and the strands
+/// leaving from its feet for what it says.
+#[component]
+fn Agent() -> Element {
+	let inputs = [420, 520, 620, 720];
+	let tails = (0..4u8)
+		.zip(inputs)
+		.map(|(stream, y)| {
+			(
+				stream,
+				vec![Way::at(100, y), Way::at(500, 830).mark(Mark::Braid)],
+			)
 		})
 		.collect::<Vec<_>>();
 
 	View()
-		.id("grant")
-		.role(Role::Group)
-		.aria_label("An example grant")
-		.child(
-			WiredCard::builder()
-				.seed(52)
-				.theme(ink.skribble)
-				.children(
-					Fragment::new()
-						.with(
-							View().id("grant-head").child(Heading(3, "Grant")).child(
-								Text("for your coding agent · an example").id("grant-agent"),
-							),
-						)
-						.with(
-							View()
-								.id("grant-scopes")
-								.role(Role::List)
-								.aria_label("Allowed scopes")
-								.children(scopes),
-						)
-						.with(
-							View()
-								.id("grant-denied")
-								.child(Text("denied outright").id("grant-denied-label"))
-								.child(
-									View()
-										.id("grant-denied-classes")
-										.role(Role::List)
-										.aria_label("Denied classes")
-										.children(denied),
-								),
-						)
-						.with(
-							View()
-								.id("grant-bounds")
-								.child(Text("lookback 30 days"))
-								.child(Text("12 requests a minute"))
-								.child(Text("expires in 7 days")),
-						)
-						.with(
-							View().id("grant-seal").aria_hidden(true).child(
-								WiredBadge::builder()
-									.seed(53)
-									.theme(ink.skribble)
-									.fill_style(FillStyle::None)
-									.children(Fragment::new().with(Text("approved by you")))
-									.build(),
-							),
-						),
-				)
-				.build(),
-		)
-}
-
-/// The mock audit log: who acted, what they asked for, how much was served,
-/// and the hash chain checked by the audit command.
-#[component]
-fn AuditLog() -> Element {
-	let ink = theme::ink();
-
-	let entries = ENTRIES
-		.iter()
-		.enumerate()
-		.map(|(index, entry)| {
-			let result = Text(entry.result)
-				.id(format!("audit-{index}-result"))
-				.aria_label(if entry.refused {
-					"refused"
-				} else {
-					entry.result
-				});
-			View()
-				.id(format!("audit-{index}"))
-				.role(Role::ListItem)
-				.child(Text(entry.time))
-				.child(Text(entry.action))
-				.child(result)
-				.child(Text(format!("#{}", entry.hash)).aria_hidden(true))
-		})
-		.collect::<Vec<_>>();
-
-	View()
-		.id("audit")
-		.role(Role::Group)
-		.aria_label("An example audit log")
-		.child(
-			WiredCard::builder()
-				.seed(57)
-				.theme(ink.skribble)
-				.children(
-					Fragment::new()
-						.with(
-							View()
-								.id("audit-head")
-								.child(Heading(3, "Audit log"))
-								.child(Text("hash-chained · an example").id("audit-sub")),
-						)
-						.with(
-							View()
-								.id("audit-entries")
-								.role(Role::List)
-								.aria_label("Entries")
-								.children(entries),
-						)
-						.with(
-							View()
-								.id("audit-note")
-								.child(
-									WiredBadge::builder()
-										.seed(59)
-										.theme(ink.skribble)
-										.children(Fragment::new().with(Text("chain verifies")))
-										.build(),
-								)
-								.child(Text(
-									"Each entry carries the hash of the one before it. quant \
-									 audit checks that those links match.",
-								)),
-						),
-				)
-				.build(),
-		)
+		.id("agent")
+		.data("tail", spine::write_tails(&tails))
+		.child(cast::agent())
 }

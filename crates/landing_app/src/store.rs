@@ -2,12 +2,12 @@
 //!
 //! [`Store::current`] hands any screen a cheap clone of the same handle.
 //! Each field has its own signal. The app also reads the appearance so the
-//! hand-drawn ink is rebuilt when the palette changes.
+//! hand-drawn ink is rebuilt when the palette changes. The home page's
+//! question picker and agent switches keep their state in their own native
+//! inputs, so they need nothing here.
 
-use leptoskit::prelude::Set;
 use leptoskit::prelude::Update;
 use leptoskit::prelude::With;
-use leptoskit::prelude::WithUntracked;
 use leptoskit::store::ArcField;
 use leptoskit::store::ArcStore;
 
@@ -37,15 +37,6 @@ pub struct State {
 	pub nav_open: bool,
 	/// Which FAQ answers are unfolded, one flag per answer.
 	pub faq_open: Vec<bool>,
-	/// The memory section's correction, once the visitor writes one: the
-	/// held claim it replaces is struck through and this correction appears
-	/// above it, ranked as the owner's own word.
-	pub claim_correction: Option<String>,
-	/// What the memory section's correction field holds while it is typed.
-	pub claim_draft: String,
-	/// Whether the memory section's held claim has been approved as it
-	/// stands.
-	pub claim_approved: bool,
 }
 
 impl Default for State {
@@ -54,9 +45,6 @@ impl Default for State {
 			appearance: Appearance::default(),
 			nav_open: false,
 			faq_open: vec![false; FAQ_COUNT],
-			claim_correction: None,
-			claim_draft: String::new(),
-			claim_approved: false,
 		}
 	}
 }
@@ -119,57 +107,6 @@ impl Store {
 			}
 		});
 	}
-
-	/// The correction field's text so far.
-	#[must_use]
-	pub fn claim_draft(&self) -> String {
-		self.state.clone().claim_draft().with(Clone::clone)
-	}
-
-	/// The correction field's text, read without subscribing the page: while
-	/// the visitor types, the field in the browser is the one that changes,
-	/// so a redraw for each key would only cost focus and caret.
-	#[must_use]
-	pub fn claim_draft_untracked(&self) -> String {
-		self.state
-			.clone()
-			.claim_draft()
-			.with_untracked(Clone::clone)
-	}
-
-	/// The visitor's saved correction to the held claim, if there is one.
-	#[must_use]
-	pub fn claim_correction(&self) -> Option<String> {
-		self.state.clone().claim_correction().with(Clone::clone)
-	}
-
-	/// Whether the held claim has been approved as it stands.
-	#[must_use]
-	pub fn claim_approved(&self) -> bool {
-		self.state
-			.clone()
-			.claim_approved()
-			.with(|approved| *approved)
-	}
-
-	/// Records what the correction field holds as it is typed.
-	pub fn set_claim_draft(&self, text: String) {
-		self.state.clone().claim_draft().set(text);
-	}
-
-	/// Saves the typed correction, striking the held claim it replaces.
-	pub fn correct_claim(&self) {
-		let draft = self.claim_draft();
-		if draft.trim().is_empty() {
-			return;
-		}
-		self.state.clone().claim_correction().set(Some(draft));
-	}
-
-	/// Approves the held claim as it stands.
-	pub fn approve_claim(&self) {
-		self.state.clone().claim_approved().set(true);
-	}
 }
 
 #[cfg(test)]
@@ -207,21 +144,16 @@ mod tests {
 		let second = Owner::new();
 		first.with(|| {
 			leptoskit::reactive::provide_context(Store::default());
-			Store::current().set_claim_draft("only the first visitor".into());
-			Store::current().correct_claim();
 			Store::current().toggle_faq(0);
+			Store::current().toggle_nav();
 		});
 		second.with(|| {
 			leptoskit::reactive::provide_context(Store::default());
-			assert_eq!(Store::current().claim_draft(), "");
-			assert!(Store::current().claim_correction().is_none());
 			assert!(!Store::current().faq(0));
+			assert!(!Store::current().nav_open().get());
 		});
 		first.with(|| {
-			assert_eq!(
-				Store::current().claim_correction().as_deref(),
-				Some("only the first visitor")
-			);
+			assert!(Store::current().faq(0));
 		});
 	}
 }
