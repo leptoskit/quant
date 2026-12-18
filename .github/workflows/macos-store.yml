@@ -37,6 +37,7 @@ jobs:
       commit: ${{ steps.source.outputs.commit }}
       signed: ${{ steps.source.outputs.signed }}
       release_tag: ${{ steps.source.outputs.release_tag }}
+      build_number: ${{ steps.source.outputs.build_number }}
     steps:
       - name: Reject unsupported events and manual non-main refs
         shell: bash
@@ -115,6 +116,55 @@ jobs:
           [ "$head_sha" = "$event_sha" ] ||
             fail "checkout does not match the event commit"
 
+          candidate_version=$(git show "${event_sha}:leptoskit.toml" | awk '
+            /^\[app\]/ { in_app = 1; next }
+            /^\[/ { in_app = 0 }
+            in_app && $1 == "version" {
+              sub(/^[^=]*=[[:space:]]*"/, "")
+              sub(/".*/, "")
+              print
+              exit
+            }
+          ')
+          [ -n "$candidate_version" ] ||
+            fail "leptoskit.toml app.version is missing at the resolved commit"
+          workspace_version=$(git show "${event_sha}:Cargo.toml" | awk '
+            /^\[workspace\.package\]/ { in_workspace = 1; next }
+            /^\[/ { in_workspace = 0 }
+            in_workspace && $1 == "version" {
+              sub(/^[^=]*=[[:space:]]*"/, "")
+              sub(/".*/, "")
+              print
+              exit
+            }
+          ')
+          [ -n "$workspace_version" ] ||
+            fail "Cargo.toml workspace.package.version is missing at the resolved commit"
+          [ "$candidate_version" = "$workspace_version" ] ||
+            fail "leptoskit.toml app.version does not match Cargo.toml workspace.package.version at the resolved commit"
+          build_json=$(git show "${event_sha}:build.json" 2>/dev/null) ||
+            fail "build.json is missing at the resolved commit"
+          build_number=$(printf '%s\n' "$build_json" | awk '
+            BEGIN { found = 0; bad = 0 }
+            {
+              line = $0
+              sub(/\r$/, "", line)
+              if (line ~ /^[[:space:]]*$/) next
+              if (found || line !~ /^[[:space:]]*\{[[:space:]]*"build"[[:space:]]*:[[:space:]]*[1-9][0-9]*[[:space:]]*\}[[:space:]]*$/) {
+                bad = 1
+                exit
+              }
+              sub(/^.*"build"[[:space:]]*:[[:space:]]*/, "", line)
+              sub(/[[:space:]]*\}[[:space:]]*$/, "", line)
+              build_number = line
+              found = 1
+            }
+            END {
+              if (bad || !found) exit 1
+              print build_number
+            }
+          ') || fail "build.json must contain a single positive integer build at the resolved commit"
+
           release_tag=""
           commit=$event_sha
           case "${EVENT_NAME:-}" in
@@ -169,18 +219,6 @@ jobs:
                 fail "release tag commit is not on main"
 
               tag_version=${release_tag#v}
-              candidate_version=$(git show "${event_sha}:leptoskit.toml" | awk '
-                /^\[app\]/ { in_app = 1; next }
-                /^\[/ { in_app = 0 }
-                in_app && $1 == "version" {
-                  sub(/^[^=]*=[[:space:]]*"/, "")
-                  sub(/".*/, "")
-                  print
-                  exit
-                }
-              ')
-              [ -n "$candidate_version" ] ||
-                fail "leptoskit.toml app.version is missing at the resolved commit"
               [ "$candidate_version" = "$tag_version" ] ||
                 fail "release tag version does not match app.version at the resolved commit"
               signed=true
@@ -200,6 +238,7 @@ jobs:
           write_output commit "$commit"
           write_output signed "$signed"
           write_output release_tag "$release_tag"
+          write_output build_number "$build_number"
 
   unsigned:
     name: unsigned manual CI dry run
@@ -244,6 +283,7 @@ jobs:
         shell: bash
         env:
           CANDIDATE_COMMIT: ${{ needs.preflight.outputs.commit }}
+          BUILD_NUMBER: ${{ needs.preflight.outputs.build_number }}
         run: |
           set -euo pipefail
           bash scripts/store/macos/build.sh \
@@ -328,6 +368,7 @@ jobs:
         env:
           CANDIDATE_COMMIT: ${{ needs.preflight.outputs.commit }}
           RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
+          BUILD_NUMBER: ${{ needs.preflight.outputs.build_number }}
         run: |
           set -euo pipefail
           bash scripts/store/macos/build.sh \
@@ -347,6 +388,7 @@ jobs:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           CANDIDATE_COMMIT: ${{ needs.preflight.outputs.commit }}
           RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
+          BUILD_NUMBER: ${{ needs.preflight.outputs.build_number }}
         run: |
           set -euo pipefail
           if [ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]; then

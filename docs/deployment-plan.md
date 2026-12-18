@@ -79,7 +79,7 @@ claims are already present. Each affects only the destinations listed.
 | Desktop | The `desktop` job uploads `quant-desktop-macos-dev`, an ad-hoc ZIP containing the menu-bar app and daemon in the documented installation layout. Section 8 defines the Developer ID packaging path. | Fresh-machine installation, daemon discovery and signed upgrade/uninstall tests. |
 | Desktop | Produce a distribution signature. The SDK build currently applies an ad-hoc signature; `--release` alone is insufficient. | Developer ID signature, required entitlements, notarization and Gatekeeper checks. |
 | Desktop | Verify capture consent for the `quant` executable. The desktop packaging job checks its embedded `Info.plist`, including the `dev.leptoskit.quant.daemon` identifier, microphone and speech purpose strings, and versions. It verifies both signatures after extracting the development ZIP. | Verify first-use attribution, denial and revocation, and approved capture and transcription from an installed build (section 8). |
-| Desktop | Synchronize package/app versions and architecture support. | Workspace/config version, plist version/build number, CLI version and native architecture recorded together. |
+| Desktop | Synchronize package/app versions and architecture support. | Workspace/config version, plist version/build number from the checked-in `build.json` counter, CLI version and native architecture recorded together. Store workflows and verification fail on version or build counter mismatches before protected secrets. |
 | Web/mobile | Verify the owner console and [watchOS packaging](../platforms/watchos/README.md), and measure the mobile and watch development builds. `web`, `android`, `ios`, `wearos`, `watchos`, `harmonyos` and `harmonyos-watch` are selectable for development builds. | Acceptance evidence for the exact candidate in section 10. |
 | Android and Wear OS | Confirm the SDK pin includes the foreground-service fix in https://github.com/leptoskit/leptoskit/pull/1027, which the pinned SDK already has. Before that fix, the Android app crashed about a second after launch on Android 14 and later because the SDK's background plugin restarted its foreground service without a service type (`InvalidForegroundServiceTypeException`), reproduced on Android 14 and Android 16 phones. | Before any Android or Wear OS build is handed to anyone, the app is seen to stay running on an Android 14 or later device with its collecting notification showing. |
 
@@ -126,6 +126,24 @@ For every candidate, keep a private release record containing:
   observation results and the decision to promote or roll back.
 
 ## 4. Freeze and validate the candidate
+
+### Release version and build counter
+
+The release version lives once in `Cargo.toml` `[workspace.package].version`;
+all Cargo workspace crates inherit it, `Cargo.lock` records the matching
+workspace versions, and `leptoskit.toml` `[app].version` matches it. The
+private Cargo package `quant_app` is the sole `primary` release owner in
+`monochange.toml`. The checked-in `build.json` `build` counter supplies the
+iOS/macOS `CFBundleVersion` and the phone Android `versionCode`; it increments
+on every prepared release and never resets. The Wear OS watch uses separate
+reserved codes in the release record, not the phone counter. Follow the
+[release runbook](release.md) for changesets, `monochange preview`/`prepare`,
+tagging, manual replacement increments, the Apple 1.0 build 1 exception and
+Play code history. Store workflows and generation/verification read these
+checked-in files and fail on version or build mismatches before protected
+secrets are used. Never retag an existing release tag. At this baseline the
+uploaded Apple iOS/macOS 1.0 build 1 is recorded as version `1.0.0` with
+`{"build": 1}` and must not be reused.
 
 ### Update before freezing
 
@@ -255,7 +273,10 @@ The macOS artifact comes from `.leptoskit/macos/App.app`; the CLI/daemon comes
 from the candidate's native Cargo build. The preview build uses the same output
 path. The desktop build helper puts the repository's metadata hook on `PATH`
 and selects the named SDK target. The SDK runs the hook before signing and
-seals the generated plist in the bundle.
+seals the generated plist in the bundle. The hook writes `CFBundleVersion` from
+the checked-in `build.json` counter; `scripts/package-macos.sh`,
+`scripts/check-macos-bundles.sh` and the macOS store verification reject a
+mismatch with that counter.
 
 Run `scripts/check-macos-bundles.sh --release` to build and verify both signed
 variants and their native registrations. It leaves the product app in the
@@ -685,8 +706,11 @@ exercise the app on the oldest supported iOS version before distribution.
 
 The existing Apple shared iOS/macOS record is `6848247378`. It accepted the
 app name `whelmo` exactly, and the iOS and macOS drafts are manual release; no
-workflow uploads, submits, or releases them. This plan does not assert the
-record's current review or availability status; verify App Store Connect
+workflow uploads, submits, or releases them. The uploaded Apple iOS/macOS 1.0
+build 1 is the baseline exception recorded as version `1.0.0` with
+`build.json` `{"build": 1}`; replacements must manually increment the counter
+as described in [the release runbook](release.md). This plan does not assert
+the record's current review or availability status; verify App Store Connect
 before submission.
 
 Also exercise an external `quant://link` on both platforms, cold and while
@@ -706,12 +730,18 @@ current platform/store requirements when that release is implemented.
 Both hosts use `dev.leptoskit.quant` and belong under one Play listing.
 Use the mobile track for the phone AAB and the dedicated Wear OS track
 for the watch AAB.
-Reserve each code in the release record before building. A code must be
-positive, at most 2,100,000,000, higher than the previous releases for its
-form factor, and unused across the entire listing, including test tracks
-and the other form factor. Allocate codes independently so either target
-can ship on its own schedule. Check the listing's history when assigning a
-code. The local verifier checks the bundle against the reserved code.
+Reserve each code in the release record before building. The phone Android
+workflow and scripts use the checked-in `build.json` counter as `versionCode`;
+that counter never resets and follows the manual replacement rules in
+[the release runbook](release.md). The Wear OS watch AAB is built separately
+and uses a separate reserved `WATCH_VERSION_CODE` in the release record, never
+the same code as the phone. A code must be positive, at most 2,100,000,000,
+higher than the previous releases for its form factor, and unused across the
+entire listing, including test tracks and the other form factor. Keep the Play
+code history across phone and Wear OS, document separate Wear OS codes in the
+release record, and increment `build.json` manually only when the phone or a
+replacement needs a fresh code. Never retag an existing release. The local
+verifier checks the bundle against the checked-in or recorded code.
 [Dedicated Play tracks](https://support.google.com/googleplay/android-developer/answer/13295490),
 [Wear OS packaging](https://developer.android.com/training/wearables/packaging),
 [Android version codes](https://developer.android.com/studio/publish/versioning).
@@ -732,16 +762,24 @@ Play signs the APKs it delivers with the app signing key. Keep the
 existing package and app signing identity for upgrades.
 [Play App Signing](https://developer.android.com/studio/publish/app-signing).
 
-Set `PHONE_VERSION_CODE` and `WATCH_VERSION_CODE` to the reserved integers
-for the targets being built and `UPLOAD_CERT_SHA256` to the public
-fingerprint. Run the two build-and-verify pairs independently as needed.
+Read the checked-in counter as `BUILD_VERSION_CODE=$(jq -r '.build' build.json)`
+and set `UPLOAD_CERT_SHA256` to the public fingerprint. Run the two
+build-and-verify pairs independently as needed. Never upload both targets with
+the same code: the Wear OS build uses a separate `WATCH_VERSION_CODE` reserved
+in the release record, not the phone counter. If the phone or a replacement
+needs a fresh code that the checked-in counter does not already provide,
+manually increment `build.json` first as described in the
+[release runbook](release.md), record the consumed Play code history and never
+retag an existing release.
 
 ```sh
-leptoskit --app-target android build --release --build-number "$PHONE_VERSION_CODE" &&
+BUILD_VERSION_CODE=$(jq -r '.build' build.json)
+leptoskit --app-target android build --release --build-number "$BUILD_VERSION_CODE" &&
   java -cp "$BUNDLETOOL_JAR" scripts/VerifyAndroidBundle.java android \
     platforms/android/app/build/outputs/bundle/release/app-release.aab \
-    "$PHONE_VERSION_CODE" "$UPLOAD_CERT_SHA256"
+    "$BUILD_VERSION_CODE" "$UPLOAD_CERT_SHA256"
 
+WATCH_VERSION_CODE="${WATCH_VERSION_CODE:?set the separate reserved Wear OS code from the release record}"
 leptoskit --app-target wearos build --release --build-number "$WATCH_VERSION_CODE" &&
   java -cp "$BUNDLETOOL_JAR" scripts/VerifyAndroidBundle.java wearos \
     platforms/wearos/app/build/outputs/bundle/release/app-release.aab \

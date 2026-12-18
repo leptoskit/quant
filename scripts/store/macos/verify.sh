@@ -3,6 +3,10 @@
 # using Bash, plutil, lipo, ditto, codesign, xcrun, spctl and shasum only.
 set -euo pipefail
 
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=scripts/release-common.sh
+source "$script_dir/../../release-common.sh"
+
 BUNDLE_ID=dev.leptoskit.quant
 FINAL_NAME=Quant-macos-arm64.zip
 
@@ -19,12 +23,13 @@ reject_multiline() {
 }
 
 usage() {
-	printf 'usage: %s --mode unsigned --app DIR --cli FILE --version V --commit SHA\n' "$0" >&2
-	printf '       %s --mode release --artifact DIR --version V --commit SHA --release-tag TAG\n' "$0" >&2
+	printf 'usage: %s --mode unsigned --repo DIR --app DIR --cli FILE --version V --commit SHA\n' "$0" >&2
+	printf '       %s --mode release --repo DIR --artifact DIR --version V --commit SHA --release-tag TAG\n' "$0" >&2
 	exit "${1:-2}"
 }
 
 mode=""
+repo=""
 app=""
 cli=""
 artifact=""
@@ -34,10 +39,11 @@ release_tag=""
 
 while [ "$#" -gt 0 ]; do
 	case "$1" in
-	--mode|--app|--cli|--artifact|--version|--commit|--release-tag)
+	--mode|--repo|--app|--cli|--artifact|--version|--commit|--release-tag)
 		[ "$#" -ge 2 ] || usage
 		case "$1" in
 		--mode) mode=$2 ;;
+		--repo) repo=$2 ;;
 		--app) app=$2 ;;
 		--cli) cli=$2 ;;
 		--artifact) artifact=$2 ;;
@@ -57,7 +63,7 @@ while [ "$#" -gt 0 ]; do
 	esac
 done
 
-for pair in "mode:$mode" "app:$app" "cli:$cli" "artifact:$artifact" \
+for pair in "mode:$mode" "repo:$repo" "app:$app" "cli:$cli" "artifact:$artifact" \
 	"version:$version" "commit:$commit" "release-tag:$release_tag"; do
 	reject_multiline "--${pair%%:*}" "${pair#*:}"
 done
@@ -69,6 +75,14 @@ unsigned|release) ;;
 	usage
 	;;
 esac
+[ -n "$repo" ] || fail "--repo is required"
+repo=$(cd "$repo" && pwd -P) || fail "repository directory is missing"
+build_number=$(read_build_number "$repo/build.json") ||
+	fail "build.json must contain a single positive integer build"
+[ -f "$repo/Cargo.toml" ] || fail "Cargo.toml is missing"
+workspace_version=$(require_workspace_version "$repo/Cargo.toml" "$version") ||
+	fail "requested version does not match Cargo.toml workspace.package.version"
+reject_multiline "workspace.package.version" "$workspace_version"
 printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || fail "version must be major.minor.patch"
 printf '%s' "$commit" | grep -Eq '^[0-9a-f]{40}$' || fail "commit must be a full lowercase SHA"
 
@@ -103,6 +117,7 @@ verify_bundle_files() {
 	expect_plist "$info" CFBundlePackageType string APPL "$label"
 	expect_plist "$info" LSUIElement bool true "$label"
 	expect_plist "$info" CFBundleShortVersionString string "$version" "$label"
+	expect_plist "$info" CFBundleVersion string "$build_number" "$label"
 }
 
 if [ "$mode" = unsigned ]; then
@@ -133,6 +148,7 @@ if [ "$mode" = unsigned ]; then
 	expect_plist "$app/Contents/Info.plist" CFBundlePackageType string APPL "built app"
 	expect_plist "$app/Contents/Info.plist" LSUIElement bool true "built app"
 	expect_plist "$app/Contents/Info.plist" CFBundleShortVersionString string "$version" "built app"
+	expect_plist "$app/Contents/Info.plist" CFBundleVersion string "$build_number" "built app"
 	case "$(file -b "$app/Contents/Resources/app.wasm")" in
 	WebAssembly*) ;;
 	*) fail "built app.wasm must be a WebAssembly guest" ;;

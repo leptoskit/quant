@@ -3,6 +3,10 @@
 # profile and signed IPA using Bash, plutil, codesign and security only.
 set -euo pipefail
 
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=scripts/release-common.sh
+source "$script_dir/../../release-common.sh"
+
 BUNDLE_ID=dev.leptoskit.quant
 MINIMUM_IOS=17.0
 ALLOWED_SIGNED_ENTITLEMENTS="application-identifier com.apple.developer.team-identifier get-task-allow keychain-access-groups com.apple.developer.healthkit beta-reports-active"
@@ -20,8 +24,8 @@ reject_multiline() {
 }
 
 usage() {
-	printf 'usage: %s --mode unsigned --repo DIR --generated DIR --app DIR --commit SHA --version V --build-number N\n' "$0" >&2
-	printf '       %s --mode signed --repo DIR --generated DIR --archive DIR --ipa FILE --profile FILE --team-id ID --commit SHA --version V --build-number N\n' "$0" >&2
+	printf 'usage: %s --mode unsigned --repo DIR --generated DIR --app DIR --commit SHA --version V\n' "$0" >&2
+	printf '       %s --mode signed --repo DIR --generated DIR --archive DIR --ipa FILE --profile FILE --team-id ID --commit SHA --version V\n' "$0" >&2
 	exit 2
 }
 
@@ -48,14 +52,13 @@ while [ "$#" -gt 0 ]; do
 	--profile) profile=${2:-}; shift 2 ;;
 	--team-id) team_id=${2:-}; shift 2 ;;
 	--version) version=${2:-}; shift 2 ;;
-	--build-number) build_number=${2:-}; shift 2 ;;
 	--commit) commit=${2:-}; shift 2 ;;
 	-h|--help) usage ;;
 	*) printf 'error: unknown argument %s\n' "$1" >&2; usage ;;
 	esac
 done
 
-for name in mode repo generated app archive ipa profile team_id version build_number commit; do
+for name in mode repo generated app archive ipa profile team_id version commit; do
 	eval "value=\${$name:-}"
 	reject_multiline "--${name//_/-}" "$value"
 done
@@ -65,7 +68,7 @@ unsigned|signed) ;;
 *) printf 'error: --mode must be unsigned or signed\n' >&2; usage ;;
 esac
 
-for name in repo generated commit version build_number; do
+for name in repo generated commit version; do
 	eval "value=\${$name:-}"
 	[ -n "$value" ] || fail "--${name//_/-} is required"
 done
@@ -74,7 +77,6 @@ repo=$(cd "$repo" && pwd -P) || fail "repository directory is missing"
 generated=$(cd "$generated" && pwd -P) || fail "generated directory is missing"
 printf '%s' "$commit" | grep -Eq '^[0-9a-f]{40}$' || fail "commit must be a full lowercase SHA"
 printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || fail "version must be major.minor.patch"
-printf '%s' "$build_number" | grep -Eq '^[1-9][0-9]*$' || fail "build number must be a positive integer"
 
 verify_tmp=$(mktemp -d "${TMPDIR:-/tmp}/quant-ios-verify.XXXXXX")
 trap 'rm -rf "$verify_tmp"' EXIT INT TERM
@@ -204,8 +206,9 @@ check_usage_background_url() {
 }
 
 read_repo_config() {
-	local config="$repo/leptoskit.toml"
+	local config="$repo/leptoskit.toml" manifest="$repo/Cargo.toml" workspace_version
 	[ -f "$config" ] || fail "leptoskit.toml is missing"
+	[ -f "$manifest" ] || fail "Cargo.toml is missing"
 	app_name=$(awk -F'"' '/^\[app\]$/{s=1;next} /^\[/{s=0} s && $0 ~ /^[[:space:]]*name[[:space:]]*=/{print $2; exit}' "$config")
 	app_version=$(awk -F'"' '/^\[app\]$/{s=1;next} /^\[/{s=0} s && $0 ~ /^[[:space:]]*version[[:space:]]*=/{print $2; exit}' "$config")
 	bundle_id=$(awk -F'"' '/^\[targets\.ios\.native\]$/{s=1;next} /^\[/{s=0} s && $0 ~ /^[[:space:]]*package_id[[:space:]]*=/{print $2; exit}' "$config")
@@ -216,8 +219,13 @@ read_repo_config() {
 	reject_multiline "app.version" "$app_version"
 	reject_multiline "bundle id" "$bundle_id"
 	[ -n "$app_name" ] || fail "leptoskit.toml is missing app.name"
+	workspace_version=$(require_workspace_version "$manifest" "$app_version") ||
+		fail "app.version must match Cargo.toml workspace.package.version"
+	reject_multiline "workspace.package.version" "$workspace_version"
 	[ "$bundle_id" = "$BUNDLE_ID" ] || fail "iOS bundle id must be $BUNDLE_ID"
 	[ "$app_version" = "$version" ] || fail "requested version does not match app.version"
+	build_number=$(read_build_number "$repo/build.json") ||
+		fail "build.json must contain a single positive integer build"
 }
 
 project_values() {

@@ -6,6 +6,9 @@ This directory holds reviewable listing drafts for the whelmo phone collector:
 - [Google Play](google-play.md)
 - [iOS / Apple App Store](apple-app-store.md)
 
+Release version/build synchronization, changesets, tags and replacement
+increments are described in [the release runbook](../release.md).
+
 These are drafts, not submissions. Nothing in this change signs, uploads,
 publishes, or creates credentials. The phone apps are development builds at
 the base revision, and the release gates in

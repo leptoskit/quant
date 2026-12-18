@@ -10,6 +10,8 @@ set -euo pipefail
 umask 077
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=scripts/release-common.sh
+source "$script_dir/../../release-common.sh"
 bundle_id=dev.leptoskit.quant
 
 mode=""
@@ -114,6 +116,7 @@ head_sha=$(git -C "$repo" rev-parse --verify HEAD 2>/dev/null || true)
 
 config="$repo/leptoskit.toml"
 [ -f "$config" ] || fail "leptoskit.toml is missing"
+[ -f "$repo/Cargo.toml" ] || fail "Cargo.toml is missing"
 read_string() {
 	awk -F '"' -v table="$1" -v key="$2" '
 		$0 == table { in_table = 1; next }
@@ -132,9 +135,17 @@ done
 [ "$app_name" = quant ] || fail "leptoskit.toml app.name must be quant"
 printf '%s' "$app_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' ||
 	fail "leptoskit.toml app.version must be a stable X.Y.Z version"
+workspace_version=$(require_workspace_version "$repo/Cargo.toml" "$app_version") ||
+	fail "app.version must match Cargo.toml workspace.package.version"
+reject_multiline "workspace.package.version" "$workspace_version"
 [ "$desktop_platform" = macos ] || fail "leptoskit.toml targets.desktop.platform must be macos"
 [ "$desktop_bundle_id" = "$bundle_id" ] ||
 	fail "leptoskit.toml targets.desktop.native.package_id must be $bundle_id"
+build_number=$(read_build_number "$repo/build.json") ||
+	fail "build.json must contain a single positive integer build"
+if [ -n "${BUILD_NUMBER:-}" ] && [ "$BUILD_NUMBER" != "$build_number" ]; then
+	fail "BUILD_NUMBER $BUILD_NUMBER does not match build.json build $build_number"
+fi
 version=$app_version
 if [ "$mode" = prepare ]; then
 	[ "$release_tag" = "v$version" ] ||
@@ -174,6 +185,7 @@ cli="$repo/target/release/quant"
 
 bash "$script_dir/verify.sh" \
 	--mode unsigned \
+	--repo "$repo" \
 	--app "$app" \
 	--cli "$cli" \
 	--version "$version" \

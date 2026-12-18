@@ -55,11 +55,33 @@ esac
 
 identifier=$(setting "targets.$target.native" package_id)
 version=$(setting app version)
+if [ ! -f "$root/Cargo.toml" ]; then
+    echo "Expected Cargo.toml with workspace.package.version" >&2
+    exit 1
+fi
+if [ ! -f "$root/scripts/release-common.sh" ] || [ -L "$root/scripts/release-common.sh" ]; then
+    echo "Expected scripts/release-common.sh with release metadata helpers" >&2
+    exit 1
+fi
+. "$root/scripts/release-common.sh"
 # CFBundleShortVersionString uses the numeric core of app.version, like the SDK.
 version=${version%%[-+]*}
+if [ ! -f "$root/build.json" ] || [ -L "$root/build.json" ]; then
+    echo "Expected checked-in build.json with a positive integer build" >&2
+    exit 1
+fi
+build=$(read_build_number "$root/build.json") || {
+    echo "Expected build.json to contain a single positive integer build" >&2
+    exit 1
+}
+workspace_version=$(require_workspace_version "$root/Cargo.toml" "$version") || {
+    echo "Expected Cargo.toml workspace.package.version to match leptoskit.toml app.version" >&2
+    exit 1
+}
 if ! printf '%s\n' "$identifier" | grep -Eq '^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)+$' ||
-    ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-    echo "Expected a package ID for $target and an app version in leptoskit.toml" >&2
+    ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' ||
+    ! printf '%s\n' "$build" | grep -Eq '^[1-9][0-9]*$'; then
+    echo "Expected a package ID for $target, a stable app version in leptoskit.toml and a positive build.json build" >&2
     exit 1
 fi
 
@@ -77,7 +99,7 @@ cat > "$temporary" <<EOF
 <key>CFBundleExecutable</key><string>App</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>$build</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>

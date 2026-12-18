@@ -3,12 +3,21 @@ set -euo pipefail
 
 app_id=dev.leptoskit.quant
 daemon_id=dev.leptoskit.quant.daemon
-platform_dir="$(cd "$(dirname "$0")/../platforms/macos" && pwd)"
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+platform_dir="$(cd "$script_dir/../platforms/macos" && pwd)"
+root_dir="$(cd "$platform_dir/../.." && pwd)"
+# shellcheck source=scripts/release-common.sh
+. "$script_dir/release-common.sh"
 
 die() {
   echo "package-macos: $*" >&2
   exit 1
 }
+
+build_number=$(read_build_number "$root_dir/build.json") ||
+  die "build.json must contain a single positive integer build"
+workspace_version=$(read_workspace_version "$root_dir/Cargo.toml") ||
+  die "Cargo.toml workspace.package.version is missing"
 
 expect_plist() {
   local plist=$1 key=$2 type=$3 expected=$4
@@ -64,6 +73,9 @@ verify_bundle() {
   expect_plist "$info" LSUIElement bool true
   version=$(plutil -extract CFBundleShortVersionString raw -expect string -o - "$info")
   [[ -n $version ]] || die "App bundle version is missing"
+  [[ $version == "$workspace_version" ]] ||
+    die "App bundle version $version does not match Cargo.toml workspace.package.version $workspace_version"
+  expect_plist "$info" CFBundleVersion string "$build_number"
 
   arch=$(lipo -archs "$host")
   [[ $arch == arm64 || $arch == x86_64 ]] || die "unsupported app architecture: $arch"

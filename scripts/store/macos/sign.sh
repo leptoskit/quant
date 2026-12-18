@@ -13,6 +13,8 @@ set -euo pipefail
 umask 077
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=scripts/release-common.sh
+source "$script_dir/../../release-common.sh"
 team_id=3DM9TGDHP3
 bundle_id=dev.leptoskit.quant
 daemon_id=dev.leptoskit.quant.daemon
@@ -124,6 +126,7 @@ head_sha=$(git -C "$repo" rev-parse --verify HEAD 2>/dev/null || true)
 
 config="$repo/leptoskit.toml"
 [ -f "$config" ] || fail "leptoskit.toml is missing"
+[ -f "$repo/Cargo.toml" ] || fail "Cargo.toml is missing"
 read_string() {
 	awk -F '"' -v table="$1" -v key="$2" '
 		$0 == table { in_table = 1; next }
@@ -142,9 +145,17 @@ done
 [ "$app_name" = quant ] || fail "leptoskit.toml app.name must be quant"
 printf '%s' "$app_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' ||
 	fail "leptoskit.toml app.version must be a stable X.Y.Z version"
+workspace_version=$(require_workspace_version "$repo/Cargo.toml" "$app_version") ||
+	fail "app.version must match Cargo.toml workspace.package.version"
+reject_multiline "workspace.package.version" "$workspace_version"
 [ "$desktop_platform" = macos ] || fail "leptoskit.toml targets.desktop.platform must be macos"
 [ "$desktop_bundle_id" = "$bundle_id" ] ||
 	fail "leptoskit.toml targets.desktop.native.package_id must be $bundle_id"
+build_number=$(read_build_number "$repo/build.json") ||
+	fail "build.json must contain a single positive integer build"
+if [ -n "${BUILD_NUMBER:-}" ] && [ "$BUILD_NUMBER" != "$build_number" ]; then
+	fail "BUILD_NUMBER $BUILD_NUMBER does not match build.json build $build_number"
+fi
 version=$app_version
 [ "$release_tag" = "v$version" ] ||
 	fail "--release-tag must be the stable tag v$version for this candidate"
@@ -155,6 +166,14 @@ source_cli="$repo/target/release/quant"
 	fail "prepared desktop app is missing; run build.sh --mode prepare before signing"
 [ -f "$source_cli" ] && [ -x "$source_cli" ] && [ ! -L "$source_cli" ] ||
 	fail "prepared quant CLI is missing; run build.sh --mode prepare before signing"
+prepared_version=$(plutil -extract CFBundleShortVersionString raw -expect string -o - "$source_app/Contents/Info.plist" 2>/dev/null || true)
+prepared_build=$(plutil -extract CFBundleVersion raw -expect string -o - "$source_app/Contents/Info.plist" 2>/dev/null || true)
+reject_multiline "prepared bundle version" "$prepared_version"
+reject_multiline "prepared bundle build" "$prepared_build"
+[ "$prepared_version" = "$version" ] ||
+	fail "prepared desktop app version ${prepared_version:-missing} does not match $version"
+[ "$prepared_build" = "$build_number" ] ||
+	fail "prepared desktop app build ${prepared_build:-missing} does not match build.json build $build_number"
 [ ! -e "$source_app/Contents/embedded.provisionprofile" ] ||
 	fail "prepared app already contains embedded.provisionprofile"
 [ ! -e "$source_app/Contents/MacOS/quant" ] ||
@@ -430,6 +449,7 @@ chmod 0644 "$final_zip" "$output_dir/$final_sha_name" || fail "could not set art
 
 if ! bash "$script_dir/verify.sh" \
 	--mode release \
+	--repo "$repo" \
 	--artifact "$output_dir" \
 	--version "$version" \
 	--commit "$commit" \

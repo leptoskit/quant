@@ -27,22 +27,27 @@ not claim those gates are complete.
   must match that tag. The tag must resolve to an immutable peeled
   40-character commit SHA equal to the exact release event commit; that commit
   must be on `main` (main ancestry) and `app.version` (`[app].version` in
-  `leptoskit.toml`) at that commit must equal the tag version.
-- **Manual only, unsigned only:** `workflow_dispatch` accepts only the optional
-  positive `build_number` input. It must run on `refs/heads/main`; it has no
-  signed input or release-tag input, no GitHub environment, no secrets, no
-  keychain and no IPA. Its build step invokes
+  `leptoskit.toml`) at that commit must equal the tag version and the root
+  `Cargo.toml` `workspace.package.version`.
+- **Manual only, unsigned only:** `workflow_dispatch` has no build-number or
+  signing inputs. It must run on `refs/heads/main`; it has no signed input or
+  release-tag input, no GitHub environment, no secrets, no keychain and no
+  IPA. Both manual and release builds read the checked-in `build.json`
+  counter as `CFBundleVersion`; the build step invokes
   `leptoskit --app-target ios build --release --unsigned --build-number ...`
-  and verifies the generated project, app bundle and iOS 17.0 minimum.
+  with that value and verifies the generated project, app bundle and iOS 17.0
+  minimum.
 - **Trusted inline guard:** the `preflight` job checks out the event commit
   with full history and tags and runs inline Bash from the workflow, not
   candidate scripts. All input values are rejected if they contain newline or
   multiline `CR`/`LF` characters before validation or any `GITHUB_OUTPUT`
   write. The guard resolves the stable release tag to its exact commit, checks
-  main ancestry, verifies the release event fields and app version match, and
+  main ancestry, verifies the release event fields, `app.version`,
+  `workspace.package.version` and the checked-in `build.json` counter, and
   writes the verified commit, signing flag, release tag and build number as
-  single-line outputs. Build jobs check out that resolved SHA, never a moving
-  branch or tag name.
+  single-line outputs. Version or build counter mismatches fail before any
+  protected secret is used. Build jobs check out that resolved SHA, never a
+  moving branch or tag name.
 - **Protected signing:** only the `signed` job uses `environment: ios-store`
   and receives `OP_SERVICE_ACCOUNT_TOKEN`. Configure that environment with
   required reviewers, a deployment branch policy restricted to `main`, and the
@@ -124,8 +129,14 @@ does not receive `OP_SERVICE_ACCOUNT_TOKEN`, confirming scoped token scrubbing
 without network or real credentials.
 
 `scripts/store/ios/build.sh` also rejects newline or multiline input values
-before validation or output, and `scripts/store/ios/verify.sh` and
-`scripts/store/ios/check-tools.sh` apply the same single-line input rule.
+before validation or output, validates the workspace version from `Cargo.toml`
+and the checked-in `build.json` counter, and rejects a mismatched `BUILD_NUMBER`
+environment value. `scripts/store/ios/verify.sh` reads `build.json` from the
+repository, checks the workspace/application version agreement, and requires
+the generated project, built app, archive and IPA `CFBundleVersion` to match
+the checked-in counter. `scripts/store/ios/check-tools.sh` applies the same
+single-line input rule. Mismatches are reported before protected signing
+secrets are used.
 
 No App Store Connect issuer ID, key ID, private key or other upload/submission
 credential is defined or read. Credentials never enter candidate-independent
@@ -162,7 +173,8 @@ It configures manual signing through
 `LEPTOSKIT_IOS_SIGNING_STYLE=manual`, the ephemeral identity SHA-1, the profile
 UUID and `LEPTOSKIT_IOS_TEAM_ID`, then runs the repository's supported
 `leptoskit --app-target ios build --release --export-method app-store-connect --build-number ...`
-inside the protected environment. Raw build output is suppressed.
+inside the protected environment using the checked-in `build.json` value.
+Raw build output is suppressed.
 
 `scripts/store/ios/verify.sh` uses Bash with `plutil`, `codesign` and
 `security` (no other language runtime) to check:
@@ -170,7 +182,8 @@ inside the protected environment. Raw build output is suppressed.
 - generated `Host.xcodeproj/project.pbxproj`: both app configurations use
   `dev.leptoskit.quant`, the UI test target stays separate, every
   `IPHONEOS_DEPLOYMENT_TARGET` is `17.0`, `MARKETING_VERSION` matches the
-  candidate version, and `CODE_SIGN_ENTITLEMENTS` points at
+  candidate version, `CFBundleVersion` matches the checked-in `build.json`
+  counter, and `CODE_SIGN_ENTITLEMENTS` points at
   `.leptoskit/ios/App.entitlements`;
 - generated `Info.plist`: bundle id, executable `App`, version placeholders,
   the `quant` URL scheme, all five usage descriptions and background modes
@@ -209,8 +222,13 @@ receives credentials, an environment, a keychain or signing material):
 gh workflow run ios-store.yml --ref main
 ```
 
-Signed verification runs automatically when a stable GitHub release is
-published. There is no manual signed dispatch path.
+Both manual and signed builds use the checked-in `build.json` counter; there
+is no independent workflow build-number input. Follow
+[the release runbook](../release.md) for changesets, preparation, tags, manual
+replacement increments and the Apple 1.0 build 1 exception. Never retag an
+existing release. Signed verification
+runs automatically when a stable GitHub release is published. There is no
+manual signed dispatch path.
 
 The offline test suite uses Bash fixtures and mock tools; it performs no
 builds, downloads, network calls or real signing. It exercises the pinned

@@ -1,9 +1,12 @@
 # Apple App Store listing draft
 
 **Status:** draft only. Submission and release are manual; this draft and the
-store workflows do not upload, submit, or publish. The iPhone app is an
-unsigned development build at the base revision, has no distribution signing
-set up, and the iOS gates in
+store workflows do not upload, submit, or publish. Apple iOS/macOS 1.0 build 1
+was uploaded manually as the existing baseline recorded under version
+`1.0.0` and `build.json` `{"build": 1}`; replacements must use a higher
+counter as described in [the release runbook](../release.md), and an existing
+release tag is never retagged. The listing
+remains a manual draft and the review, acceptance and availability gates in
 [`docs/deployment-plan.md`](../../docs/deployment-plan.md) remain open.
 
 ## Store facts to keep on the console record
@@ -13,8 +16,10 @@ set up, and the iOS gates in
   app name `whelmo` exactly. Both drafts are manual release; this draft does
   not assert the record's current review or availability status, so verify
   App Store Connect before submission.
-- Current plist version/build: `0.1.0` / `1` (generated build sets them from
-  `leptoskit.toml`)
+- Current plist version/build: `1.0.0` / `1` (generated build reads the
+  checked-in `build.json` counter; Apple iOS/macOS already uploaded 1.0 build
+  1, so replacements must manually increment the counter as described in
+  [the release runbook](../release.md))
 - Minimum iOS: 17.0 (`docs/phone.md:202-205`, `docs/deployment-plan.md:630-635`)
 - Device family: iPhone companion collector; Apple Watch is a separate watchOS
   development package and must not be promised in this phone listing.

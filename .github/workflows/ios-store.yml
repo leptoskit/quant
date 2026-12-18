@@ -12,12 +12,6 @@ on:
   release:
     types: [published]
   workflow_dispatch:
-    inputs:
-      build_number:
-        description: Positive CFBundleVersion; defaults to the workflow run number
-        required: false
-        type: string
-        default: ''
 
 run-name: "ios-store ${{ github.event_name == 'release' && 'signed' || 'unsigned' }} ${{ github.sha }}"
 
@@ -90,8 +84,6 @@ jobs:
           RELEASE_DRAFT: ${{ github.event.release.draft }}
           RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
           RELEASE_TARGET_COMMITISH: ${{ github.event.release.target_commitish }}
-          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
-          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
           fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -112,8 +104,6 @@ jobs:
           reject_multiline RELEASE_DRAFT "${RELEASE_DRAFT:-}"
           reject_multiline RELEASE_PRERELEASE "${RELEASE_PRERELEASE:-}"
           reject_multiline RELEASE_TARGET_COMMITISH "${RELEASE_TARGET_COMMITISH:-}"
-          reject_multiline INPUT_BUILD_NUMBER "${INPUT_BUILD_NUMBER:-}"
-          reject_multiline RUN_NUMBER "${RUN_NUMBER:-}"
 
           event_sha=${EVENT_SHA:-}
           printf '%s' "$event_sha" | grep -Eq '^[0-9a-f]{40}$' ||
@@ -122,9 +112,54 @@ jobs:
           [ "$head_sha" = "$event_sha" ] ||
             fail "checkout does not match the event commit"
 
-          build_number=${INPUT_BUILD_NUMBER:-$RUN_NUMBER}
-          printf '%s' "$build_number" | grep -Eq '^[1-9][0-9]*$' ||
-            fail "build_number must be a positive integer"
+          candidate_version=$(git show "${event_sha}:leptoskit.toml" | awk '
+            /^\[app\]/ { in_app = 1; next }
+            /^\[/ { in_app = 0 }
+            in_app && $1 == "version" {
+              sub(/^[^=]*=[[:space:]]*"/, "")
+              sub(/".*/, "")
+              print
+              exit
+            }
+          ')
+          [ -n "$candidate_version" ] ||
+            fail "leptoskit.toml app.version is missing at the resolved commit"
+          workspace_version=$(git show "${event_sha}:Cargo.toml" | awk '
+            /^\[workspace\.package\]/ { in_workspace = 1; next }
+            /^\[/ { in_workspace = 0 }
+            in_workspace && $1 == "version" {
+              sub(/^[^=]*=[[:space:]]*"/, "")
+              sub(/".*/, "")
+              print
+              exit
+            }
+          ')
+          [ -n "$workspace_version" ] ||
+            fail "Cargo.toml workspace.package.version is missing at the resolved commit"
+          [ "$candidate_version" = "$workspace_version" ] ||
+            fail "leptoskit.toml app.version does not match Cargo.toml workspace.package.version at the resolved commit"
+          build_json=$(git show "${event_sha}:build.json" 2>/dev/null) ||
+            fail "build.json is missing at the resolved commit"
+          build_number=$(printf '%s\n' "$build_json" | awk '
+            BEGIN { found = 0; bad = 0 }
+            {
+              line = $0
+              sub(/\r$/, "", line)
+              if (line ~ /^[[:space:]]*$/) next
+              if (found || line !~ /^[[:space:]]*\{[[:space:]]*"build"[[:space:]]*:[[:space:]]*[1-9][0-9]*[[:space:]]*\}[[:space:]]*$/) {
+                bad = 1
+                exit
+              }
+              sub(/^.*"build"[[:space:]]*:[[:space:]]*/, "", line)
+              sub(/[[:space:]]*\}[[:space:]]*$/, "", line)
+              build_number = line
+              found = 1
+            }
+            END {
+              if (bad || !found) exit 1
+              print build_number
+            }
+          ') || fail "build.json must contain a single positive integer build at the resolved commit"
 
           release_tag=""
           commit=$event_sha
@@ -180,18 +215,6 @@ jobs:
                 fail "release tag commit is not on main"
 
               tag_version=${release_tag#v}
-              candidate_version=$(git show "${event_sha}:leptoskit.toml" | awk '
-                /^\[app\]/ { in_app = 1; next }
-                /^\[/ { in_app = 0 }
-                in_app && $1 == "version" {
-                  sub(/^[^=]*=[[:space:]]*"/, "")
-                  sub(/".*/, "")
-                  print
-                  exit
-                }
-              ')
-              [ -n "$candidate_version" ] ||
-                fail "leptoskit.toml app.version is missing at the resolved commit"
               [ "$candidate_version" = "$tag_version" ] ||
                 fail "release tag version does not match app.version at the resolved commit"
               signed=true
@@ -264,8 +287,7 @@ jobs:
           bash scripts/store/ios/build.sh \
             --mode unsigned \
             --repo "$GITHUB_WORKSPACE" \
-            --commit "$CANDIDATE_COMMIT" \
-            --build-number "$BUILD_NUMBER"
+            --commit "$CANDIDATE_COMMIT"
 
       - name: Clean up generated build outputs
         if: always()
@@ -371,8 +393,7 @@ jobs:
               --mode signed \
               --repo "$GITHUB_WORKSPACE" \
               --commit "$CANDIDATE_COMMIT" \
-              --release-tag "$RELEASE_TAG" \
-              --build-number "$BUILD_NUMBER"
+              --release-tag "$RELEASE_TAG"
 
       - name: Clean up signing and build material
         if: always()

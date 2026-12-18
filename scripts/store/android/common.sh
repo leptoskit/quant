@@ -2,6 +2,9 @@
 # Shared checks for the scripts under scripts/store/android/.
 # This file is sourced; it holds no credentials and makes no network calls.
 
+# shellcheck source=scripts/release-common.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../release-common.sh"
+
 # These names are consumed by the other scripts that source this file.
 # shellcheck disable=SC2034
 ANDROID_STORE_PACKAGE="dev.leptoskit.quant"
@@ -36,13 +39,22 @@ android_store_normalize_sha256() {
 	printf '%s\n' "$normalized"
 }
 
+android_store_build_number() {
+	local root=${1:-} file
+	[[ -n $root ]] || android_store_die "repository root is missing"
+	file="$root/build.json"
+	android_store_regular_file "$file" "build.json"
+	read_build_number "$file" ||
+		android_store_die "build.json must contain a single positive integer build"
+}
+
 android_store_version_code() {
 	local raw=${1:-} value
 	[[ $raw =~ ^[1-9][0-9]{0,9}$ ]] ||
-		android_store_die "PHONE_VERSION_CODE must be a positive integer without leading zeroes"
+		android_store_die "version code must be a positive integer without leading zeroes"
 	value=$((10#$raw))
 	(( value >= 1 && value <= ANDROID_STORE_MAX_VERSION_CODE )) ||
-		android_store_die "PHONE_VERSION_CODE must be between 1 and $ANDROID_STORE_MAX_VERSION_CODE"
+		android_store_die "version code must be between 1 and $ANDROID_STORE_MAX_VERSION_CODE"
 	printf '%s\n' "$value"
 }
 
@@ -135,16 +147,30 @@ android_store_toml_string() {
 }
 
 android_store_app_version() {
-	local root=${1:-} toml version platform package
+	local root=${1:-} toml workspace_toml version workspace_version workspace_status platform package
 	[[ -n $root ]] || android_store_die "repository root is missing"
 	toml="$root/leptoskit.toml"
 	android_store_regular_file "$toml" "leptoskit.toml"
+	workspace_toml="$root/Cargo.toml"
+	android_store_regular_file "$workspace_toml" "Cargo.toml"
 	if ! version=$(android_store_toml_string "$toml" app version); then
 		android_store_die "leptoskit.toml has no single [app].version string"
 	fi
 	if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 		android_store_die "leptoskit.toml [app].version must be a stable X.Y.Z version: $version"
 	fi
+	workspace_status=0
+	workspace_version=$(require_workspace_version "$workspace_toml" "$version") ||
+		workspace_status=$?
+	case "$workspace_status" in
+	0) ;;
+	2)
+		android_store_die "Cargo.toml [workspace.package].version $workspace_version does not match leptoskit.toml [app].version $version"
+		;;
+	*)
+		android_store_die "Cargo.toml has no single [workspace.package].version string"
+		;;
+	esac
 	if ! platform=$(android_store_toml_string "$toml" targets.android platform); then
 		android_store_die "leptoskit.toml has no single [targets.android].platform string"
 	fi

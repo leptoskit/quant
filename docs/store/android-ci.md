@@ -32,13 +32,19 @@ Signed store work runs only when GitHub publishes a release:
 - The trigger is `release: types: [published]`, not tag pushes, pull requests,
   schedules or repository dispatch.
 - The release must be non-draft and non-prerelease. Its tag must be a stable
-  `vMAJOR.MINOR.PATCH` tag matching `[app].version` in `leptoskit.toml`.
+  `vMAJOR.MINOR.PATCH` tag matching `[app].version` in `leptoskit.toml` and
+  `Cargo.toml` `workspace.package.version`. The signed Android build uses the
+  checked-in `build.json` counter as `versionCode` instead of an independent
+  workflow input or repository variable.
 - Before any repository script or candidate build executes, a trusted inline
   guard shell step in the workflow verifies that the published stable release tag
   resolves to `GITHUB_SHA` and that the commit is carried by the default branch
   (`main`). The trusted inline guard rejects mismatched refs, missing tags,
   non-main commits and draft or prerelease metadata. The published stable
-  release tag resolves to main before candidate code runs.
+  release tag resolves to main before candidate code runs. The subsequent
+  credential-free `validate-release.sh` step also checks the checked-in
+  `build.json` counter and workspace/application version match before any
+  protected signing environment is used.
 - Every checkout uses the immutable event commit `ref: ${{ github.sha }}` with
   `persist-credentials: false`. The workflow never checks out a release tag,
   branch name, workflow input or other arbitrary input ref. Only after the
@@ -65,12 +71,14 @@ overlapping store builds. All `uses:` actions are pinned to full commit SHAs.
 The supported phone release build in this repository is:
 
 ```sh
-leptoskit --app-target android build --release --build-number "$PHONE_VERSION_CODE"
+BUILD_VERSION_CODE=$(jq -r '.build' build.json)
+leptoskit --app-target android build --release --build-number "$BUILD_VERSION_CODE"
 ```
 
 `platforms/android/app/build.gradle.kts` reads `versionName` from the generated
 `.leptoskit/android/version.properties`, takes `versionCode` from
-`leptoskit.versionCode` (the `--build-number` value), and defines the release
+`leptoskit.versionCode` (the checked-in `build.json` counter passed as the
+`--build-number` value), and defines the release
 signing config from `LEPTOSKIT_ANDROID_KEYSTORE`,
 `LEPTOSKIT_ANDROID_KEYSTORE_PASSWORD`, `LEPTOSKIT_ANDROID_KEY_ALIAS` and
 `LEPTOSKIT_ANDROID_KEY_PASSWORD`. The pinned LeptosKit CLI 0.5.1 accepts
@@ -155,13 +163,23 @@ The `workflow_dispatch` dry-run job uses no environment and no secret.
 ## Credential and release checklist
 
 Set these **non-secret repository variables** (or pass the corresponding
-inputs for a manual dry run):
+certificate inputs for a manual dry run):
 
 | Variable | Must be |
 | --- | --- |
-| `ANDROID_PHONE_VERSION_CODE` | The reserved positive integer `1..2,100,000,000`, with no leading zeroes, higher than every previous release code across the shared Play listing (phone and Wear OS, including test tracks and uploaded bundles). Reserve it in the release record before publishing the GitHub release. |
 | `ANDROID_UPLOAD_CERT_SHA256` | Expected SHA-256 fingerprint of the Play upload certificate (64 hex characters; colons/spaces are normalized). Required for a release signing run only. |
 | `ANDROID_SOLANA_UPLOAD_CERT_SHA256` | Expected SHA-256 fingerprint of the dedicated Solana dApp Store signing certificate. It must differ from the Play fingerprint. Required for a release signing run only. |
+
+The version code is not a repository variable or workflow input. The scripts
+read the checked-in `build.json` `build` counter from the validated commit and
+require it to be a positive integer `1..2,100,000,000`; preparation and manual
+replacement increments update that file as described in the
+[release runbook](../release.md). Keep the Play code history: codes are
+consumed permanently across the shared `dev.leptoskit.quant` listing (phone and
+Wear OS, test tracks and uploaded bundles), and a replacement build must use a
+higher unused counter value. The Wear OS watch AAB is built separately with its
+own `WATCH_VERSION_CODE` reserved in the release record; keep separate Wear OS
+codes from the phone code and never retag an existing release.
 
 Populate these fields in the `quant` vault's `android-store` item (field labels
 must match the environment variable names Monosecret injects):
@@ -181,13 +199,15 @@ Also check:
 
 - [ ] `docs/store/google-play.md` and `docs/store/solana-dapp-store.md`
   prerequisites are not silently treated as complete; the workflow fails
-  closed on missing version code, missing or equal certificate fingerprints,
-  missing credential fields, wrong package/version, wrong tag/main ancestry or
-  an unexpected signing certificate.
-- [ ] The release record contains the exact commit, `app.version`/version code,
-  upload certificate fingerprints, artifact SHA-256 values and a reference to
-  the GitHub Actions signing run. Keep signing material and vault credentials
-  out of logs, metadata and artifacts.
+  closed on missing or malformed `build.json`, workspace/application version
+  mismatch, missing or equal certificate fingerprints, missing credential
+  fields, wrong package/version, wrong tag/main ancestry or an unexpected
+  signing certificate before secrets.
+- [ ] The release record contains the exact commit, `app.version`, checked-in
+  `build.json` version code, Play code history, upload certificate
+  fingerprints, artifact SHA-256 values and a reference to the GitHub Actions
+  signing run. Keep signing material and vault credentials out of logs,
+  metadata and artifacts.
 - [ ] No keystore, keystore password, vault token, local `.env`,
   `keystore.properties`, `*.jks`, `*.keystore`, `*.p12` or temporary signing
   file is committed or included in an artifact. Artifact staging accepts only
@@ -220,23 +240,28 @@ Also check:
   environment variables.
 
 `scripts/store/android/build-and-verify.sh --dry-run` validates the package,
-version, versionCode, clean commit, Gradle signing/build contract and empty
-external output directory while requiring that no signing credential variable
-is present. It invokes no build, no signing tool and no artifact staging.
+workspace/application version, checked-in `build.json` versionCode, clean
+commit, Gradle signing/build contract and empty external output directory while
+requiring that no signing credential variable is present. It invokes no build,
+no signing tool and no artifact staging.
 
 ## Manual dry run and release
 
 To rehearse the preflight, run the workflow by hand from `main` with the
-default `dry_run: true` and either the repository variables or explicit
-`phone_version_code` inputs. No credentials, environments or secrets are
-needed or exposed; it validates both targets' contract and uploads no
-artifacts. `dry_run: false` and non-main refs are rejected.
+default `dry_run: true` and the certificate fingerprints configured. No
+credentials, environments or secrets are needed or exposed; it validates both
+targets' contract and uploads no artifacts. `dry_run: false` and non-main refs
+are rejected.
 
 To release, merge and verify the candidate on `main`, create/publish a stable
-GitHub release tag `v<app.version>` (not a draft or prerelease) with the
-reserved version code and certificate fingerprints configured, and approve the
-protected environments. The trusted inline guard verifies the published tag
-resolves to the validated main commit before repository code runs. After the
+GitHub release tag `v<app.version>` (not a draft or prerelease) from a commit
+whose `build.json` carries the next unused version code and whose certificate
+fingerprints are configured, and approve the protected environments. Never
+retag an existing release to replace a published build. See the
+[release runbook](../release.md) for changeset preparation, tags, manual
+replacement increments, separate Wear OS codes and Play code history. The
+trusted inline guard verifies the published tag resolves to the validated main
+commit before repository code runs. After the
 run, download the verified GitHub Actions artifact and submit it through the
 appropriate store console manually only after the release gates and console
 declarations are complete. If a build or verification fails, fix the inputs or

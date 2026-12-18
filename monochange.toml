@@ -1,0 +1,23 @@
+[package.quant_app]
+path = "crates/quant_app"
+type = "cargo"
+changelog = false
+tag = true
+release = true
+version_format = "primary"
+versioned_files = [
+	{ path = "Cargo.toml", type = "cargo", fields = ["workspace.package.version"] },
+	# Every workspace member inherits workspace.package.version, so its lockfile
+	# entry must move with the release owner even when it is not a release target.
+	{ path = "Cargo.lock", regex = '\[\[package\]\]\nname = "(?:quant_[a-z0-9_]+|landing(?:_[a-z0-9_]+)?|relay(?:_db)?)"\nversion = "(?<version>\d+\.\d+\.\d+)"\n(?:dependencies =|\n)' },
+	{ path = "leptoskit.toml", format = "toml", fields = ["app.version"] },
+]
+
+[package.quant_app.publish]
+enabled = false
+
+[package.quant_app.values.build]
+file = "build.json"
+field = "build"
+on_release = "increment"
+reset = "never"

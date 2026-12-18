@@ -8,15 +8,16 @@ set -euo pipefail
 umask 077
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=scripts/release-common.sh
+source "$script_dir/../../release-common.sh"
 default_repo=$(cd "$script_dir/../../.." && pwd)
 repo=$default_repo
 mode=""
 commit=""
-build_number=""
 release_tag=""
 
 usage() {
-	printf 'usage: %s --mode unsigned|signed --repo DIR --commit SHA --build-number N [--release-tag TAG]\n' "$0" >&2
+	printf 'usage: %s --mode unsigned|signed --repo DIR --commit SHA [--release-tag TAG]\n' "$0" >&2
 }
 
 fail() {
@@ -36,7 +37,6 @@ while [ "$#" -gt 0 ]; do
 	--mode) mode=${2:-}; shift 2 ;;
 	--repo) repo=${2:-}; shift 2 ;;
 	--commit) commit=${2:-}; shift 2 ;;
-	--build-number) build_number=${2:-}; shift 2 ;;
 	--release-tag) release_tag=${2:-}; shift 2 ;;
 	-h|--help) usage; exit 0 ;;
 	*) printf 'error: unknown argument %s\n' "$1" >&2; usage; exit 2 ;;
@@ -46,7 +46,6 @@ done
 reject_multiline "--mode" "$mode"
 reject_multiline "--repo" "$repo"
 reject_multiline "--commit" "$commit"
-reject_multiline "--build-number" "$build_number"
 reject_multiline "--release-tag" "$release_tag"
 
 case "$mode" in
@@ -55,17 +54,16 @@ unsigned|signed) ;;
 esac
 [ -n "$repo" ] || fail "--repo is required"
 [ -n "$commit" ] || fail "--commit is required"
-[ -n "$build_number" ] || fail "--build-number is required"
 
 repo=$(cd "$repo" && pwd -P) || fail "repository directory is missing"
 [ -d "$repo" ] || fail "repository directory is missing"
 printf '%s' "$commit" | grep -Eq '^[0-9a-f]{40}$' || fail "commit must be a full lowercase SHA"
-printf '%s' "$build_number" | grep -Eq '^[1-9][0-9]*$' || fail "build number must be a positive integer"
 head_sha=$(git -C "$repo" rev-parse HEAD 2>/dev/null || true)
 [ "$head_sha" = "$commit" ] || fail "checked-out HEAD does not match --commit"
 
 config="$repo/leptoskit.toml"
 [ -f "$config" ] || fail "leptoskit.toml is missing"
+[ -f "$repo/Cargo.toml" ] || fail "Cargo.toml is missing"
 app_name=$(awk -F'"' '/^\[app\]$/{s=1;next} /^\[/{s=0} s && $0 ~ /^[[:space:]]*name[[:space:]]*=/{print $2; exit}' "$config")
 app_version=$(awk -F'"' '/^\[app\]$/{s=1;next} /^\[/{s=0} s && $0 ~ /^[[:space:]]*version[[:space:]]*=/{print $2; exit}' "$config")
 bundle_id=$(awk -F'"' '/^\[targets\.ios\.native\]$/{s=1;next} /^\[/{s=0} s && $0 ~ /^[[:space:]]*package_id[[:space:]]*=/{print $2; exit}' "$config")
@@ -78,7 +76,15 @@ reject_multiline "bundle id" "$bundle_id"
 [ -n "$app_name" ] || fail "app.name is missing from leptoskit.toml"
 printf '%s' "$app_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' ||
 	fail "app.version must be major.minor.patch"
+workspace_version=$(require_workspace_version "$repo/Cargo.toml" "$app_version") ||
+	fail "app.version must match Cargo.toml workspace.package.version"
+reject_multiline "workspace.package.version" "$workspace_version"
 [ "$bundle_id" = "dev.leptoskit.quant" ] || fail "iOS bundle id must be dev.leptoskit.quant"
+build_number=$(read_build_number "$repo/build.json") ||
+	fail "build.json must contain a single positive integer build"
+if [ -n "${BUILD_NUMBER:-}" ] && [ "$BUILD_NUMBER" != "$build_number" ]; then
+	fail "BUILD_NUMBER $BUILD_NUMBER does not match build.json build $build_number"
+fi
 version=$app_version
 if [ "$mode" = signed ]; then
 	[ "$release_tag" = "v$version" ] ||
@@ -135,8 +141,7 @@ if [ "$mode" = unsigned ]; then
 		--generated "$repo/.leptoskit/ios" \
 		--app "$app" \
 		--commit "$commit" \
-		--version "$version" \
-		--build-number "$build_number"
+		--version "$version"
 	printf 'Verified unsigned iOS release candidate %s %s build %s at %s; no signing or upload was performed.\n' \
 		"$bundle_id" "$version" "$build_number" "$commit"
 	exit 0
@@ -393,8 +398,7 @@ bash "$script_dir/verify.sh" \
 	--profile "$profile" \
 	--team-id "$team_id" \
 	--commit "$commit" \
-	--version "$version" \
-	--build-number "$build_number"
+	--version "$version"
 
 ipa_sha256=$(shasum -a 256 "$ipa" | awk '{print $1}')
 printf 'Verified signed iOS IPA %s %s build %s at %s; IPA SHA-256 %s; nothing was uploaded or submitted.\n' \
