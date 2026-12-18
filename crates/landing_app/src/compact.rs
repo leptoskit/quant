@@ -14,11 +14,15 @@
 //!   can tell the difference. Points are rounded where they are, and the
 //!   relative steps are taken between rounded points, so errors never add up
 //!   along a line.
+//! - The renderer's style scopes (`lk-` and sixteen hex digits, on almost every
+//!   element and again in the stylesheet) get short names, the same in both
+//!   places.
 //!
 //! The other pages are left exactly as the renderer writes them: the
 //! questions' markers on `/support` are opened by editing their absolute path
 //! data in the browser.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use leptoskit::web::VNode;
@@ -37,10 +41,12 @@ pub struct Compact {
 pub fn home(element: leptoskit::prelude::Element) -> Compact {
 	let compiled = compile_element(element);
 	let mut root = compiled.root;
-	rewrite(&mut root, None);
+	let mut scopes = Scopes::default();
+	rewrite(&mut root, None, &mut scopes);
+	let stylesheet = scopes.rename_in(&compiled.stylesheet);
 	Compact {
 		body: root.to_html_string(),
-		stylesheet: compiled.stylesheet,
+		stylesheet,
 	}
 }
 
@@ -69,7 +75,7 @@ pub fn steps_per_unit(width: f64, height: f64) -> i64 {
 	}
 }
 
-fn rewrite(node: &mut VNode, steps: Option<i64>) {
+fn rewrite(node: &mut VNode, steps: Option<i64>, scopes: &mut Scopes) {
 	match node {
 		VNode::Element(element) => {
 			let mut steps = steps;
@@ -82,29 +88,32 @@ fn rewrite(node: &mut VNode, steps: Option<i64>) {
 					.and_then(view_box_size)
 					.map(|(width, height)| steps_per_unit(width, height));
 			}
-			if element.tag == "path"
-				&& let Some(steps) = steps
-			{
-				for (name, value) in &mut element.attrs {
-					if name == "d"
-						&& let Some(value) = value
-					{
-						*value = path_data(value, steps);
+			for (name, value) in &mut element.attrs {
+				let Some(value) = value else {
+					continue;
+				};
+				match name.as_ref() {
+					"d" if element.tag == "path" => {
+						if let Some(steps) = steps {
+							*value = path_data(value, steps);
+						}
 					}
+					"class" | "data-lk-root" => *value = scopes.rename_in(value),
+					_ => {}
 				}
 			}
 			for child in &mut element.children {
-				rewrite(child, steps);
+				rewrite(child, steps, scopes);
 			}
 		}
 		VNode::Fragment(children) => {
 			for child in children {
-				rewrite(child, steps);
+				rewrite(child, steps, scopes);
 			}
 		}
 		VNode::Island(island) => {
 			for child in &mut island.children {
-				rewrite(child, steps);
+				rewrite(child, steps, scopes);
 			}
 		}
 		VNode::Text(_) | VNode::RawHtml(_) => {}
@@ -240,6 +249,50 @@ impl Writer {
 	}
 }
 
+/// Short names for the renderer's style scopes, given in the order they are
+/// first met.
+#[derive(Default)]
+struct Scopes {
+	names: HashMap<String, String>,
+}
+
+impl Scopes {
+	/// `text` with every scope (`lk-` or `lk-r`, then sixteen hex digits)
+	/// renamed.
+	fn rename_in(&mut self, text: &str) -> String {
+		let mut out = String::with_capacity(text.len());
+		let mut rest = text;
+		while let Some(at) = rest.find("lk-") {
+			out.push_str(&rest[..at]);
+			let tail = &rest[at + 3..];
+			let root = usize::from(tail.starts_with('r'));
+			let hex = tail.get(root..root + 16);
+			let ends = tail
+				.as_bytes()
+				.get(root + 16)
+				.is_none_or(|next| !next.is_ascii_alphanumeric() && *next != b'-' && *next != b'_');
+			match hex {
+				Some(hex) if ends && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
+					let scope = &rest[at..at + 3 + root + 16];
+					let count = self.names.len();
+					let name = self
+						.names
+						.entry(scope.to_owned())
+						.or_insert_with(|| format!("lk{count:x}"));
+					out.push_str(name);
+					rest = &rest[at + 3 + root + 16..];
+				}
+				_ => {
+					out.push_str("lk-");
+					rest = tail;
+				}
+			}
+		}
+		out.push_str(rest);
+		out
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use leptoskit::native::PathData;
@@ -332,5 +385,23 @@ mod tests {
 		assert_eq!(steps_per_unit(390.0, 600.0), 4);
 		assert_eq!(steps_per_unit(24.0, 24.0), 10);
 		assert_eq!(steps_per_unit(100.0, 40.0), 10);
+	}
+
+	#[test]
+	fn scopes_get_short_names_the_same_everywhere() {
+		let mut scopes = Scopes::default();
+		let class = scopes.rename_in("absolute lk-ece2b447f005d415 top-0");
+		let root = scopes.rename_in("lk-r1d296dc649d67987");
+		let css = scopes.rename_in(
+			":where([data-lk-root=\"lk-r1d296dc649d67987\"]){} \
+			 :where(.lk-ece2b447f005d415).top-0{} --lk-border-color:x; .lk-ece2b447f005d4150{}",
+		);
+		assert_eq!(class, "absolute lk0 top-0");
+		assert_eq!(root, "lk1");
+		assert_eq!(
+			css,
+			":where([data-lk-root=\"lk1\"]){} :where(.lk0).top-0{} --lk-border-color:x; \
+			 .lk-ece2b447f005d4150{}"
+		);
 	}
 }
