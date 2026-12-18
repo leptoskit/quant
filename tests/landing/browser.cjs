@@ -670,11 +670,13 @@ async function checkStill(page, label) {
     `${label}: the planner's calls are there at once`);
   await page.locator('#pick-0').click();
   await tomorrowFollows(page);
+  // The pick measures the page again on a later frame: read the line after it.
+  await settle(page);
   const before = await tip(page);
   await scrollTo(page, 2000);
   await page.waitForTimeout(300);
   const after = await tip(page);
-  assert(Math.abs(after.drawn - before.drawn) < 0.01, `${label}: nothing draws on scroll`);
+  assert(Math.abs(after.drawn - before.drawn) < 0.01, `${label}: nothing draws on scroll: ${before.drawn} then ${after.drawn}`);
   assert.equal(await page.evaluate(() => document.getAnimations().filter(animation => animation.playState === 'running').length), 0,
     `${label}: nothing moves`);
   await scrollTo(page, 0);
