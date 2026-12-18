@@ -56,7 +56,7 @@ const ENTER: f64 = 0.08;
 
 /// Scroll spent per pixel of line where it runs sideways or up: the dot
 /// never moves faster than `1 / PACE` times the scroll.
-const PACE: f64 = 0.32;
+const PACE: f64 = 0.28;
 
 /// The dot's ease toward where it should be, in milliseconds.
 const EASE: f64 = 70.0;
