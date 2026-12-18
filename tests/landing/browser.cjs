@@ -387,18 +387,19 @@ const tip = page => page.evaluate(() => {
   };
 });
 
-// The dot eases after the scroll: wait until it has rested for three reads
-// in a row, so one slow frame is not taken for rest.
+// The dot eases after the scroll: let the pending scroll event and a frame
+// run, then wait for the engine to clear data-run when it comes to rest.
 async function settle(page) {
-  let before = await tip(page);
-  let still = 0;
-  for (let tries = 0; tries < 60 && still < 3; tries++) {
-    await page.waitForTimeout(60);
-    const now = await tip(page);
-    still = Math.abs(now.drawn - before.drawn) < 0.5 && Math.abs(now.y - before.y) < 0.5 ? still + 1 : 0;
-    before = now;
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  try {
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-run'), null, {
+      polling: 'raf', timeout: 15000,
+    });
+  } catch (error) {
+    const at = await tip(page);
+    throw new Error(`the line never came to rest within 15s: ${JSON.stringify(at)}`, { cause: error });
   }
-  return before;
+  return tip(page);
 }
 
 const scrollTo = (page, top) => page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), top);
