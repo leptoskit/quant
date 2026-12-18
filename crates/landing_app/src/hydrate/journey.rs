@@ -7,11 +7,12 @@
 //! a little below the middle of the window: where the line runs sideways or
 //! loops, scroll is spent on the line's length instead, so the dot neither
 //! races nor stalls. The day's strands follow in a bundle, wind into the
-//! notebook, come out of it again for their switches, and braid into the
-//! suggestion. Past the suggestion it draws tomorrow, whose stretches go
-//! the way the switches pick: when one flips, a spark leaves the agent's
-//! suggestion and runs along the line to the stretch it changes, and the
-//! line there draws itself again.
+//! notebook, and come out of it again through their switches to where the
+//! stylesheet fans them out to the agents. Past the board it draws
+//! tomorrow, whose stretches go the way the picked agent's switches pick:
+//! when one flips, or another agent is picked, a spark leaves the agent
+//! speaking and runs along the line to the stretch it changes, and the line
+//! there draws itself again.
 //!
 //! The line is drawn into one small drawing per stretch of the page rather
 //! than one page-tall one, so a frame repaints only the stretch at the tip.
@@ -74,12 +75,18 @@ const LEAD: f64 = 520.0;
 /// A switch's drawing takes this long to travel to the agent, in ms.
 const TRAVEL: f64 = 750.0;
 
+/// Picking an agent sends its sparks this soon, in ms.
+const PICKED: f64 = 120.0;
+
 /// The agent stays pleased, or put out, this long after, in ms.
 const MOOD: f64 = 1100.0;
 
 /// The spark from the agent takes this long to reach tomorrow, in ms,
 /// once the drawing has reached the agent.
 const HAND: f64 = 600.0;
+
+/// The share of the spark's run spent flying from the agent to the line.
+const FLY: f64 = 0.45;
 
 /// Where it lands, the spark bursts over this long, in ms.
 const BURST: f64 = 260.0;
@@ -90,8 +97,8 @@ const REDRAW: f64 = 550.0;
 /// The dot's radius, in pixels.
 const DOT: f64 = 8.0;
 
-/// The streams' switches, by stream.
-const SWITCHES: [&str; 4] = ["share-0", "share-1", "share-2", "share-3"];
+/// How many agents there are to pick from.
+const AGENTS: usize = 3;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Pt {
@@ -328,8 +335,6 @@ struct Piece {
 	clock: Vec<f64>,
 	along: Vec<f64>,
 	shown: f64,
-	/// For a strand's way from its switch to the agent: its stream.
-	through: Option<usize>,
 	/// For a stretch of tomorrow a stream changes: the stream.
 	fix: Option<usize>,
 }
@@ -407,7 +412,6 @@ struct Pending {
 	to: f64,
 	clock: Vec<f64>,
 	along: Vec<f64>,
-	through: Option<usize>,
 	fix: Option<usize>,
 }
 
@@ -429,12 +433,16 @@ struct Book {
 	shown: f64,
 }
 
-/// A switch just flipped: when its animation started, and which way.
+/// A stream's grant just changed for the agent speaking: when its
+/// animation started, which way, and how long before the agent sends its
+/// spark (the drawing's way to the agent for a flip, a moment when another
+/// agent is picked, with nothing to carry).
 #[derive(Clone, Copy, Default)]
 struct Flip {
 	start: Option<f64>,
 	on: bool,
 	live: bool,
+	lead: f64,
 }
 
 /// Night: where it falls and lifts along the line, and what darkens.
@@ -461,10 +469,13 @@ struct Drawing {
 	pieces: Vec<Piece>,
 	pops: Vec<Pop>,
 	book: Option<Book>,
-	/// The agent, its pupils and where its eyes are.
+	/// The agent speaking, its pupils and where its eyes are, and where it
+	/// sends its sparks from.
 	agent: Option<Element>,
 	eyes: Option<(HtmlElement, Pt)>,
-	/// Each switch's centre, and each stream's way from it to the agent.
+	speaker: Pt,
+	/// Each switch's centre, and each stream's way from it to the agent
+	/// speaking: along the strand to the fan, then the agent's wire.
 	switches: [Pt; 4],
 	through: [Option<Line>; 4],
 	/// Each stream's drawing, sent along its strand, and the board it is
@@ -472,11 +483,9 @@ struct Drawing {
 	tokens: [Option<HtmlElement>; 4],
 	board: Pt,
 	/// Where along the line each stream's stretch of tomorrow starts and
-	/// ends, the sparks the agent sends there, and where they leave it.
+	/// ends, and the sparks the agent sends there.
 	fixes: [Option<(f64, f64)>; 4],
 	sparks: [Option<HtmlElement>; 4],
-	/// Where along the line the agent's suggestion sends its sparks from.
-	sent: f64,
 	night: Option<Night>,
 	/// The sun's centre and the dot's scale once it is the sun.
 	sun: Option<(Pt, f64)>,
@@ -507,7 +516,8 @@ struct Journey {
 	gulp: bool,
 	tokens_shown: [bool; 4],
 	sparks_shown: [bool; 4],
-	going: [bool; 4],
+	/// The agent speaking, as last measured.
+	picked: usize,
 	/// Where the pupils were last moved to.
 	pupils: Pt,
 	/// The window's size, read only when measuring, never per frame.
@@ -543,7 +553,7 @@ pub fn wire(window: &Window, doc: &Document) {
 		gulp: false,
 		tokens_shown: [true; 4],
 		sparks_shown: [true; 4],
-		going: [false; 4],
+		picked: picked(doc),
 		pupils: Pt::new(f64::MAX, f64::MAX),
 		view: Pt::default(),
 	}));
@@ -632,29 +642,71 @@ pub fn wire(window: &Window, doc: &Document) {
 		let _ = toggle.add_event_listener_with_callback("click", changed.as_ref().unchecked_ref());
 		changed.forget();
 	}
-	for (stream, id) in SWITCHES.iter().enumerate() {
-		let Some(switch) = doc.get_element_by_id(id) else {
+	// Every agent's switches: only the agent speaking shows its own.
+	for agent in 0..AGENTS {
+		for stream in 0..4 {
+			let Some(switch) = doc.get_element_by_id(&grant_id(agent, stream)) else {
+				continue;
+			};
+			let kick = kick.clone();
+			let doc = doc.clone();
+			let journey = journey.clone();
+			let flipped = Closure::<dyn FnMut()>::new(move || {
+				{
+					let mut state = journey.borrow_mut();
+					if !state.still {
+						state.flips[stream] = Flip {
+							start: None,
+							on: shared(&doc, stream),
+							live: true,
+							lead: TRAVEL,
+						};
+					}
+				}
+				speak(&doc);
+				kick(true);
+			});
+			let _ =
+				switch.add_event_listener_with_callback("change", flipped.as_ref().unchecked_ref());
+			flipped.forget();
+		}
+	}
+	// Picking another agent changes what is shared as a set of flips: each
+	// stream the two read differently changes tomorrow, with no drawing to
+	// carry, and the new agent sends its sparks at once.
+	for agent in 0..AGENTS {
+		let Some(radio) = doc.get_element_by_id(&pick_id(agent)) else {
 			continue;
 		};
 		let kick = kick.clone();
 		let doc = doc.clone();
 		let journey = journey.clone();
-		let flipped = Closure::<dyn FnMut()>::new(move || {
+		let picked_now = Closure::<dyn FnMut()>::new(move || {
 			{
 				let mut state = journey.borrow_mut();
-				if !state.still {
-					state.flips[stream] = Flip {
-						start: None,
-						on: shared(&doc, stream),
-						live: true,
-					};
+				let before = state.picked;
+				let now = picked(&doc);
+				state.picked = now;
+				if !state.still && before != now {
+					for stream in 0..4 {
+						let (was, is) = (granted(&doc, before, stream), granted(&doc, now, stream));
+						if was != is {
+							state.flips[stream] = Flip {
+								start: None,
+								on: is,
+								live: true,
+								lead: PICKED,
+							};
+						}
+					}
 				}
 			}
 			speak(&doc);
 			kick(true);
 		});
-		let _ = switch.add_event_listener_with_callback("change", flipped.as_ref().unchecked_ref());
-		flipped.forget();
+		let _ =
+			radio.add_event_listener_with_callback("change", picked_now.as_ref().unchecked_ref());
+		picked_now.forget();
 	}
 }
 
@@ -692,6 +744,58 @@ fn share_id(stream: usize, part: &str) -> String {
 	id
 }
 
+/// `name-K-N`, or `name-K` without a stream: the ids of the agents' parts.
+fn agent_part(name: &str, agent: usize, stream: Option<usize>) -> String {
+	let digit = |n: usize| char::from(b'0' + u8::try_from(n % 10).unwrap_or(0));
+	let mut id = String::from(name);
+	id.push('-');
+	id.push(digit(agent));
+	if let Some(stream) = stream {
+		id.push('-');
+		id.push(digit(stream));
+	}
+	id
+}
+
+/// The id of an agent's switch for a stream, `grant-K-N`.
+fn grant_id(agent: usize, stream: usize) -> String {
+	agent_part("grant", agent, Some(stream))
+}
+
+/// The id of an agent's radio button, `pick-K`.
+fn pick_id(agent: usize) -> String {
+	agent_part("pick", agent, None)
+}
+
+/// The id of the wire that brings a stream to an agent, `wire-K-N`.
+fn wire_id(agent: usize, stream: usize) -> String {
+	agent_part("wire", agent, Some(stream))
+}
+
+/// The id of an agent's drawing, `agent-K`.
+fn agent_id(agent: usize) -> String {
+	agent_part("agent", agent, None)
+}
+
+/// Whether the input with `id` is checked.
+fn checked(doc: &Document, id: &str) -> bool {
+	doc.get_element_by_id(id)
+		.and_then(|input| input.dyn_into::<HtmlInputElement>().ok())
+		.is_some_and(|input| input.checked())
+}
+
+/// The agent picked to speak.
+fn picked(doc: &Document) -> usize {
+	(0..AGENTS)
+		.find(|&agent| checked(doc, &pick_id(agent)))
+		.unwrap_or(0)
+}
+
+/// Whether the agent may read the stream.
+fn granted(doc: &Document, agent: usize, stream: usize) -> bool {
+	checked(doc, &grant_id(agent, stream))
+}
+
 /// Reads out the suggestion the switches now give, in the live region.
 fn speak(doc: &Document) {
 	let Some(live) = doc.get_element_by_id("say-live") else {
@@ -712,11 +816,9 @@ fn speak(doc: &Document) {
 	}
 }
 
-/// Whether the stream's switch is on.
+/// Whether the agent speaking may read the stream.
 fn shared(doc: &Document, stream: usize) -> bool {
-	doc.get_element_by_id(SWITCHES[stream])
-		.and_then(|input| input.dyn_into::<HtmlInputElement>().ok())
-		.is_some_and(|input| input.checked())
+	granted(doc, picked(doc), stream)
 }
 
 /// Sets or clears a valueless attribute.
@@ -837,7 +939,11 @@ impl Journey {
 					});
 				}
 			}
-			if let Some(text) = element.get_attribute("data-tail") {
+			let tail = narrow
+				.then(|| element.get_attribute("data-tail-narrow"))
+				.flatten()
+				.or_else(|| element.get_attribute("data-tail"));
+			if let Some(text) = tail {
 				for (stream, list) in spine::read_tails(&text) {
 					let Some(tail) = tails.get_mut(usize::from(stream)) else {
 						continue;
@@ -944,7 +1050,6 @@ impl Journey {
 				to: line.along[to],
 				clock: Vec::new(),
 				along: Vec::new(),
-				through: None,
 				fix: stretches
 					.iter()
 					.position(|span| span.as_ref().is_some_and(within)),
@@ -1012,7 +1117,6 @@ impl Journey {
 						to: clock[to],
 						clock: clock[from..=to].to_vec(),
 						along: shape.along[from..=to].iter().map(|a| a - base).collect(),
-						through: (part == "b").then_some(stream),
 						fix: None,
 					});
 					from = to;
@@ -1050,14 +1154,89 @@ impl Journey {
 			})
 		});
 
-		let eyes = self
-			.doc
-			.get_element_by_id("agent-pupils")
+		// The agent speaking: it watches, pulls faces and sends the sparks;
+		// the others sit still, as they were.
+		let speaking = picked(&self.doc);
+		if speaking != self.picked || self.drawing.agent.is_none() {
+			self.mood = "";
+			self.pupils = Pt::new(f64::MAX, f64::MAX);
+		}
+		self.picked = speaking;
+		for other in (0..AGENTS).filter(|&other| other != speaking) {
+			if let Some(agent) = self.doc.get_element_by_id(&agent_id(other)) {
+				let _ = agent.remove_attribute("data-mood");
+				let _ = agent.remove_attribute("data-gulp");
+			}
+		}
+		let agent = self.doc.get_element_by_id(&agent_id(speaking));
+		let part = |name: &str| {
+			let mut query = String::from("[data-part=");
+			query.push_str(name);
+			query.push(']');
+			agent
+				.as_ref()
+				.and_then(|agent| agent.query_selector(&query).ok().flatten())
+		};
+		let eyes = part("pupils")
 			.and_then(|element| element.dyn_into::<HtmlElement>().ok())
 			.map(|pupils| {
-				let centre = self.centre("agent-eyes").unwrap_or_default();
+				let centre = part("eyes")
+					.map(|eyes| {
+						let (origin, size) = self.frame_of(&eyes);
+						origin.plus(size.times(0.5))
+					})
+					.unwrap_or_default();
 				(pupils, centre)
 			});
+		let speaker = agent
+			.as_ref()
+			.map(|agent| {
+				let (origin, size) = self.frame_of(agent);
+				origin.plus(size.times(0.5))
+			})
+			.unwrap_or_default();
+		// Each stream's drawing goes on from the fan along the speaking
+		// agent's wire, round its two bends.
+		for (stream, way) in through.iter_mut().enumerate() {
+			let Some(wire) = self.doc.get_element_by_id(&wire_id(speaking, stream)) else {
+				continue;
+			};
+			let (origin, size) = self.frame_of(&wire);
+			let far = origin.plus(size);
+			// Where the stylesheet bends it: each stream at its own place.
+			#[allow(clippy::cast_precision_loss)]
+			let bend = 0.2 + 0.2 * stream as f64;
+			let bends = if self.narrow() {
+				let (from, to) = if wire.has_attribute("data-left") {
+					(far.x, origin.x)
+				} else {
+					(origin.x, far.x)
+				};
+				let middle = origin.y + size.y * bend;
+				[
+					Pt::new(from, origin.y),
+					Pt::new(from, middle),
+					Pt::new(to, middle),
+					Pt::new(to, far.y),
+				]
+			} else {
+				let (from, to) = if wire.has_attribute("data-up") {
+					(far.y, origin.y)
+				} else {
+					(origin.y, far.y)
+				};
+				let middle = origin.x + size.x * (bend - 0.04);
+				[
+					Pt::new(origin.x, from),
+					Pt::new(middle, from),
+					Pt::new(middle, to),
+					Pt::new(far.x, to),
+				]
+			};
+			let mut points = way.take().map(|line| line.points).unwrap_or_default();
+			points.extend(bends);
+			*way = Some(Line::from_points(points));
+		}
 		let mut switches = [Pt::default(); 4];
 		let mut tokens: [Option<HtmlElement>; 4] = Default::default();
 		let mut sparks: [Option<HtmlElement>; 4] = Default::default();
@@ -1073,7 +1252,6 @@ impl Journey {
 		}
 		self.tokens_shown = [true; 4];
 		self.sparks_shown = [true; 4];
-		self.going = [false; 4];
 		let board = self
 			.doc
 			.get_element_by_id("agents-board")
@@ -1119,15 +1297,15 @@ impl Journey {
 			pieces,
 			pops,
 			book,
-			agent: self.doc.get_element_by_id("agent"),
+			agent,
 			eyes,
+			speaker,
 			switches,
 			through,
 			tokens,
 			board,
 			fixes,
 			sparks,
-			sent: arrive.unwrap_or(0.0),
 			night,
 			sun,
 			dot,
@@ -1226,7 +1404,6 @@ impl Journey {
 				clock: item.clock,
 				along: item.along,
 				shown: -1.0,
-				through: item.through,
 				fix: item.fix,
 			};
 			dash(&piece.path, piece.length());
@@ -1420,7 +1597,11 @@ impl Journey {
 			if flip.live && flip.start.is_none() {
 				flip.start = Some(now);
 			}
-			if flip.live && flip.start.is_some_and(|start| now - start > TRAVEL + MOOD) {
+			if flip.live
+				&& flip
+					.start
+					.is_some_and(|start| now - start > flip.lead + MOOD.max(HAND + REDRAW))
+			{
 				flip.live = false;
 			}
 			busy |= flip.live;
@@ -1478,8 +1659,8 @@ impl Journey {
 	fn travel(&self, stream: usize) -> Option<(f64, bool)> {
 		let flip = self.flips[stream];
 		let start = flip.start?;
-		(flip.live && self.now - start < TRAVEL)
-			.then(|| (ease((self.now - start) / TRAVEL), flip.on))
+		(flip.live && flip.lead > PICKED && self.now - start < flip.lead)
+			.then(|| (ease((self.now - start) / flip.lead), flip.on))
 	}
 
 	/// How long ago the stream's switch flipped, and which way, while its
@@ -1494,7 +1675,8 @@ impl Journey {
 	/// ms, while it flies or bursts.
 	fn hand(&self, stream: usize) -> Option<f64> {
 		let (since, on) = self.since(stream)?;
-		(on && (TRAVEL..TRAVEL + HAND + BURST).contains(&since)).then_some(since - TRAVEL)
+		let lead = self.flips[stream].lead;
+		(on && (lead..lead + HAND + BURST).contains(&since)).then_some(since - lead)
 	}
 
 	/// How much of the stream's stretch of tomorrow is drawn again after a
@@ -1502,7 +1684,11 @@ impl Journey {
 	/// when the stream is taken back.
 	fn redraw(&self, stream: usize) -> Option<f64> {
 		let (since, on) = self.since(stream)?;
-		let begin = if on { TRAVEL + HAND } else { 0.0 };
+		let begin = if on {
+			self.flips[stream].lead + HAND
+		} else {
+			0.0
+		};
 		(since < begin + REDRAW).then(|| ease((since - begin) / REDRAW))
 	}
 
@@ -1521,10 +1707,6 @@ impl Journey {
 			} else {
 				at
 			});
-			if let Some((progress, on)) = piece.through.and_then(|stream| travels[stream]) {
-				let length = piece.length();
-				drawn = drawn.min(length * if on { progress } else { 1.0 - progress });
-			}
 			// A changed stretch of tomorrow draws itself again from its start.
 			if let Some(stream) = piece.fix
 				&& let (Some(progress), Some((from, to))) = (redraws[stream], drawing.fixes[stream])
@@ -1532,18 +1714,6 @@ impl Journey {
 				drawn = drawn.min((from + (to - from) * progress - piece.from).max(0.0));
 			}
 			piece.set(drawn);
-		}
-		for (stream, travel) in travels.iter().enumerate() {
-			// A strand switched off stays in sight while it pulls back.
-			let going = travel.is_some_and(|(_, on)| !on);
-			if going != self.going[stream] {
-				self.going[stream] = going;
-				for part in ["b", "c"] {
-					if let Some(path) = self.doc.get_element_by_id(&strand_id(stream, part)) {
-						flag(&path, "data-going", going);
-					}
-				}
-			}
 		}
 
 		let mut place = drawing.line.at(at);
@@ -1668,9 +1838,9 @@ impl Journey {
 			}
 		}
 
-		// The agent's sparks, on their way into tomorrow: from where the
-		// suggestion meets the line, along the line through tomorrow to the
-		// middle of the stretch that changes, where each bursts as it lands.
+		// The agent's sparks, on their way into tomorrow: from the agent
+		// speaking down to the start of the stretch that changes, then along
+		// the line to its middle, where each bursts as it lands.
 		for stream in 0..4 {
 			let (Some(spark), Some((from, to))) = (&drawing.sparks[stream], drawing.fixes[stream])
 			else {
@@ -1680,11 +1850,16 @@ impl Journey {
 				Some(since) => {
 					let progress = within(since / HAND, 0.0, 1.0);
 					let burst = within((since - HAND) / BURST, 0.0, 1.0);
-					let sent = drawing.sent;
-					let spot = drawing
-						.line
-						.at(sent + (f64::midpoint(from, to) - sent) * ease(progress))
-						.minus(board);
+					let flown = ease(progress);
+					let spot = if flown < FLY {
+						drawing.speaker.lerp(drawing.line.at(from), flown / FLY)
+					} else {
+						let along = (flown - FLY) / (1.0 - FLY);
+						drawing
+							.line
+							.at(from + (f64::midpoint(from, to) - from) * along)
+					}
+					.minus(board);
 					let mut motion = translate(spot.x - 32.0, spot.y - 32.0);
 					motion.push_str(" rotate(");
 					number(&mut motion, progress * 240.0);
@@ -1712,7 +1887,7 @@ impl Journey {
 		let latest = (0..4)
 			.filter_map(|stream| {
 				let flip = self.flips[stream];
-				Some((stream, flip.start?, flip.on)).filter(|_| flip.live)
+				Some((stream, flip.start?, flip.on)).filter(|_| flip.live && flip.lead > PICKED)
 			})
 			.max_by(|a, b| a.1.total_cmp(&b.1));
 		let (mut mood, mut look) = ("", place);
@@ -1878,10 +2053,11 @@ fn strand(
 		clock.push(line.along[index].min(begin));
 	}
 
-	// Its own way: to the switch, through to the agent, then braided.
+	// Its own way: to the switch, through it to where it fans out, then,
+	// if it has one, braided.
 	let gate = tail.iter().position(|way| way.mark == Mark::Gate);
 	let braid = tail.iter().position(|way| way.mark == Mark::Braid);
-	let (Some(gate), Some(braid)) = (gate, braid) else {
+	let Some(gate) = gate else {
 		return [
 			(beside_line, clock),
 			(Vec::new(), Vec::new()),
@@ -1907,8 +2083,15 @@ fn strand(
 	}
 	bend.extend(places(&tail[..=gate]));
 	let to_switch = smooth(bend);
-	let through = smooth(places(&tail[gate..braid]));
-	let mut braided = smooth(places(&tail[braid..]));
+	let (through, mut braided) = match braid {
+		Some(braid) => {
+			(
+				smooth(places(&tail[gate..braid])),
+				smooth(places(&tail[braid..])),
+			)
+		}
+		None => (smooth(places(&tail[gate..])), Vec::new()),
+	};
 
 	// the braid: each strand swings across the others, a quarter turn apart
 	let braid_line = Line::from_points(braided.clone());

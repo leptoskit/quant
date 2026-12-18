@@ -2,11 +2,12 @@
 //! tomorrow, drawn by the same line in the same hand as the day before it
 //! and changed by what the visitor shares.
 //!
-//! The suggestion follows the switches. There is one piece of advice for
-//! each choice of streams, so every flip changes it: the stylesheet picks
-//! the one whose streams are exactly those shared, so it works before
-//! hydration, and the hydrator reads it out in a polite live region. With
-//! nothing shared, the agent has nothing to go on and says so.
+//! The suggestion follows the picked agent's switches. There is one piece
+//! of advice for each choice of streams, so every flip changes it, and so
+//! does picking an agent with other grants: the stylesheet picks the one
+//! whose streams are exactly those the picked agent may read, so it works
+//! before hydration, and the hydrator reads it out in a polite live region.
+//! With nothing shared, the agent has nothing to go on and says so.
 //!
 //! Tomorrow is a strip of one day: morning at home, the office, a call, the
 //! laptop, and a torn-out piece of night sky. It is finished from the
@@ -75,9 +76,10 @@ pub const ADVICE: [(&[usize], &str); 16] = [
 	(&[], "Nothing shared. Nothing seen."),
 ];
 
-/// What the agent says: one piece of advice, in a speech bubble under it.
-/// The strands it was given braid into the bubble from above, and the line
-/// leaves from its side for tomorrow.
+/// What the picked agent says: one piece of advice, in a speech bubble
+/// beside it on wide screens and under the agents on phones, its tail
+/// pointing at the agent speaking. On phones the line touches its side on
+/// the way down to tomorrow; the agent's sparks leave from the agent.
 #[component]
 pub fn Suggestion() -> Element {
 	let advice = ADVICE
@@ -88,23 +90,7 @@ pub fn Suggestion() -> Element {
 
 	View()
 		.id("say-bubble")
-		.data(
-			"tail",
-			spine::write_tails(
-				&(0..4u8)
-					.map(|stream| (stream, vec![Way::at(760, 0).by(0, -2)]))
-					.collect::<Vec<_>>(),
-			),
-		)
-		// The line comes down from the notebook and touches the bubble's
-		// side, where the strands meet it, and leaves from there.
-		.data(
-			"spine",
-			spine::write(&[
-				Way::at(0, 150).by(-34, 0),
-				Way::at(0, 600).by(-14, 0).mark(Mark::Arrive),
-			]),
-		)
+		.data("spine", "")
 		.data(
 			"spine-narrow",
 			spine::write(&[Way::at(0, 500).by(-26, 0).mark(Mark::Arrive)]),
