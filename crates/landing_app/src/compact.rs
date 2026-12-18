@@ -8,10 +8,12 @@
 //!
 //! - Every path is written with relative commands, no spaces a reader does not
 //!   need, and a repeated command left implicit, as SVG allows.
-//! - Every point keeps the hundredth of a unit skribble writes (see
-//!   [`steps_per_unit`]). Points are rounded where they are, and the relative
-//!   steps are taken between rounded points, so errors never add up along a
-//!   line.
+//! - Every point is rounded to a fraction of a unit chosen from the drawing's
+//!   canvas (see [`steps_per_unit`]), so no point moves by more than about a
+//!   third of a pixel at any width: the wobble is kept, and only anti-aliasing
+//!   can tell the difference. Points are rounded where they are, and the
+//!   relative steps are taken between rounded points, so errors never add up
+//!   along a line.
 //!
 //! The other pages are left exactly as the renderer writes them: the
 //! questions' markers on `/support` are opened by editing their absolute path
@@ -43,10 +45,28 @@ pub fn home(element: leptoskit::prelude::Element) -> Compact {
 }
 
 /// How finely points are kept on a canvas `width` by `height` units, as steps
-/// per unit: a hundredth, the precision skribble writes its points in.
+/// per unit.
+///
+/// The bound is about a third of a CSS pixel of movement for any point at any
+/// width, from the largest scale each kind of canvas is drawn at (measured
+/// from 320 to 2560px wide):
+///
+/// - Canvases 1000 units wide and more are the desktop landscapes, shown only
+///   from 900px and never wider than 1280px, so at most 1.07px per unit: half a
+///   unit.
+/// - A canvas with a side of 40 units or less is an icon or a mark that may be
+///   drawn three or four times its size: a tenth of a unit.
+/// - Everything else is drawn at most about twice its size (the phone drawings,
+///   390 units wide, on a screen up to 900px wide): a quarter.
 #[must_use]
-pub fn steps_per_unit(_width: f64, _height: f64) -> i64 {
-	100
+pub fn steps_per_unit(width: f64, height: f64) -> i64 {
+	if width >= 1000.0 {
+		2
+	} else if width.min(height) <= 40.0 {
+		10
+	} else {
+		4
+	}
 }
 
 fn rewrite(node: &mut VNode, steps: Option<i64>) {
@@ -304,5 +324,13 @@ mod tests {
 				assert_eq!(path_data(data, 4), data);
 			}
 		}
+	}
+
+	#[test]
+	fn canvases_keep_points_finer_where_they_are_drawn_larger() {
+		assert_eq!(steps_per_unit(1200.0, 300.0), 2);
+		assert_eq!(steps_per_unit(390.0, 600.0), 4);
+		assert_eq!(steps_per_unit(24.0, 24.0), 10);
+		assert_eq!(steps_per_unit(100.0, 40.0), 10);
 	}
 }
