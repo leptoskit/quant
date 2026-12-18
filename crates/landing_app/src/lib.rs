@@ -3,6 +3,8 @@
 //! Routes live in `routes/` (the file router writes `routes.rs`), the drawn
 //! interface in `components/`, and the page's state in one Leptoskit store.
 
+#[cfg(all(not(target_arch = "wasm32"), feature = "ssr"))]
+pub mod compact;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod components;
 // The file router emits compatibility conversions redundant with this SDK.
@@ -59,10 +61,32 @@ fn app_element() -> Element {
 }
 
 /// The server adapter for the application tree.
+///
+/// The home page is compiled here and written small (see [`compact`]), with
+/// its scoped stylesheet added to the head where the renderer would put it;
+/// every other page is left to the renderer.
 #[cfg(all(not(target_arch = "wasm32"), feature = "ssr"))]
 #[allow(non_snake_case)]
 pub fn App() -> leptoskit::web::HtmlNode {
-	leptoskit::web::screen(app_element)
+	use leptoskit::web::RawHtml;
+	use leptoskit::web::html;
+
+	let home = matches!(boot_navigation().current(), routes::Route::Home);
+	let meta = leptoskit::web::MetaContext::current();
+	match meta {
+		Some(meta) if home => {
+			let page = compact::home(app_element());
+			if !page.stylesheet.is_empty() {
+				meta.add_head_node(
+					html::style()
+						.bool_attr("data-lk-styles", true)
+						.raw_html(RawHtml::trusted(page.stylesheet)),
+				);
+			}
+			leptoskit::web::HtmlNode::raw(RawHtml::trusted(page.body))
+		}
+		_ => leptoskit::web::screen(app_element),
+	}
 }
 
 /// The complete HTML document sent by the SSR server.
