@@ -658,6 +658,61 @@ fn park() -> Prop {
 	)
 }
 
+/// A bus, in plain ink: the usual way.
+fn bus() -> Prop {
+	art(
+		160.0,
+		80.0,
+		734,
+		vec![
+			(
+				paper(),
+				true,
+				vec![Shape::rounded_rectangle(6.0, 8.0, 148.0, 56.0, 10.0)],
+			),
+			(
+				plain(),
+				false,
+				vec![
+					Shape::rounded_rectangle(6.0, 8.0, 148.0, 56.0, 10.0),
+					Shape::rectangle(18.0, 18.0, 26.0, 20.0),
+					Shape::rectangle(52.0, 18.0, 26.0, 20.0),
+					Shape::rectangle(86.0, 18.0, 26.0, 20.0),
+					Shape::rectangle(124.0, 18.0, 20.0, 36.0),
+					Shape::line((6.0, 46.0), (120.0, 46.0)),
+				],
+			),
+			(
+				plain(),
+				true,
+				vec![
+					Shape::circle(40.0, 66.0, 20.0),
+					Shape::circle(118.0, 66.0, 20.0),
+				],
+			),
+		],
+	)
+}
+
+/// A bus stop's sign on its pole, in plain ink.
+fn bus_stop() -> Prop {
+	art(
+		40.0,
+		120.0,
+		736,
+		vec![(
+			plain(),
+			false,
+			vec![
+				Shape::line((20.0, 30.0), (20.0, 118.0)),
+				Shape::circle(20.0, 18.0, 30.0),
+				Shape::line((12.0, 18.0), (28.0, 18.0)),
+				Shape::line((12.0, 118.0), (28.0, 118.0)),
+			],
+		)],
+	)
+}
+
 /// Footsteps, walking right.
 fn footsteps() -> Prop {
 	let ink = theme::ink();
@@ -1149,7 +1204,20 @@ fn changed(index: usize) -> (Vec<Element>, Vec<Element>) {
 	match index {
 		0 => {
 			(
-				Vec::new(),
+				// Without places, the way goes as it went: the bus, in plain
+				// ink, past the stop.
+				vec![
+					PANEL.prop(
+						bus_stop(),
+						Some(at(352.0, 175.0, 0.6)),
+						Some(at(206.0, 135.0, 0.4)),
+					),
+					PANEL.prop(
+						bus(),
+						Some(at(384.0, 193.0, 0.7)),
+						Some(at(232.0, 144.0, 0.5)),
+					),
+				],
 				vec![
 					PANEL.prop(
 						park(),

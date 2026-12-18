@@ -49,12 +49,13 @@ pub(crate) const GRANTS: [[bool; 4]; 3] = [
 	[false, false, false, false],
 ];
 
-/// The notebook's width and height on wide screens, in pixels.
-const BOOK: (f64, f64) = (240.0, 240.0 * 280.0 / 220.0);
+/// The notebook's width and height on wide screens, in pixels: smaller
+/// than the agents' column is tall, so the agents lead the scene.
+const BOOK: (f64, f64) = (200.0, 200.0 * 280.0 / 220.0);
 
 /// On wide screens the board is 24 even tracks tall: each stream's row
 /// takes five, the first twenty, and each agent eight.
-const TRACK: f64 = 18.5;
+const TRACK: f64 = 20.5;
 
 /// Where a stream's strand runs on wide screens, in pixels from the top of
 /// the board: three fifths of the way down its row.
@@ -131,17 +132,21 @@ fn Book() -> Element {
 		last = at;
 	}
 	desk.push(Way::at(500, last.max(1000)).by(0, 30));
+	// On phones the line leaves the notebook low on its left, in an easy S
+	// to the rail, with the strands in order on its inner side (places
+	// nearest the rail). Each strand runs on down the rail to its own bus
+	// along the top of the switches, places' lowest and sleep's highest, so
+	// they step off one inside another and none crosses another.
 	let mut narrow = vec![
 		Way::at(0, 0).by(-26, -40),
 		Way::at(500, 0).by(0, -10).mark(Mark::Ready),
 		Way::at(500, 400).mark(Mark::Emerge),
-		Way::at(500, 1000).by(0, 10),
-		Way::at(0, 1000).by(-26, 40),
+		Way::at(220, 820),
+		Way::at(220, 1000).by(0, 8),
+		Way::at(0, 1000).by(-26, 50),
 	];
-	// On phones each strand leaves the rail a little below the notebook and
-	// runs down beside it to the top of its switch.
 	for stream in 0..4u8 {
-		let below = 46 + 6 * i32::from(stream);
+		let below = 56 + 6 * i32::from(stream);
 		narrow.push(Way::at(0, 1000).by(-26, below).mark(Mark::Peel(stream)));
 	}
 	View()

@@ -13,6 +13,7 @@ use leptoskit::native::Role;
 use leptoskit::prelude::*;
 use leptoskit_skribble::Shape;
 use leptoskit_skribble::Tone;
+use leptoskit_skribble::colorway::Rgba;
 
 use crate::components::cast;
 use crate::components::drawing::Canvas;
@@ -545,6 +546,62 @@ fn sky() -> Prop {
 	)
 }
 
+/// A violet arrow from the long call's bubble down to the big one: what
+/// was said, taken down for a closer look. The stylesheet dashes it.
+fn replay() -> Prop {
+	let ink = theme::ink();
+	let way = (0..=6).map(|step| {
+		let t = f64::from(step) / 6.0;
+		(
+			174.0 - 164.0 * (1.0 - (1.0 - t) * (1.0 - t)),
+			6.0 + 310.0 * t * t.sqrt(),
+		)
+	});
+	drawn(
+		200.0,
+		330.0,
+		404,
+		vec![(ink.violet, false, vec![Shape::curve(way).with_arrowhead()])],
+	)
+}
+
+/// The laptop's screen gone dark: the night, a moon and stars on it.
+fn dark_screen() -> Prop {
+	drawn(
+		480.0,
+		280.0,
+		566,
+		vec![
+			(
+				NIGHT_SCREEN,
+				true,
+				vec![Shape::rounded_rectangle(46.0, 12.0, 388.0, 224.0, 8.0)],
+			),
+			(
+				theme::ink().skribble.marker(),
+				true,
+				vec![crescent(366.0, 70.0, 30.0)],
+			),
+			(
+				cast::white(),
+				false,
+				[(110.0, 64.0), (184.0, 150.0), (270.0, 88.0), (330.0, 186.0)]
+					.iter()
+					.flat_map(|&(x, y)| {
+						[
+							Shape::line((x - 6.0, y), (x + 6.0, y)),
+							Shape::line((x, y - 6.0), (x, y + 6.0)),
+						]
+					})
+					.collect(),
+			),
+		],
+	)
+}
+
+/// The night's blue, for the screen that goes dark before it.
+const NIGHT_SCREEN: Tone = Tone::fixed(Rgba::new(0x15, 0x14, 0x3a, 0xff));
+
 /// The street's road, across the whole panel on wide screens.
 fn road(w: f64, h: f64, rows: &[(f64, f64)], seed: i64) -> Prop {
 	let ink = theme::ink();
@@ -562,152 +619,156 @@ fn road(w: f64, h: f64, rows: &[(f64, f64)], seed: i64) -> Prop {
 /// dot reached each.
 fn street() -> Element {
 	let panel = Panel {
-		desk: (1200.0, 620.0),
-		phone: (390.0, 780.0),
+		desk: (1200.0, 500.0),
+		phone: (390.0, 710.0),
 	};
+	// At the end of the street the phone rings, threaded on the line: the
+	// line comes out of it as the call.
 	let desk = [
 		go(40.0, 0.0),
-		go(40.0, 420.0),
-		go(96.0, 506.0),
-		go(180.0, 508.0),
-		go(330.0, 498.0),
-		go(460.0, 508.0),
-		go(600.0, 500.0),
-		go(700.0, 508.0),
-		turn(800.0, 505.0),
-		turn(816.0, 505.0),
-		turn(828.0, 456.0),
-		turn(842.0, 552.0),
-		turn(854.0, 486.0),
-		turn(864.0, 505.0),
-		go(960.0, 504.0),
-		go(1060.0, 508.0),
-		go(1150.0, 504.0),
-		strand(1176.0, 560.0, 0),
-		go(1176.0, 620.0),
+		go(40.0, 320.0),
+		go(96.0, 406.0),
+		go(180.0, 408.0),
+		go(330.0, 398.0),
+		go(460.0, 408.0),
+		go(600.0, 400.0),
+		go(700.0, 408.0),
+		turn(800.0, 405.0),
+		turn(816.0, 405.0),
+		turn(828.0, 356.0),
+		turn(842.0, 452.0),
+		turn(854.0, 386.0),
+		turn(864.0, 405.0),
+		go(960.0, 404.0),
+		go(1060.0, 408.0),
+		go(1124.0, 406.0),
+		go(1156.0, 424.0),
+		strand(1160.0, 466.0, 0),
+		go(1162.0, 500.0),
 	];
 	let phone = [
 		go(14.0, 0.0),
-		go(14.0, 290.0),
-		go(44.0, 328.0),
-		go(90.0, 330.0),
-		go(190.0, 324.0),
-		go(284.0, 330.0),
-		go(346.0, 336.0),
-		go(374.0, 420.0),
-		go(360.0, 640.0),
-		go(288.0, 690.0),
-		turn(236.0, 690.0),
-		turn(228.0, 660.0),
-		turn(218.0, 716.0),
-		turn(208.0, 678.0),
-		turn(200.0, 690.0),
-		go(118.0, 690.0),
-		go(44.0, 700.0),
-		strand(16.0, 744.0, 0),
-		go(14.0, 780.0),
+		go(14.0, 220.0),
+		go(44.0, 258.0),
+		go(90.0, 260.0),
+		go(190.0, 254.0),
+		go(284.0, 260.0),
+		go(346.0, 266.0),
+		go(374.0, 350.0),
+		go(360.0, 570.0),
+		go(288.0, 620.0),
+		turn(236.0, 620.0),
+		turn(228.0, 590.0),
+		turn(218.0, 646.0),
+		turn(208.0, 608.0),
+		turn(200.0, 620.0),
+		go(118.0, 620.0),
+		go(50.0, 624.0),
+		go(22.0, 640.0),
+		strand(16.0, 680.0, 0),
+		go(14.0, 710.0),
 	];
 	let scenery = vec![
 		panel.pencil(
-			road(1200.0, 620.0, &[(474.0, 544.0)], 410),
+			road(1200.0, 500.0, &[(374.0, 444.0)], 410),
 			Some(at(0.0, 0.0, 1.0)),
 			None,
 			(30, 760),
 		),
 		panel.pencil(
-			road(390.0, 780.0, &[(300.0, 358.0), (660.0, 718.0)], 411),
+			road(390.0, 710.0, &[(230.0, 288.0), (590.0, 648.0)], 411),
 			None,
 			Some(at(0.0, 0.0, 1.0)),
 			(100, 400),
 		),
 		panel.pencil(
 			sky(),
-			Some(at(160.0, 40.0, 1.0)),
-			Some(at(150.0, 10.0, 0.6)),
+			Some(at(170.0, 4.0, 1.0)),
+			Some(at(150.0, 4.0, 0.6)),
 			(0, 1000),
 		),
 		panel.pencil(
 			house(),
-			Some(at(80.0, 274.0, 1.0)),
-			Some(at(30.0, 180.0, 0.6)),
+			Some(at(80.0, 174.0, 1.0)),
+			Some(at(30.0, 110.0, 0.6)),
 			(500, 1000),
 		),
 		panel.pencil(
 			cafe(),
-			Some(at(340.0, 244.0, 1.0)),
-			Some(at(210.0, 157.0, 0.62)),
+			Some(at(340.0, 144.0, 1.0)),
+			Some(at(210.0, 87.0, 0.62)),
 			(500, 1000),
 		),
 		panel.pencil(
 			office(),
-			Some(at(620.0, 174.0, 1.0)),
-			Some(at(240.0, 480.0, 0.6)),
+			Some(at(620.0, 74.0, 1.0)),
+			Some(at(240.0, 410.0, 0.6)),
 			(500, 1000),
 		),
 		panel.pencil(
 			park(),
-			Some(at(930.0, 274.0, 1.0)),
-			Some(at(40.0, 540.0, 0.6)),
+			Some(at(930.0, 174.0, 1.0)),
+			Some(at(40.0, 470.0, 0.6)),
 			(500, 1000),
 		),
 		panel.pop(
 			footsteps(),
-			Some(at(250.0, 528.0, 1.0)),
-			Some(at(130.0, 342.0, 0.6)),
+			Some(at(250.0, 428.0, 1.0)),
+			Some(at(130.0, 272.0, 0.6)),
 			(0, 500),
 		),
 		panel.pop(
 			coffee(),
-			Some(at(552.0, 418.0, 1.0)),
-			Some(at(326.0, 252.0, 0.7)),
+			Some(at(552.0, 318.0, 1.0)),
+			Some(at(326.0, 182.0, 0.7)),
 			(500, 1000),
 		),
 		panel.pop(
 			heart(),
-			Some(at(812.0, 404.0, 1.0)),
-			Some(at(204.0, 624.0, 0.8)),
+			Some(at(812.0, 304.0, 1.0)),
+			Some(at(204.0, 554.0, 0.8)),
 			(500, 1000),
 		),
 		panel.pop(
 			ping(),
-			Some(at(1096.0, 414.0, 1.0)),
-			Some(at(30.0, 608.0, 0.8)),
-			(300, 1000),
+			Some(at(1128.0, 398.0, 1.0)),
+			Some(at(0.0, 626.0, 0.7)),
+			(500, 200),
 		),
 		panel.pop(
 			pin(420),
-			Some(at(160.0, 452.0, 1.0)),
-			Some(at(78.0, 300.0, 0.6)),
+			Some(at(160.0, 352.0, 1.0)),
+			Some(at(78.0, 230.0, 0.6)),
 			(500, 1000),
 		),
 		panel.pop(
 			pin(423),
-			Some(at(440.0, 452.0, 1.0)),
-			Some(at(272.0, 300.0, 0.6)),
+			Some(at(440.0, 352.0, 1.0)),
+			Some(at(272.0, 230.0, 0.6)),
 			(500, 1000),
 		),
 		panel.pop(
 			pin(426),
-			Some(at(680.0, 452.0, 1.0)),
-			Some(at(276.0, 660.0, 0.6)),
+			Some(at(680.0, 352.0, 1.0)),
+			Some(at(276.0, 590.0, 0.6)),
 			(500, 1000),
 		),
 		panel.pop(
 			pin(429),
-			Some(at(1040.0, 452.0, 1.0)),
-			Some(at(106.0, 660.0, 0.6)),
+			Some(at(1040.0, 352.0, 1.0)),
+			Some(at(106.0, 590.0, 0.6)),
 			(500, 1000),
 		),
-		panel.note("8:10", Some((180.0, 584.0)), Some((90.0, 380.0))),
-		panel.note("9:30", Some((460.0, 584.0)), Some((284.0, 380.0))),
-		panel.note("13:00", Some((700.0, 584.0)), Some((292.0, 742.0))),
-		panel.note("18:45", Some((1060.0, 584.0)), Some((118.0, 742.0))),
+		panel.note("8:10", Some((180.0, 484.0)), Some((90.0, 310.0))),
+		panel.note("9:30", Some((460.0, 484.0)), Some((284.0, 310.0))),
+		panel.note("13:00", Some((700.0, 484.0)), Some((292.0, 672.0))),
+		panel.note("18:45", Some((1060.0, 484.0)), Some((118.0, 672.0))),
 	];
 	moment(
 		"day-street",
 		Some(0),
 		panel,
-		(820.0, 40.0, 360.0),
+		(840.0, 20.0, 350.0),
 		&desk,
 		&phone,
 		450,
@@ -780,33 +841,33 @@ fn bubble(w: f64, h: f64, tail: [(f64, f64); 3], tone: Tone, seed: i64) -> Prop 
 fn calls() -> Element {
 	let ink = theme::ink();
 	let panel = Panel {
-		desk: (1200.0, 460.0),
-		phone: (390.0, 520.0),
+		desk: (1200.0, 380.0),
+		phone: (390.0, 430.0),
 	};
-	let mut desk = vec![go(1176.0, 0.0), go(1170.0, 250.0), go(1130.0, 320.0)];
+	let mut desk = vec![go(1162.0, 0.0), go(1166.0, 140.0), go(1130.0, 226.0)];
 	desk.extend(voice(
 		1110.0,
 		90.0,
-		330.0,
+		256.0,
 		[(880.0, 80.0, 50.0), (430.0, 170.0, 64.0)],
 		8.0,
 	));
-	desk.extend([go(60.0, 340.0), go(40.0, 400.0), go(40.0, 460.0)]);
-	let mut phone = vec![go(14.0, 0.0), go(14.0, 300.0), go(34.0, 332.0)];
+	desk.extend([go(60.0, 266.0), go(40.0, 320.0), go(40.0, 380.0)]);
+	let mut phone = vec![go(14.0, 0.0), go(14.0, 210.0), go(34.0, 242.0)];
 	phone.extend(voice(
 		40.0,
 		360.0,
-		336.0,
+		246.0,
 		[(110.0, 56.0, 40.0), (270.0, 80.0, 54.0)],
 		6.0,
 	));
 	phone.extend([
-		go(378.0, 380.0),
-		go(370.0, 450.0),
-		go(300.0, 474.0),
-		go(40.0, 476.0),
-		go(16.0, 500.0),
-		go(14.0, 520.0),
+		go(378.0, 290.0),
+		go(370.0, 360.0),
+		go(300.0, 384.0),
+		go(40.0, 386.0),
+		go(16.0, 410.0),
+		go(14.0, 430.0),
 	]);
 	let scenery = vec![
 		panel.pop(
@@ -817,8 +878,8 @@ fn calls() -> Element {
 				ink.skribble.ink(),
 				470,
 			),
-			Some(at(770.0, 90.0, 1.0)),
-			Some(at(14.0, 140.0, 0.66)),
+			Some(at(770.0, 16.0, 1.0)),
+			Some(at(14.0, 50.0, 0.66)),
 			(170, 940),
 		),
 		panel.pop(
@@ -829,16 +890,20 @@ fn calls() -> Element {
 				ink.violet,
 				480,
 			),
-			Some(at(390.0, 60.0, 1.0)),
-			Some(at(176.0, 112.0, 0.66)),
+			Some(at(390.0, 0.0, 1.0)),
+			Some(at(176.0, 22.0, 0.66)),
 			(780, 950),
 		),
+		// What was said on the long call, taken down for a closer look.
+		panel
+			.pop(replay(), Some(at(220.0, 96.0, 1.0)), None, (100, 480))
+			.data("replay", ""),
 	];
 	moment(
 		"day-calls",
 		Some(1),
 		panel,
-		(40.0, 40.0, 320.0),
+		(40.0, 24.0, 320.0),
 		&desk,
 		&phone,
 		490,
@@ -855,9 +920,11 @@ fn calls() -> Element {
 fn better() -> Element {
 	let ink = theme::ink();
 	let panel = Panel {
-		desk: (1200.0, 540.0),
-		phone: (390.0, 480.0),
+		desk: (1200.0, 450.0),
+		phone: (390.0, 330.0),
 	};
+	// The bubble's tail runs on down into the laptop, where what was said
+	// is written out.
 	let desk = [
 		go(40.0, 0.0),
 		go(70.0, 30.0),
@@ -866,10 +933,10 @@ fn better() -> Element {
 		go(900.0, 84.0),
 		go(900.0, 316.0),
 		go(860.0, 360.0),
-		turn(330.0, 360.0),
-		turn(214.0, 470.0),
-		strand(120.0, 520.0, 1),
-		go(110.0, 540.0),
+		turn(470.0, 360.0),
+		turn(404.0, 430.0),
+		strand(402.0, 440.0, 1),
+		go(400.0, 450.0),
 	];
 	let phone = [
 		go(14.0, 0.0),
@@ -877,12 +944,12 @@ fn better() -> Element {
 		go(70.0, 30.0),
 		go(340.0, 30.0),
 		go(370.0, 62.0),
-		go(370.0, 300.0),
-		go(340.0, 330.0),
-		turn(140.0, 330.0),
-		turn(62.0, 410.0),
-		strand(18.0, 450.0, 1),
-		go(14.0, 480.0),
+		go(370.0, 170.0),
+		go(340.0, 200.0),
+		turn(150.0, 200.0),
+		turn(70.0, 270.0),
+		strand(30.0, 300.0, 1),
+		go(14.0, 330.0),
 	];
 	// The rest of the bubble the line does not draw: the tail's far side and
 	// the left edge.
@@ -944,10 +1011,10 @@ fn better() -> Element {
 		panel.pencil(
 			rest(
 				1200.0,
-				540.0,
+				450.0,
 				vec![
-					(214.0, 470.0),
-					(262.0, 360.0),
+					(404.0, 430.0),
+					(424.0, 360.0),
 					(200.0, 360.0),
 					(160.0, 318.0),
 					(160.0, 82.0),
@@ -962,12 +1029,12 @@ fn better() -> Element {
 		panel.pencil(
 			rest(
 				390.0,
-				480.0,
+				330.0,
 				vec![
-					(62.0, 410.0),
-					(96.0, 330.0),
-					(70.0, 330.0),
-					(40.0, 300.0),
+					(70.0, 270.0),
+					(110.0, 200.0),
+					(70.0, 200.0),
+					(40.0, 170.0),
 					(40.0, 62.0),
 					(70.0, 30.0),
 				],
@@ -983,10 +1050,15 @@ fn better() -> Element {
 		panel
 			.pop(said(760.0, &tight, 524), card_desk, card_phone, (0, 1000))
 			.data("said", "tight"),
+		// What was said is there as soon as the bubble is in view, waiting
+		// for the line to catch its fillers.
 		panel
-			.pop(said(760.0, &long, 522), card_desk, card_phone, (60, 0))
+			.pencil(said(760.0, &long, 522), card_desk, card_phone, (60, 0))
 			.data("said", "long"),
-		fillers.data("pop", "100,0").data("said", "long"),
+		fillers
+			.data("pop", "100,0")
+			.data("pencil", "")
+			.data("said", "long"),
 		panel
 			.pop(caught, card_desk, card_phone, (900, 1000))
 			.data("said", "caught"),
@@ -995,7 +1067,7 @@ fn better() -> Element {
 		"day-say",
 		Some(2),
 		panel,
-		(950.0, 110.0, 230.0),
+		(950.0, 96.0, 230.0),
 		&desk,
 		&phone,
 		540,
@@ -1009,8 +1081,8 @@ fn better() -> Element {
 fn screen() -> Element {
 	let ink = theme::ink();
 	let panel = Panel {
-		desk: (1200.0, 400.0),
-		phone: (390.0, 380.0),
+		desk: (1200.0, 350.0),
+		phone: (390.0, 290.0),
 	};
 	let writing = |from: f64, to: f64, y: f64, back: bool| -> Vec<Step> {
 		let mut steps = Vec::new();
@@ -1028,25 +1100,25 @@ fn screen() -> Element {
 		}
 		steps
 	};
-	let mut desk = vec![go(110.0, 0.0), go(180.0, 60.0), go(440.0, 96.0)];
-	desk.extend(writing(460.0, 740.0, 110.0, false));
-	desk.push(go(760.0, 140.0));
-	desk.extend(writing(460.0, 740.0, 176.0, true));
+	let mut desk = vec![go(400.0, 0.0), go(418.0, 44.0), go(444.0, 84.0)];
+	desk.extend(writing(460.0, 740.0, 100.0, false));
+	desk.push(go(760.0, 128.0));
+	desk.extend(writing(460.0, 740.0, 164.0, true));
 	desk.extend([
-		go(400.0, 210.0),
-		go(300.0, 300.0),
-		strand(150.0, 360.0, 2),
-		go(120.0, 400.0),
+		go(420.0, 196.0),
+		go(300.0, 270.0),
+		strand(150.0, 322.0, 2),
+		go(120.0, 350.0),
 	]);
-	let mut phone = vec![go(14.0, 0.0), go(36.0, 50.0), go(92.0, 72.0)];
-	phone.extend(writing(100.0, 290.0, 82.0, false));
-	phone.push(go(300.0, 106.0));
-	phone.extend(writing(100.0, 290.0, 132.0, true));
+	let mut phone = vec![go(14.0, 0.0), go(36.0, 40.0), go(92.0, 62.0)];
+	phone.extend(writing(100.0, 290.0, 72.0, false));
+	phone.push(go(300.0, 96.0));
+	phone.extend(writing(100.0, 290.0, 122.0, true));
 	phone.extend([
-		go(72.0, 170.0),
-		go(30.0, 260.0),
-		strand(16.0, 330.0, 2),
-		go(14.0, 380.0),
+		go(72.0, 160.0),
+		go(30.0, 220.0),
+		strand(16.0, 260.0, 2),
+		go(14.0, 290.0),
 	]);
 	let laptop = |seed: i64| {
 		drawn(
@@ -1087,14 +1159,21 @@ fn screen() -> Element {
 	let scenery = vec![
 		panel.pencil(
 			laptop(560),
-			Some(at(360.0, 50.0, 1.0)),
-			Some(at(40.0, 40.0, 0.66)),
+			Some(at(360.0, 30.0, 1.0)),
+			Some(at(40.0, 30.0, 0.66)),
 			(500, 450),
+		),
+		// Done writing, the screen goes dark with the night that follows.
+		panel.pop(
+			dark_screen(),
+			Some(at(360.0, 30.0, 1.0)),
+			Some(at(40.0, 30.0, 0.66)),
+			(120, 590),
 		),
 		panel.pop(
 			ping(),
-			Some(at(200.0, 200.0, 1.0)),
-			Some(at(90.0, 220.0, 0.8)),
+			Some(at(196.0, 190.0, 1.0)),
+			Some(at(300.0, 200.0, 0.7)),
 			(300, 1000),
 		),
 	];
@@ -1152,87 +1231,88 @@ fn stars(w: f64, h: f64, points: &[(f64, f64)], size: f64, seed: i64) -> Prop {
 fn night() -> Element {
 	let ink = theme::ink();
 	let panel = Panel {
-		desk: (1200.0, 700.0),
-		phone: (390.0, 640.0),
+		desk: (1200.0, 510.0),
+		phone: (390.0, 500.0),
 	};
 	let sleep = |points: &[(f64, f64)]| points.iter().map(|&(x, y)| go(x, y)).collect::<Vec<_>>();
+	// Night falls as soon as the line leaves the darkened screen.
 	let mut desk = vec![
 		go(120.0, 0.0),
-		marked(110.0, 130.0, Mark::Night),
-		go(96.0, 300.0),
+		marked(114.0, 40.0, Mark::Night),
+		go(100.0, 170.0),
 	];
 	desk.extend(sleep(&[
-		(140.0, 380.0),
-		(200.0, 450.0),
-		(250.0, 520.0),
-		(300.0, 534.0),
-		(350.0, 484.0),
-		(400.0, 466.0),
-		(450.0, 510.0),
-		(500.0, 528.0),
-		(540.0, 424.0),
-		(580.0, 520.0),
-		(660.0, 530.0),
-		(720.0, 534.0),
-		(780.0, 486.0),
-		(840.0, 466.0),
-		(900.0, 494.0),
-		(960.0, 456.0),
-		(1020.0, 436.0),
+		(140.0, 220.0),
+		(200.0, 290.0),
+		(250.0, 360.0),
+		(300.0, 374.0),
+		(350.0, 324.0),
+		(400.0, 306.0),
+		(450.0, 350.0),
+		(500.0, 368.0),
+		(540.0, 264.0),
+		(580.0, 360.0),
+		(660.0, 370.0),
+		(720.0, 374.0),
+		(780.0, 326.0),
+		(840.0, 306.0),
+		(900.0, 334.0),
+		(960.0, 296.0),
+		(1020.0, 276.0),
 	]));
 	desk.extend([
-		marked(1080.0, 420.0, Mark::Wake),
-		go(1150.0, 380.0),
-		strand(1176.0, 560.0, 3),
-		go(1176.0, 700.0),
+		marked(1080.0, 260.0, Mark::Wake),
+		go(1150.0, 220.0),
+		strand(1176.0, 400.0, 3),
+		go(1176.0, 510.0),
 	]);
 	let mut phone = vec![
 		go(14.0, 0.0),
-		marked(14.0, 120.0, Mark::Night),
-		go(24.0, 260.0),
+		marked(14.0, 30.0, Mark::Night),
+		go(24.0, 160.0),
 	];
 	phone.extend(sleep(&[
-		(48.0, 320.0),
-		(80.0, 390.0),
-		(112.0, 420.0),
-		(146.0, 392.0),
-		(176.0, 410.0),
-		(206.0, 336.0),
-		(232.0, 410.0),
-		(262.0, 424.0),
-		(296.0, 400.0),
-		(330.0, 384.0),
+		(48.0, 220.0),
+		(80.0, 290.0),
+		(112.0, 320.0),
+		(146.0, 292.0),
+		(176.0, 310.0),
+		(206.0, 236.0),
+		(232.0, 310.0),
+		(262.0, 324.0),
+		(296.0, 300.0),
+		(330.0, 284.0),
 	]));
 	phone.extend([
-		marked(356.0, 376.0, Mark::Wake),
-		go(380.0, 400.0),
-		go(376.0, 520.0),
-		go(330.0, 568.0),
-		go(40.0, 580.0),
-		strand(16.0, 610.0, 3),
-		go(14.0, 640.0),
+		marked(356.0, 276.0, Mark::Wake),
+		go(380.0, 300.0),
+		go(376.0, 400.0),
+		go(330.0, 440.0),
+		go(40.0, 452.0),
+		strand(16.0, 476.0, 3),
+		go(14.0, 500.0),
 	]);
 	let desk_stars = [
-		(220.0, 60.0),
-		(330.0, 140.0),
-		(470.0, 250.0),
-		(640.0, 60.0),
-		(700.0, 230.0),
-		(860.0, 120.0),
-		(900.0, 300.0),
-		(1120.0, 200.0),
-		(60.0, 600.0),
-		(400.0, 620.0),
-		(760.0, 640.0),
+		(220.0, 40.0),
+		(330.0, 120.0),
+		(470.0, 220.0),
+		(640.0, 40.0),
+		(700.0, 200.0),
+		(860.0, 100.0),
+		(900.0, 250.0),
+		(1120.0, 180.0),
+		(60.0, 420.0),
+		(400.0, 450.0),
+		(760.0, 470.0),
 	];
 	let phone_stars = [
-		(60.0, 60.0),
-		(150.0, 30.0),
-		(210.0, 150.0),
-		(110.0, 220.0),
-		(330.0, 200.0),
-		(250.0, 250.0),
-		(190.0, 520.0),
+		(60.0, 24.0),
+		(150.0, 10.0),
+		(210.0, 90.0),
+		(110.0, 150.0),
+		(330.0, 130.0),
+		(250.0, 170.0),
+		(190.0, 420.0),
 	];
 	let moon = drawn(
 		140.0,
@@ -1289,27 +1369,30 @@ fn night() -> Element {
 	let scenery = vec![
 		panel
 			.prop(
-				stars(1200.0, 700.0, &desk_stars, 12.0, 614),
+				stars(1200.0, 510.0, &desk_stars, 12.0, 614),
 				Some(at(0.0, 0.0, 1.0)),
 				None,
 			)
 			.data("sky", ""),
 		panel
 			.prop(
-				stars(390.0, 640.0, &phone_stars, 10.0, 615),
+				stars(390.0, 500.0, &phone_stars, 10.0, 615),
 				None,
 				Some(at(0.0, 0.0, 1.0)),
 			)
 			.data("sky", ""),
 		panel
-			.prop(
+			.pencil(
 				moon,
-				Some(at(980.0, 40.0, 1.0)),
-				Some(at(290.0, 20.0, 0.62)),
+				Some(at(980.0, 24.0, 1.0)),
+				Some(at(290.0, 4.0, 0.62)),
+				(500, 1000),
 			)
-			.data("sky", ""),
+			// Up in the evening sky before night falls.
+			.data("sky", "")
+			.data("moon", ""),
 		panel.pencil(
-			horizon(1200.0, 700.0, 620.0, 616),
+			horizon(1200.0, 510.0, 450.0, 616),
 			Some(at(0.0, 0.0, 1.0)),
 			None,
 			(500, 880),
@@ -1317,13 +1400,13 @@ fn night() -> Element {
 		panel
 			.pop(
 				dawn,
-				Some(at(960.0, 500.0, 1.0)),
-				Some(at(250.0, 440.0, 0.5)),
+				Some(at(960.0, 340.0, 1.0)),
+				Some(at(250.0, 330.0, 0.5)),
 				(500, 0),
 			)
 			.data("dawn", ""),
-		panel.note("23:40", Some((150.0, 600.0)), Some((56.0, 478.0))),
-		panel.note("7:05", Some((1050.0, 600.0)), Some((300.0, 478.0))),
+		panel.note("23:40", Some((150.0, 440.0)), Some((56.0, 378.0))),
+		panel.note("7:05", Some((1050.0, 440.0)), Some((300.0, 378.0))),
 	];
 	View()
 		.id("day-night-wrap")
@@ -1332,7 +1415,7 @@ fn night() -> Element {
 			"day-night",
 			Some(3),
 			panel,
-			(380.0, 50.0, 440.0),
+			(380.0, 36.0, 440.0),
 			&desk,
 			&phone,
 			620,

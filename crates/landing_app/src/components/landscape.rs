@@ -222,11 +222,11 @@ impl Panel {
 		};
 		vec![
 			sheet(self.desk)
-				.ink(seed, theme::ink().violet, vec![drawn(desk)])
+				.ink(seed, theme::ink().violet, drawn(desk))
 				.class("max-[900px]:hidden")
 				.data("line", ""),
 			sheet(self.phone)
-				.ink(seed + 1, theme::ink().violet, vec![drawn(phone)])
+				.ink(seed + 1, theme::ink().violet, drawn(phone))
 				.class("min-[900px]:hidden")
 				.data("line", ""),
 		]
@@ -245,7 +245,7 @@ impl Panel {
 		#[allow(clippy::cast_possible_truncation)]
 		let canvas = Canvas::new(w as f32, h as f32);
 		canvas
-			.ink(seed, tone, vec![drawn(steps)])
+			.ink(seed, tone, drawn(steps))
 			.class(hidden)
 			.data("line", "")
 	}
@@ -261,49 +261,41 @@ fn write(size: (f64, f64), steps: &[Step]) -> String {
 }
 
 /// The line through the steps, in panel units: straight into corners,
-/// smooth elsewhere, as the hydrator draws it.
-fn drawn(steps: &[Step]) -> Shape {
-	let mut points = Vec::with_capacity(steps.len() * 4);
+/// smooth elsewhere, as the hydrator draws it. Smooth runs are handed to
+/// the pen as curves through their own points, not sampled finely first,
+/// so the finished line costs a few bytes a waypoint.
+fn drawn(steps: &[Step]) -> Vec<Shape> {
+	let mut shapes = Vec::new();
+	let mut straight: Vec<(f64, f64)> = Vec::new();
 	let mut run: Vec<(f64, f64)> = Vec::new();
-	let mut shapes: Vec<(f64, f64)> = Vec::new();
+	let mut flush = |run: &[(f64, f64)], straight: &mut Vec<(f64, f64)>| {
+		if run.len() < 3 {
+			for &point in run {
+				if straight.last() != Some(&point) {
+					straight.push(point);
+				}
+			}
+			return;
+		}
+		if straight.len() > 1 {
+			shapes.push(Shape::linear_path(std::mem::take(straight)));
+		}
+		shapes.push(Shape::curve(run.iter().copied()));
+		*straight = run.last().copied().into_iter().collect();
+	};
 	for step in steps {
 		run.push((step.x, step.y));
 		if step.mark == Mark::Corner {
-			shapes.extend(smooth(&run));
+			flush(&run, &mut straight);
 			run = vec![(step.x, step.y)];
 		}
 	}
-	shapes.extend(smooth(&run));
-	points.extend(shapes);
-	points.dedup();
-	if points.len() < 2 {
-		points.push((0.0, 0.0));
-	}
-	Shape::linear_path(points)
-}
-
-/// A Catmull-Rom run through `points`, sampled finely.
-fn smooth(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
-	if points.len() < 3 {
-		return points.to_vec();
-	}
-	let mut out = vec![points[0]];
-	for index in 0..points.len() - 1 {
-		let p0 = points[index.saturating_sub(1)];
-		let p1 = points[index];
-		let p2 = points[index + 1];
-		let p3 = points[(index + 2).min(points.len() - 1)];
-		for step in 1..=8 {
-			let t = f64::from(step) / 8.0;
-			let (t2, t3) = (t * t, t * t * t);
-			let blend = |a: f64, b: f64, c: f64, d: f64| {
-				0.5 * (2.0 * b
-					+ (c - a) * t
-					+ (2.0 * a - 5.0 * b + 4.0 * c - d) * t2
-					+ (3.0 * b - a - 3.0 * c + d) * t3)
-			};
-			out.push((blend(p0.0, p1.0, p2.0, p3.0), blend(p0.1, p1.1, p2.1, p3.1)));
+	flush(&run, &mut straight);
+	if straight.len() > 1 || shapes.is_empty() {
+		if straight.len() < 2 {
+			straight.push((0.0, 0.0));
 		}
+		shapes.push(Shape::linear_path(straight));
 	}
-	out
+	shapes
 }
